@@ -42,6 +42,8 @@ static int g_checks = 0;
 		fn();                                                                              \
 	} while (0)
 
+static geq_registry g_reg; /* large; keep off the stack */
+
 static double to_db(double m)
 {
 	return 20.0 * log10(m);
@@ -385,6 +387,123 @@ static void test_should_process_matrix(void)
 	CHECK(geq_should_process(GEQ_ROLE_SKIP, GEQ_TARGET_ALL, 1) == 0);
 }
 
+/* ------------------------------------------- observed on device (17.1.1) */
+/*
+ * Captured on iPhone 15 Pro, iOS 17.1.1, Dopamine, with Verbose Logging on
+ * (2026-12-12). These pin the code to what real hardware produced, so a change
+ * to the wire format or the unit policy that breaks the device fails here.
+ */
+
+static const geq_preset *find_preset(const char *name)
+{
+	for (int i = 0; i < geq_preset_count; i++)
+		if (strcmp(geq_presets[i].name, name) == 0) return &geq_presets[i];
+	return NULL;
+}
+
+static void check_word_is_preset(uint64_t word, const char *preset_name)
+{
+	const geq_preset *p = find_preset(preset_name);
+	CHECK(p != NULL);
+	if (!p) return;
+
+	geq_settings s;
+	CHECK(geq_settings_unpack(word, &s) == 1);
+	for (int b = 0; b < GEQ_NUM_BANDS; b++)
+		CHECK(s.eq.gains_db[b] == p->gains_db[b]);
+	/* Flags as logged: "enabled=1 target=0", both daemons, verbose, auto preamp. */
+	CHECK(s.eq.enabled == 1);
+	CHECK(s.target == GEQ_TARGET_AUTO);
+	CHECK(s.process_audiomxd == 1);
+	CHECK(s.process_mediaserverd == 1);
+	CHECK(s.verbose == 1);
+	CHECK(s.eq.auto_preamp == 1);
+}
+
+static void test_device_settings_words_decode(void)
+{
+	check_word_is_preset(0xde261084210952b6ULL, "Bass Boost");
+	check_word_is_preset(0xde2693945ef8ce95ULL, "Rock");
+
+	/* Clearing bit 57 / 58 turned off exactly one daemon in the log. */
+	geq_settings s;
+	CHECK(geq_settings_unpack(0xdc2693945ef8ce95ULL, &s) == 1);
+	CHECK(geq_process_enabled("audiomxd", &s) == 0);
+	CHECK(geq_process_enabled("mediaserverd", &s) == 1);
+	CHECK(geq_settings_unpack(0xda2693945ef8ce95ULL, &s) == 1);
+	CHECK(geq_process_enabled("audiomxd", &s) == 1);
+	CHECK(geq_process_enabled("mediaserverd", &s) == 0);
+}
+
+/* RMS gain in dB of a sine through one planar channel, after settling. */
+static double planar_gain_db(geq_stream *s, uint64_t word, double freq, double fs)
+{
+	enum { N = 8192, SETTLE = 4096 };
+	static float left[N], right[N];
+	for (int i = 0; i < N; i++) {
+		left[i] = (float)(0.25 * sin(2.0 * M_PI * freq * i / fs));
+		right[i] = 0.0f;
+	}
+	geq_audio_buffer planar[2] = {{1, sizeof(left), left}, {1, sizeof(right), right}};
+	geq_stream_render(s, word, planar, 2, N);
+
+	double in = 0, out = 0;
+	for (int i = SETTLE; i < N; i++) {
+		const double x = 0.25 * sin(2.0 * M_PI * freq * i / fs);
+		in += x * x;
+		out += (double)left[i] * left[i];
+	}
+	return 10.0 * log10(out / in);
+}
+
+static void test_ios17_1_1_audiomxd_layout(void)
+{
+	/*
+	 * audiomxd log lines (both units, every time playback (re)started):
+	 *   unit … bus 0 type aumx/mcmx role 1 kind 1 rate 44100 ch 2 flags 0x29 bits 32
+	 * 0x29 = float | packed | non-interleaved: planar stereo, one buffer per
+	 * channel. No output-type (auou) unit ever rendered through the hook, and
+	 * mediaserverd logged no units at all during playback.
+	 */
+	const uint32_t mcmx = GEQ_FOURCC('m', 'c', 'm', 'x');
+	const uint32_t flags_0x29 = 0x29;
+	CHECK(geq_classify_unit(GEQ_AU_TYPE_MIXER, mcmx, 0) == GEQ_ROLE_MIXER);
+	CHECK(geq_sample_kind_for_format(GEQ_FORMAT_LPCM, flags_0x29, 32) == GEQ_KIND_F32);
+
+	/* No output stage on this firmware: Auto must fall back to the mixers,
+	 * and Output alone does nothing (matches "Mixer and All sound the same"). */
+	const int output_stage_active = 0;
+	CHECK(geq_should_process(GEQ_ROLE_MIXER, GEQ_TARGET_AUTO, output_stage_active) == 1);
+	CHECK(geq_should_process(GEQ_ROLE_MIXER, GEQ_TARGET_OUTPUT, output_stage_active) == 0);
+	CHECK(geq_should_process(GEQ_ROLE_MIXER, GEQ_TARGET_ALL, output_stage_active) == 1);
+
+	/* Both mixers get their own stream and filter state. Treble Boost, the
+	 * preset confirmed audibly on the device, must lift 10 kHz and leave
+	 * 100 Hz alone, at 44.1 kHz on planar buffers. */
+	geq_registry_init(&g_reg);
+	geq_settings settings;
+	geq_settings_default(&settings);
+	const geq_preset *treble = find_preset("Treble Boost");
+	CHECK(treble != NULL);
+	if (!treble) return;
+	memcpy(settings.eq.gains_db, treble->gains_db, sizeof(settings.eq.gains_db));
+	settings.eq.auto_preamp = 0;
+	settings.eq.preamp_db = 0;
+	const uint64_t word = geq_settings_pack(&settings);
+
+	const uintptr_t units[2] = {0xd92616a80, 0xd930dcf00};
+	for (int u = 0; u < 2; u++) {
+		geq_stream *s = geq_registry_acquire(&g_reg, units[u], 0, 1);
+		CHECK(s != NULL);
+		if (!s) return;
+		geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 44100.0);
+		CHECK(planar_gain_db(s, word, 10000.0, 44100.0) > 3.0);
+		geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 44100.0); /* reset history */
+		CHECK(fabs(planar_gain_db(s, word, 100.0, 44100.0)) < 1.0);
+	}
+	CHECK(geq_registry_count(&g_reg) == 2);
+}
+
 static void test_process_selection(void)
 {
 	geq_settings s;
@@ -397,8 +516,6 @@ static void test_process_selection(void)
 }
 
 /* ---------------------------------------------------------------- registry */
-
-static geq_registry g_reg; /* large; keep off the stack */
 
 static void test_registry_acquire_and_reuse(void)
 {
@@ -555,6 +672,8 @@ int main(void)
 	RUN(test_sample_kinds);
 	RUN(test_should_process_matrix);
 	RUN(test_process_selection);
+	RUN(test_device_settings_words_decode);
+	RUN(test_ios17_1_1_audiomxd_layout);
 	RUN(test_registry_acquire_and_reuse);
 	RUN(test_registry_invalidate_and_forget);
 	RUN(test_registry_full_then_recycles_stale);

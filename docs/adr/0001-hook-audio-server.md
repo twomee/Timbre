@@ -1,6 +1,6 @@
 # ADR 0001: Equalize inside the audio server via AudioUnitRender
 
-Status: accepted, pending on-device verification
+Status: accepted, verified on iOS 17.1.1 (iPhone 15 Pro, 2026-12-12); see ARCHITECTURE.md "Observed on device"
 
 ## Context
 
@@ -31,9 +31,10 @@ notifyd as one 64-bit word because the daemons are sandboxed.
 
 * Public, stable C API surface (`AudioUnitRender`, `AudioUnitSetProperty`,
   `AudioUnitInitialize`, `AudioComponentInstanceDispose`).
-* Which unit carries the final mix is firmware-specific and could not be
-  verified without a device; the Target / per-daemon switches and Verbose
-  diagnostics exist to resolve that on-device rather than by recompiling.
+* Which unit carries the final mix is firmware-specific. The Target /
+  per-daemon switches and Verbose diagnostics resolved it on-device without a
+  recompile: on 17.1.1 the mix is rendered by two mixer units in `audiomxd`;
+  there is no output stage, and `mediaserverd` does not render playback.
 * 1 dB steps and ±12 dB range are imposed by the 64-bit transport.
 * Release builds must come from Apple clang (arm64e ptrauth ABI);
   `scripts/check_arm64e_abi.py` enforces it in CI.

@@ -73,6 +73,29 @@ policy (`geq_policy.c`) classifies each unit once (cached, re-done on
 same audio is never equalized twice. `Mixer`/`Output`/`All` exist for
 diagnosis on firmware where Auto picks the wrong stage.
 
+### Observed on device: iOS 17.1.1 (iPhone 15 Pro, Dopamine)
+
+Captured with Verbose Logging on 2026-12-12, pinned by
+`test_ios17_1_1_audiomxd_layout` and `test_device_settings_words_decode`:
+
+* **audiomxd** renders the playback mix through two `aumx/mcmx`
+  (MultiChannelMixer) units on bus 0, 44.1 kHz, 32-bit float, planar stereo
+  (format flags `0x29`). Both are re-described together whenever playback
+  restarts.
+* **No output-type unit** passes through the hooked `AudioUnitRender`, so Auto
+  resolves to ① (mixers), and `Output` alone has no effect on this firmware.
+* **mediaserverd** loads and receives settings but renders no units during
+  playback. It stays enabled by default because iOS 15/16 still render there,
+  and the tweak is injected regardless of the switch (the switch only gates
+  processing), so turning it off would not reduce risk.
+* Audible check: Treble Boost brightens playback on the built-in speaker. Bass
+  Boost mostly sounds "muffled" there. That is expected: the speaker cannot
+  reproduce the boosted bands below ~150 Hz, while auto preamp lowers the whole
+  signal. Bass changes need headphones to judge.
+
+**Open:** whether the two mixers run in parallel (each mix equalized once) or
+in a chain (the same audio equalized twice). The logs cannot tell these apart.
+
 ## Realtime rules (render thread)
 
 * no Objective-C messaging, no malloc, no locks (slot claim is a CAS)

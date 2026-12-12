@@ -14,13 +14,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "geq_config_slot.h"
 #include "geq_dsp.h"
 #include "geq_policy.h"
+#include "geq_xfade.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* Each stream holds a geq_xfade (~9 KB), so the registry is ~600 KB of static
+ * memory per daemon. */
 #define GEQ_MAX_STREAMS 64
 /* A slot untouched for this long may be recycled when the table is full. */
 #define GEQ_STALE_NS (10ULL * 1000ULL * 1000ULL * 1000ULL)
@@ -38,9 +42,9 @@ typedef struct {
 	geq_role role;
 	geq_sample_kind kind;
 	double sample_rate;
-	uint64_t applied_word; /* settings word the EQ was configured with */
-	int nesting_reported;  /* verbose "renders inside" line already logged */
-	geq_eq eq;
+	uint32_t applied_generation; /* config slot generation in xf; 0 = none */
+	int nesting_reported;        /* verbose "renders inside" line already logged */
+	geq_xfade xf;
 } geq_stream;
 
 typedef struct {
@@ -68,15 +72,19 @@ void geq_registry_forget(geq_registry *r, uintptr_t unit);
 /* Number of READY slots. For diagnostics and tests. */
 size_t geq_registry_count(geq_registry *r);
 
-/* Stores what the stream is. Resets filter history and forces reconfigure. */
+/* Stores what the stream is. Resets the crossfade (identity, new sample rate)
+ * and sets applied_generation = 0, so the next render reloads the config. */
 void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, double sample_rate);
 
 /*
- * Equalizes one rendered block in place. `settings_word` is the latest packed
- * settings; the EQ is reconfigured only when it (or the format) changed.
- * Returns 1 if audio was modified.
+ * Equalizes one rendered block in place. If the slot's generation differs from
+ * applied_generation, loads it and calls geq_xfade_set with the config's eq (or
+ * an empty set when !enabled, which fades to bit-exact bypass); a load that
+ * keeps tearing leaves the current filters for this block. Generation 0 (never
+ * published) is never loaded, so the stream stays bit-exact. Processes through
+ * the xfade, then advances it once. Returns 1 if audio was modified.
  */
-int geq_stream_render(geq_stream *s, uint64_t settings_word, geq_audio_buffer *buffers,
+int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buffer *buffers,
                       uint32_t buffer_count, uint32_t frames);
 
 #ifdef __cplusplus

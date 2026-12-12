@@ -30,9 +30,10 @@
 #import <stdatomic.h>
 #import <stddef.h>
 
+#import "../Shared/geq_config_slot.h"
 #import "../Shared/geq_policy.h"
-#import "../Shared/geq_settings.h"
 #import "../Shared/geq_stream.h"
+#import "../Shared/geq_wire.h"
 #import "../Shared/GEQPrefsBridge.h"
 
 /* The render path casts AudioBufferList buffers to our mirror type. */
@@ -53,7 +54,9 @@ _Static_assert(kAudioUnitRenderAction_OutputIsSilence == GEQ_RENDER_FLAG_OUTPUT_
 #define GEQ_OUTPUT_STAGE_WINDOW_NS (1500ULL * 1000ULL * 1000ULL)
 
 static geq_registry gRegistry;
-static _Atomic uint64_t gSettingsWord;
+/* The published config: written by gSettingsQueue, read by render threads. */
+static geq_config_slot gConfig;
+static _Atomic int gTarget; /* geq_target of gConfig, for the per-render policy */
 static _Atomic uint64_t gLastOutputStageNs;
 static _Atomic int gProcessEnabled; /* this daemon is selected in settings */
 static _Atomic int gVerbose;
@@ -67,6 +70,13 @@ static double gTicksToNs = 1.0;
 static pthread_key_t gFrameKey;
 static int gFrameKeyReady;
 
+/* notifyd tokens of the v2 wire names: [0] header, [1 + i] filter slot i.
+ * Registered once in daemon_init, read only on gSettingsQueue. */
+#define GEQ_WIRE_TOKEN_COUNT (GEQ_MAX_FILTERS + 1)
+static int gWireTokens[GEQ_WIRE_TOKEN_COUNT];
+static dispatch_queue_t gSettingsQueue;
+static int gReadFailureLogged; /* gSettingsQueue only: one log per failure streak */
+
 static inline uint64_t now_ns(void)
 {
 	return (uint64_t)((double)mach_absolute_time() * gTicksToNs);
@@ -74,37 +84,66 @@ static inline uint64_t now_ns(void)
 
 #pragma mark - Settings (non-realtime)
 
-static void apply_settings_word(uint64_t word)
+static int wire_get(void *ctx, int slot, uint64_t *word)
 {
-	geq_settings s;
-	if (!geq_settings_unpack(word, &s)) {
+	const int *tokens = (const int *)ctx;
+	if (slot < GEQ_WIRE_SLOT_HDR || slot >= GEQ_MAX_FILTERS) return 0;
+	return notify_get_state(tokens[slot + 1], word) == NOTIFY_STATUS_OK;
+}
+
+/* The daemons only read; publishing is the Settings pane's and SpringBoard's job. */
+static int wire_set_refused(void *ctx, int slot, uint64_t word)
+{
+	(void)ctx;
+	(void)slot;
+	(void)word;
+	return 0;
+}
+
+/* Runs on gSettingsQueue (serial), so gConfig has a single writer. */
+static void pull_settings(void)
+{
+	const geq_wire_io io = {gWireTokens, wire_get, wire_set_refused};
+	geq_config cfg;
+	uint16_t generation = 0;
+
+	const geq_wire_status status = geq_wire_read(&io, &cfg, &generation);
+	switch (status) {
+	case GEQ_WIRE_OK:
+		gReadFailureLogged = 0;
+		/* Config first: by the time a render sees the process enabled, the
+		 * slot already holds what it should fade to. */
+		geq_config_slot_store(&gConfig, &cfg);
+		atomic_store(&gTarget, (int)cfg.target);
+		atomic_store(&gVerbose, cfg.verbose);
+		atomic_store(&gProcessEnabled, geq_process_enabled(gProcessName, &cfg));
+		if (cfg.verbose)
+			os_log(gLog, "[%{public}s] settings generation %u count %d enabled %d target %d",
+			       gProcessName, (unsigned)generation, cfg.eq.count, cfg.enabled,
+			       (int)cfg.target);
+		break;
+
+	case GEQ_WIRE_EMPTY:
 		/* Nothing published yet: stay transparent until the UI or
 		 * SpringBoard publishes. Passing audio through untouched is the
 		 * only safe default for a system daemon. */
+		gReadFailureLogged = 0;
 		atomic_store(&gProcessEnabled, 0);
-		return;
+		break;
+
+	case GEQ_WIRE_TORN:
+	case GEQ_WIRE_IO_ERROR:
+	default:
+		/* Keep the current config; the next notification retries. */
+		if (!gReadFailureLogged) {
+			gReadFailureLogged = 1;
+			os_log_error(gLog, "[%{public}s] settings read failed (%{public}s); keeping current",
+				     gProcessName,
+				     status == GEQ_WIRE_TORN ? "torn by a concurrent publish"
+							     : "notifyd error");
+		}
+		break;
 	}
-
-	atomic_store(&gVerbose, s.verbose);
-	atomic_store(&gProcessEnabled, geq_process_enabled(gProcessName, &s));
-	atomic_store(&gSettingsWord, word);
-
-	if (s.verbose)
-		os_log(gLog, "[%{public}s] settings 0x%016llx enabled=%d target=%d active=%d",
-		       gProcessName, word, s.eq.enabled, s.target,
-		       atomic_load(&gProcessEnabled));
-}
-
-static void pull_settings_from_notifyd(int token)
-{
-	uint64_t word = 0;
-	const uint32_t status = notify_get_state(token, &word);
-	if (status != NOTIFY_STATUS_OK) {
-		os_log_error(gLog, "[%{public}s] notify_get_state failed: %u", gProcessName,
-			     status);
-		return;
-	}
-	apply_settings_word(word);
 }
 
 #pragma mark - Unit description (render thread, rare)
@@ -194,9 +233,7 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 		describe_stream(s, inUnit, inOutputBusNumber);
 	const geq_role role = s ? s->role : GEQ_ROLE_SKIP;
 
-	const uint64_t word = atomic_load_explicit(&gSettingsWord, memory_order_relaxed);
-	geq_settings settings;
-	geq_settings_unpack(word, &settings);
+	const geq_target target = (geq_target)atomic_load_explicit(&gTarget, memory_order_relaxed);
 
 	/* An output-stage render is itself evidence that the output stage is live. */
 	const uint64_t last_out = atomic_load_explicit(&gLastOutputStageNs, memory_order_relaxed);
@@ -207,7 +244,7 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 		gFrameKeyReady ? (const geq_render_frame *)pthread_getspecific(gFrameKey) : NULL;
 	const geq_render_frame frame = {
 		parent, (uintptr_t)inUnit,
-		geq_should_process_in_frame(role, settings.target, output_stage_active, parent)};
+		geq_should_process_in_frame(role, target, output_stage_active, parent)};
 	if (parent && role != GEQ_ROLE_SKIP)
 		report_nesting(s, inUnit, inOutputBusNumber, parent, frame.processes);
 
@@ -224,8 +261,8 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
 	if (!frame.processes) return status;
 
-	geq_stream_render(s, word, (geq_audio_buffer *)ioData->mBuffers, ioData->mNumberBuffers,
-			  inNumberFrames);
+	geq_stream_render(s, &gConfig, (geq_audio_buffer *)ioData->mBuffers,
+			  ioData->mNumberBuffers, inNumberFrames);
 	return status;
 }
 
@@ -256,34 +293,55 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 
 #pragma mark - Process setup
 
+/* Registers every v2 wire name once. 0 (and nothing left registered) on failure. */
+static int register_wire_tokens(void)
+{
+	for (int i = 0; i < GEQ_WIRE_TOKEN_COUNT; i++) {
+		char name[32];
+		if (i == 0)
+			strlcpy(name, GEQ_NOTIFY_V2_HDR, sizeof(name));
+		else
+			geq_wire_filter_name(i - 1, name);
+
+		gWireTokens[i] = NOTIFY_TOKEN_INVALID;
+		const uint32_t status = notify_register_check(name, &gWireTokens[i]);
+		if (status != NOTIFY_STATUS_OK) {
+			os_log_error(gLog, "[%{public}s] notify_register_check(%{public}s) failed: %u",
+				     gProcessName, name, status);
+			for (int j = 0; j < i; j++)
+				notify_cancel(gWireTokens[j]);
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static void daemon_init(void)
 {
 	geq_registry_init(&gRegistry);
+	geq_config_slot_init(&gConfig);
+	atomic_store(&gTarget, (int)GEQ_TARGET_AUTO);
 
-	int token = NOTIFY_TOKEN_INVALID;
-	if (notify_register_check(GEQ_NOTIFY_STATE, &token) != NOTIFY_STATUS_OK) {
-		os_log_error(gLog, "[%{public}s] notify_register_check failed; staying inactive",
+	/* gProcessEnabled stays 0 (transparent) unless settings are read. */
+	if (!register_wire_tokens()) {
+		os_log_error(gLog, "[%{public}s] settings unavailable; staying inactive",
 			     gProcessName);
 		return;
 	}
 
-	/* Prefer notifyd; fall back to the prefs file if notifyd has nothing yet
-	 * (e.g. the daemon restarted before SpringBoard published). */
-	pull_settings_from_notifyd(token);
-	if (atomic_load(&gSettingsWord) == 0) {
-		/* Usually sandbox-denied in the daemons; then we get defaults
-		 * (flat), which is transparent anyway. */
-		geq_settings fallback = [GEQPrefsBridge readSettings];
-		apply_settings_word(geq_settings_pack(&fallback));
-	}
+	gSettingsQueue = dispatch_queue_create("com.timbreeq.settings", DISPATCH_QUEUE_SERIAL);
+	/* No prefs-file fallback: the daemons are sandboxed and cannot read it.
+	 * Until something is published they stay transparent. */
+	dispatch_async(gSettingsQueue, ^{
+		pull_settings();
+	});
 
 	int changed_token = NOTIFY_TOKEN_INVALID;
-	const uint32_t status = notify_register_dispatch(
-		GEQ_NOTIFY_CHANGED, &changed_token,
-		dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int unused) {
-			(void)unused;
-			pull_settings_from_notifyd(token);
-		});
+	const uint32_t status = notify_register_dispatch(GEQ_NOTIFY_V2_CHANGED, &changed_token,
+							 gSettingsQueue, ^(int unused) {
+								 (void)unused;
+								 pull_settings();
+							 });
 	if (status != NOTIFY_STATUS_OK)
 		os_log_error(gLog, "[%{public}s] notify_register_dispatch failed: %u",
 			     gProcessName, status);

@@ -43,5 +43,6 @@ void run_chain_tests(void);
 void run_xfade_tests(void);
 void run_wire_tests(void);
 void run_publish_tests(void);
+void run_config_slot_tests(void);
 
 #endif

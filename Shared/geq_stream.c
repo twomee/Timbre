@@ -2,8 +2,6 @@
 
 #include <string.h>
 
-#include "geq_settings.h"
-
 void geq_registry_init(geq_registry *r)
 {
 	memset(r, 0, sizeof(*r));
@@ -16,8 +14,9 @@ static void claim_slot(geq_stream *s, uintptr_t unit, uint32_t bus, uint64_t now
 	s->role = GEQ_ROLE_SKIP;
 	s->kind = GEQ_KIND_UNSUPPORTED;
 	s->sample_rate = 0.0;
-	s->applied_word = 0;
-	memset(&s->eq, 0, sizeof(s->eq));
+	s->applied_generation = 0;
+	s->nesting_reported = 0;
+	geq_xfade_reset(&s->xf, 0.0);
 	atomic_store_explicit(&s->needs_describe, 1, memory_order_relaxed);
 	atomic_store_explicit(&s->last_used_ns, now_ns, memory_order_relaxed);
 	atomic_store_explicit(&s->slot_state, GEQ_SLOT_READY, memory_order_release);
@@ -114,9 +113,9 @@ void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, dou
 	s->role = role;
 	s->kind = kind;
 	s->sample_rate = sample_rate;
-	s->applied_word = 0; /* force geq_eq_configure on next render */
+	s->applied_generation = 0; /* reload the config on the next render */
 	s->nesting_reported = 0;
-	geq_eq_reset(&s->eq);
+	geq_xfade_reset(&s->xf, sample_rate);
 	atomic_store_explicit(&s->needs_describe, 0, memory_order_release);
 }
 
@@ -134,37 +133,51 @@ static size_t bytes_per_sample(geq_sample_kind kind)
 	}
 }
 
-static void process_channel(geq_eq *eq, geq_sample_kind kind, void *base, uint32_t frames,
+static void process_channel(geq_xfade *xf, geq_sample_kind kind, void *base, uint32_t frames,
                             uint32_t stride, uint32_t offset, uint32_t channel)
 {
 	switch (kind) {
 	case GEQ_KIND_F32:
-		geq_eq_process_f32(eq, (float *)base + offset, frames, stride, channel);
+		geq_xfade_process_f32(xf, (float *)base + offset, frames, stride, channel);
 		break;
 	case GEQ_KIND_S16:
-		geq_eq_process_s16(eq, (int16_t *)base + offset, frames, stride, channel);
+		geq_xfade_process_s16(xf, (int16_t *)base + offset, frames, stride, channel);
 		break;
 	case GEQ_KIND_S32:
-		geq_eq_process_s32(eq, (int32_t *)base + offset, frames, stride, channel);
+		geq_xfade_process_s32(xf, (int32_t *)base + offset, frames, stride, channel);
 		break;
 	default:
 		break;
 	}
 }
 
-int geq_stream_render(geq_stream *s, uint64_t settings_word, geq_audio_buffer *buffers,
+/* Picks up a newly published config. On a torn load the current filters stay
+ * and applied_generation is unchanged, so the next block retries. */
+static void sync_config(geq_stream *s, const geq_config_slot *slot)
+{
+	if (geq_config_slot_generation(slot) == s->applied_generation) return;
+
+	geq_config cfg;
+	uint32_t gen = 0;
+	if (!geq_config_slot_load(slot, &cfg, &gen)) return;
+
+	if (cfg.enabled) {
+		geq_xfade_set(&s->xf, &cfg.eq);
+	} else {
+		static const geq_filter_set bypass; /* no filters, preamp 0 dB */
+		geq_xfade_set(&s->xf, &bypass);
+	}
+	s->applied_generation = gen;
+}
+
+int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buffer *buffers,
                       uint32_t buffer_count, uint32_t frames)
 {
 	const size_t bps = bytes_per_sample(s->kind);
-	if (bps == 0 || !buffers || buffer_count == 0 || frames == 0) return 0;
+	if (bps == 0 || !slot || !buffers || buffer_count == 0 || frames == 0) return 0;
 
-	if (settings_word != s->applied_word) {
-		geq_settings settings;
-		geq_settings_unpack(settings_word, &settings);
-		geq_eq_configure(&s->eq, &settings.eq, s->sample_rate);
-		s->applied_word = settings_word;
-	}
-	if (!s->eq.active) return 0;
+	sync_config(s, slot);
+	if (!geq_xfade_needs_processing(&s->xf)) return 0;
 
 	/* Channels are numbered across buffers: planar stereo is two buffers of
 	 * one channel each, interleaved stereo is one buffer of two. */
@@ -182,12 +195,14 @@ int geq_stream_render(geq_stream *s, uint64_t settings_word, geq_audio_buffer *b
 			for (uint32_t c = 0; c < nch && avail > 0; c++) {
 				const uint32_t channel = channel_base + c;
 				if (channel >= GEQ_MAX_CHANNELS) break; /* surround beyond 7.1 */
-				process_channel(&s->eq, s->kind, buf->data, avail, nch, c, channel);
+				process_channel(&s->xf, s->kind, buf->data, avail, nch, c, channel);
 				touched = 1;
 			}
 		}
 		channel_base += nch;
 	}
 
+	/* Once per block, after every channel saw the same fade position. */
+	geq_xfade_advance(&s->xf, frames);
 	return touched;
 }

@@ -1,9 +1,9 @@
 # Host unit tests (Linux/macOS, no iOS SDK needed).
 CC ?= cc
-SRC := ../Shared/geq_dsp.c ../Shared/geq_settings.c ../Shared/geq_policy.c ../Shared/geq_stream.c ../Shared/geq_chain.c ../Shared/geq_xfade.c ../Shared/geq_wire.c ../Shared/geq_publish.c
+SRC := ../Shared/geq_dsp.c ../Shared/geq_settings.c ../Shared/geq_policy.c ../Shared/geq_stream.c ../Shared/geq_chain.c ../Shared/geq_xfade.c ../Shared/geq_wire.c ../Shared/geq_publish.c ../Shared/geq_config_slot.c
 CFLAGS_COMMON := -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -g
 BUILD := build
-TESTS := test_main.c test_filters.c test_chain.c test_xfade.c test_wire.c test_publish.c
+TESTS := test_main.c test_filters.c test_chain.c test_xfade.c test_wire.c test_publish.c test_config_slot.c
 MIN_COVERAGE ?= 80
 
 .PHONY: run sanitize coverage clean

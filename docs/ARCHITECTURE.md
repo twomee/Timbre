@@ -102,3 +102,19 @@ diagnosis on firmware where Auto picks the wrong stage.
 * Per-route EQ (speaker vs. AirPods): read the current route in the daemon and
   keep one settings word per route.
 * Coefficient interpolation to make fast slider sweeps fully click-free.
+
+## Threat model: the notifyd channel is unauthenticated
+
+Any process on the device can call `notify_set_state("com.globaleq.state")`,
+so any installed app could change or disable the EQ. Accepted, because:
+
+* **Impact is bounded.** `geq_settings_unpack` clamps every field (gains and
+  preamp to ±12 dB, target to 0–3), so a forged word can only produce a
+  configuration the UI could also produce. No word can cause out-of-range
+  memory access; this path is covered by the clamping tests.
+* **A MAC does not help here.** The daemons are sandboxed: any key they can
+  read, the same class of sandboxed app can usually read too, and notifyd state
+  itself is world-readable.
+* **Proper fix, if this ever matters:** a SpringBoard-hosted XPC service that
+  checks the caller's audit token/entitlements, with the daemons pulling the
+  word from it instead of from notifyd.

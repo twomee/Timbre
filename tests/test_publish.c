@@ -1,11 +1,13 @@
 /* Publisher math: layer merge, preamp, preset -> filters, publish lock,
  * generation handling of a publish. */
 #include <fcntl.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <unistd.h>
 
+#include "../Shared/geq_chain.h"
 #include "../Shared/geq_dsp.h"
 #include "../Shared/geq_publish.h"
 #include "../Shared/geq_settings.h"
@@ -318,6 +320,69 @@ static void test_limit_gain_disables_when_unfixable(void)
 	CHECK(c.eq.preamp_db >= -25.5);
 }
 
+/* Independent of the limiter: dense scan 20 Hz..min(20k, 0.45 fs) through a
+ * chain configured at `fs`; the worst response incl. preamp. */
+static double dense_peak_db(const geq_config *c, double fs)
+{
+	geq_chain ch;
+	geq_chain_reset(&ch);
+	geq_chain_configure(&ch, &c->eq, fs);
+	const double hi_f = fmin(20000.0, 0.45 * fs);
+	double worst = -1e9;
+	for (int i = 0; i < 6000; i++) {
+		const double f = 20.0 * pow(hi_f / 20.0, i / 5999.0);
+		const double r = geq_chain_response_db(&ch, f);
+		if (r > worst) worst = r;
+	}
+	return worst;
+}
+
+static void check_dense_cap(const geq_config *c)
+{
+	CHECK(dense_peak_db(c, 44100.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(dense_peak_db(c, 48000.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(dense_peak_db(c, 96000.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+}
+
+static void test_limit_gain_caps_high_q_off_grid(void)
+{
+	const double freqs[] = {11840.0, 5000.0};
+	for (int k = 0; k < 2; k++) {
+		geq_config c;
+		geq_config_default(&c);
+		for (int i = 0; i < 24; i++)
+			push(&c.eq, mk(GEQ_FILTER_PEAK, freqs[k], 24, 10));
+		c.eq.preamp_db = 25.5;
+		CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+		check_dense_cap(&c);
+	}
+}
+
+static void test_limit_gain_caps_at_all_rates(void)
+{
+	/* The 20.5 kHz cut is kept at 48k/96k but dropped at 44.1k (guard), so
+	 * the 44.1k response is the higher one. */
+	geq_config c;
+	geq_config_default(&c);
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 20500, -24, 0.5));
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 16000, 24, 0.3));
+	for (int i = 0; i < 12; i++)
+		push(&c.eq, mk(GEQ_FILTER_PEAK, 15000, 24, 0.5));
+	c.eq.preamp_db = 25.5;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	check_dense_cap(&c);
+}
+
+static void test_limit_gain_nan_preamp_disables(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 1000, 3, 1));
+	c.eq.preamp_db = NAN;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.enabled == 0);
+}
+
 static void test_publish_lock_is_exclusive(void)
 {
 	const char *dir = getenv("TMPDIR");
@@ -491,6 +556,9 @@ void run_publish_tests(void)
 	RUN(test_limit_gain_result_within_wire_range);
 	RUN(test_limit_gain_scales_shelves_and_keeps_cuts);
 	RUN(test_limit_gain_disables_when_unfixable);
+	RUN(test_limit_gain_caps_high_q_off_grid);
+	RUN(test_limit_gain_caps_at_all_rates);
+	RUN(test_limit_gain_nan_preamp_disables);
 	RUN(test_publish_lock_is_exclusive);
 	RUN(test_publish_write_increments_generation);
 	RUN(test_publish_write_delegates_ordering);

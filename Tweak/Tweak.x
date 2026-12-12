@@ -134,9 +134,10 @@ static void pull_settings(void)
 		if (geq_config_limit_gain(&cfg, GEQ_MAX_PEAK_GAIN_DB))
 			os_log(gLog,
 			       "[%{public}s] settings generation %u exceeded +%.0f dB total gain: "
-			       "limited (preamp %.1f dB, enabled %d)",
+			       "limited (preamp %.1f dB, boosts %{public}s, EQ %{public}s)",
 			       gProcessName, (unsigned)generation, GEQ_MAX_PEAK_GAIN_DB,
-			       cfg.eq.preamp_db, cfg.enabled);
+			       cfg.eq.preamp_db, cfg.eq.preamp_db <= -25.5 ? "may be scaled" : "kept",
+			       cfg.enabled ? "kept on" : "DISABLED");
 		/* A deselected daemon applies the config with enabled = 0, so its
 		 * streams fade to bit-exact bypass like a master-off. */
 		gSelected = geq_process_enabled(gProcessName, &cfg);

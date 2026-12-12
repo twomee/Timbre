@@ -33,13 +33,17 @@ double geq_peak_gain_db(const geq_filter_set *set);
 /* The daemons never let the merged peak plus preamp exceed this, whatever a
  * publisher (or a forged message on the open channel) sent. */
 #define GEQ_MAX_PEAK_GAIN_DB 12.0
-/* Enforces geq_peak_gain_db(&c->eq) + c->eq.preamp_db <= max_peak_db without
- * ever raising anything:
+/* Enforces limiter_peak + c->eq.preamp_db + 0.5 dB <= max_peak_db, where
+ * limiter_peak is the worst filters-only response of the chain the daemon
+ * would build (geq_chain_configure: same Nyquist guard and minimum-gain drops)
+ * at 44.1, 48 and 96 kHz, sampled on a 192-point log grid plus each filter's
+ * f0 and f0*(1 +- 0.5/Q). Never raises anything:
  *  1. lowers preamp_db (down to the wire floor -25.5);
  *  2. if that is not enough, sets the preamp to -25.5 and scales every
  *     positive peak/shelf gain by one common factor (bisection, <= 20 steps);
- *  3. if still over (e.g. resonant pass filters), sets c->enabled = 0.
- * Returns 1 if anything changed. Not realtime (about 5k biquad magnitude
+ *  3. if still over (e.g. resonant pass filters), or the preamp is not finite,
+ *     sets c->enabled = 0.
+ * Returns 1 if anything changed. Not realtime (thousands of biquad magnitude
  * evaluations per probe): call on the settings queue, never on a render thread. */
 int geq_config_limit_gain(geq_config *c, double max_peak_db);
 

@@ -1,5 +1,7 @@
 #include "geq_publish.h"
 
+#include "geq_chain.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -90,6 +92,9 @@ double geq_peak_gain_db(const geq_filter_set *set)
 
 #define LIMIT_PREAMP_FLOOR_DB (-25.5)
 #define LIMIT_BISECT_STEPS    20
+#define LIMIT_MARGIN_DB       0.5
+
+static const double limit_rates[] = {44100.0, 48000.0, 96000.0};
 
 static int is_boostable(const geq_filter *f)
 {
@@ -98,29 +103,71 @@ static int is_boostable(const geq_filter *f)
 	       f->gain_db > 0.0;
 }
 
-/* Peak of `c` with every boostable gain of `orig` multiplied by `k`. */
+static void limit_probe(const geq_chain *ch, double f, double *peak)
+{
+	if (!(f >= 20.0) || f >= ch->sample_rate * 0.5) return;
+	const double r = geq_chain_response_db(ch, f);
+	if (r > *peak) *peak = r;
+}
+
+/* Filters-only peak as the daemon's chain would render it: for each device
+ * rate the chain's own Nyquist guard and minimum-gain drops apply. Samples a
+ * 192-point log grid plus, per filter, f0 and f0*(1 +- 0.5/Q) so a narrow
+ * peak between grid points is not missed. Stack only. */
+static double limiter_peak_db(const geq_filter_set *set)
+{
+	geq_filter_set flat = *set;
+	flat.preamp_db = 0.0;
+	const int n = clamped_count(&flat);
+	flat.count = n;
+
+	double peak = -INFINITY;
+	geq_chain ch;
+	geq_chain_reset(&ch);
+	for (size_t r = 0; r < sizeof(limit_rates) / sizeof(limit_rates[0]); r++) {
+		geq_chain_configure(&ch, &flat, limit_rates[r]);
+		const double lo = log(20.0), hi = log(20000.0);
+		for (int i = 0; i < PEAK_POINTS; i++)
+			limit_probe(&ch, exp(lo + (hi - lo) * i / (PEAK_POINTS - 1)), &peak);
+		for (int i = 0; i < n; i++) {
+			const double f0 = clampd(flat.filters[i].freq_hz, 20.0, 20000.0);
+			const double q = clampd(flat.filters[i].q, 0.1, 10.0);
+			limit_probe(&ch, f0, &peak);
+			limit_probe(&ch, f0 * (1.0 - 0.5 / q), &peak);
+			limit_probe(&ch, f0 * (1.0 + 0.5 / q), &peak);
+		}
+	}
+	return isfinite(peak) ? peak : 0.0;
+}
+
+/* Limiter peak with every boostable gain of `orig` multiplied by `k`. */
 static double peak_scaled(const geq_filter_set *orig, double k, geq_filter_set *work)
 {
 	*work = *orig;
 	for (int i = 0; i < clamped_count(work); i++)
 		if (is_boostable(&work->filters[i])) work->filters[i].gain_db *= k;
-	return geq_peak_gain_db(work);
+	return limiter_peak_db(work);
 }
 
 int geq_config_limit_gain(geq_config *c, double max_peak_db)
 {
 	if (!c) return 0;
-	const double peak = geq_peak_gain_db(&c->eq);
-	if (!(c->eq.preamp_db + peak > max_peak_db)) return 0;
+	if (!isfinite(c->eq.preamp_db)) { /* cannot be reasoned about: do not apply */
+		c->enabled = 0;
+		return 1;
+	}
+	const double ceiling = max_peak_db - LIMIT_MARGIN_DB;
+	const double peak = limiter_peak_db(&c->eq);
+	if (c->eq.preamp_db + peak <= ceiling) return 0;
 
-	const double needed = max_peak_db - peak;
+	const double needed = ceiling - peak;
 	if (needed >= LIMIT_PREAMP_FLOOR_DB) {
 		c->eq.preamp_db = needed;
 		return 1;
 	}
 
 	c->eq.preamp_db = LIMIT_PREAMP_FLOOR_DB;
-	const double budget = max_peak_db - LIMIT_PREAMP_FLOOR_DB;
+	const double budget = ceiling - LIMIT_PREAMP_FLOOR_DB;
 	geq_filter_set work;
 	if (peak_scaled(&c->eq, 0.0, &work) > budget) {
 		c->enabled = 0; /* even with no boosts the filters exceed the cap */

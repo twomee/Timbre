@@ -32,6 +32,7 @@
 
 #import "../Shared/geq_config_slot.h"
 #import "../Shared/geq_policy.h"
+#import "../Shared/geq_status.h"
 #import "../Shared/geq_stream.h"
 #import "../Shared/geq_wire.h"
 #import "../Shared/TMBPublisher.h"
@@ -77,6 +78,16 @@ static int gWireTokens[GEQ_WIRE_TOKEN_COUNT];
 static dispatch_queue_t gSettingsQueue;
 static int gReadFailureLogged; /* gSettingsQueue only: one log per failure streak */
 
+/* Status reply ("Check my setup"). Counters are written by render threads
+ * (relaxed: diagnostics, nothing orders against them). The rest is touched
+ * only on gSettingsQueue. */
+static _Atomic uint64_t gLastProcessedNs; /* last render that actually equalized; 0 = never */
+static _Atomic int gNestingSeen;          /* a render ran inside a processing render */
+static uint16_t gAppliedGeneration;       /* wire generation of the config in gConfig */
+static int gConfigApplied;                /* a config has been applied since load */
+static char gStatusName[96];              /* GEQ_NOTIFY_STATUS_PREFIX + process name */
+static int gStatusToken = NOTIFY_TOKEN_INVALID;
+
 static inline uint64_t now_ns(void)
 {
 	return (uint64_t)((double)mach_absolute_time() * gTicksToNs);
@@ -114,6 +125,8 @@ static void pull_settings(void)
 		/* Config first: by the time a render sees the process enabled, the
 		 * slot already holds what it should fade to. */
 		geq_config_slot_store(&gConfig, &cfg);
+		gAppliedGeneration = generation;
+		gConfigApplied = 1;
 		atomic_store(&gTarget, (int)cfg.target);
 		atomic_store(&gVerbose, cfg.verbose);
 		atomic_store(&gProcessEnabled, geq_process_enabled(gProcessName, &cfg));
@@ -143,6 +156,74 @@ static void pull_settings(void)
 							     : "notifyd error");
 		}
 		break;
+	}
+}
+
+#pragma mark - Status reply (non-realtime)
+
+/* Runs on gSettingsQueue. Answers a "Check my setup" request: a snapshot in
+ * one 64-bit state on this process's reply name, then a post. */
+static void answer_status_request(void)
+{
+	if (gStatusToken == NOTIFY_TOKEN_INVALID) return;
+
+	geq_status st = {0};
+	st.loaded = 1;
+	st.active = atomic_load(&gProcessEnabled) && gConfigApplied;
+	geq_registry_role_counts(&gRegistry, &st.mixer_streams, &st.output_streams);
+	st.nesting_seen = atomic_load_explicit(&gNestingSeen, memory_order_relaxed);
+	st.last_render = geq_age_bucket(
+		now_ns(), atomic_load_explicit(&gLastProcessedNs, memory_order_relaxed));
+	st.generation = gAppliedGeneration;
+	const uint64_t word = geq_status_pack(&st);
+
+	uint32_t rc = notify_set_state(gStatusToken, word);
+	if (rc != NOTIFY_STATUS_OK) {
+		os_log_error(gLog, "[%{public}s] status notify_set_state failed: %u", gProcessName, rc);
+		return;
+	}
+	rc = notify_post(gStatusName);
+	if (rc != NOTIFY_STATUS_OK) {
+		os_log_error(gLog, "[%{public}s] status notify_post failed: %u", gProcessName, rc);
+		return;
+	}
+	if (atomic_load_explicit(&gVerbose, memory_order_relaxed))
+		os_log(gLog,
+		       "[%{public}s] status reply 0x%llx: active %d mixers %d outputs %d nesting %d "
+		       "age %d generation %u",
+		       gProcessName, (unsigned long long)word, st.active, st.mixer_streams,
+		       st.output_streams, st.nesting_seen, (int)st.last_render,
+		       (unsigned)st.generation);
+}
+
+/* Registers the reply name once and the request listener on `queue`. */
+static void register_status_reply(dispatch_queue_t queue)
+{
+	const int n = snprintf(gStatusName, sizeof(gStatusName), "%s%s", GEQ_NOTIFY_STATUS_PREFIX,
+			       gProcessName);
+	if (n < 0 || (size_t)n >= sizeof(gStatusName)) {
+		os_log_error(gLog, "[%{public}s] status name too long; status reply off",
+			     gProcessName);
+		return;
+	}
+	uint32_t rc = notify_register_check(gStatusName, &gStatusToken);
+	if (rc != NOTIFY_STATUS_OK) {
+		gStatusToken = NOTIFY_TOKEN_INVALID;
+		os_log_error(gLog, "[%{public}s] notify_register_check(%{public}s) failed: %u",
+			     gProcessName, gStatusName, rc);
+		return;
+	}
+	int request_token = NOTIFY_TOKEN_INVALID;
+	rc = notify_register_dispatch(GEQ_NOTIFY_STATUS_REQUEST, &request_token, queue,
+				      ^(int unused) {
+					      (void)unused;
+					      answer_status_request();
+				      });
+	if (rc != NOTIFY_STATUS_OK) {
+		os_log_error(gLog, "[%{public}s] status request register failed: %u",
+			     gProcessName, rc);
+		notify_cancel(gStatusToken);
+		gStatusToken = NOTIFY_TOKEN_INVALID;
 	}
 }
 
@@ -245,8 +326,12 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 	const geq_render_frame frame = {
 		parent, (uintptr_t)inUnit,
 		geq_should_process_in_frame(role, target, output_stage_active, parent)};
-	if (parent && role != GEQ_ROLE_SKIP)
+	if (parent && role != GEQ_ROLE_SKIP) {
+		/* Load first: a store every render would bounce the cache line. */
+		if (atomic_load_explicit(&gNestingSeen, memory_order_relaxed) != 1)
+			atomic_store_explicit(&gNestingSeen, 1, memory_order_relaxed);
 		report_nesting(s, inUnit, inOutputBusNumber, parent, frame.processes);
+	}
 
 	if (gFrameKeyReady) pthread_setspecific(gFrameKey, &frame);
 	const OSStatus status = %orig;
@@ -261,8 +346,9 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
 	if (!frame.processes) return status;
 
-	geq_stream_render(s, &gConfig, (geq_audio_buffer *)ioData->mBuffers,
-			  ioData->mNumberBuffers, inNumberFrames);
+	if (geq_stream_render(s, &gConfig, (geq_audio_buffer *)ioData->mBuffers,
+			      ioData->mNumberBuffers, inNumberFrames))
+		atomic_store_explicit(&gLastProcessedNs, t, memory_order_relaxed);
 	return status;
 }
 
@@ -330,12 +416,9 @@ static void daemon_init(void)
 	}
 
 	gSettingsQueue = dispatch_queue_create("com.timbreeq.settings", DISPATCH_QUEUE_SERIAL);
-	/* No prefs-file fallback: the daemons are sandboxed and cannot read it.
-	 * Until something is published they stay transparent. */
-	dispatch_async(gSettingsQueue, ^{
-		pull_settings();
-	});
-
+	/* Register the listeners BEFORE the initial read: a change posted between
+	 * the read and a later registration would otherwise be lost. Both run on
+	 * the serial queue, so the initial read and any change are ordered. */
 	int changed_token = NOTIFY_TOKEN_INVALID;
 	const uint32_t status = notify_register_dispatch(GEQ_NOTIFY_V2_CHANGED, &changed_token,
 							 gSettingsQueue, ^(int unused) {
@@ -345,6 +428,13 @@ static void daemon_init(void)
 	if (status != NOTIFY_STATUS_OK)
 		os_log_error(gLog, "[%{public}s] notify_register_dispatch failed: %u",
 			     gProcessName, status);
+	register_status_reply(gSettingsQueue);
+
+	/* No prefs-file fallback: the daemons are sandboxed and cannot read it.
+	 * Until something is published they stay transparent. */
+	dispatch_async(gSettingsQueue, ^{
+		pull_settings();
+	});
 
 	/* Without the key nesting is invisible and every candidate is processed,
 	 * exactly as before nesting detection existed. */

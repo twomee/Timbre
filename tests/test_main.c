@@ -504,6 +504,7 @@ int main(void)
 	RUN(run_wire_tests);
 	RUN(run_publish_tests);
 	RUN(run_config_slot_tests);
+	RUN(run_status_tests);
 
 	fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

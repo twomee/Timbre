@@ -108,6 +108,23 @@ size_t geq_registry_count(geq_registry *r)
 	return n;
 }
 
+void geq_registry_role_counts(geq_registry *r, int *mixers, int *outputs)
+{
+	int m = 0, o = 0;
+	for (size_t i = 0; i < GEQ_MAX_STREAMS; i++) {
+		geq_stream *s = &r->streams[i];
+		if (atomic_load_explicit(&s->slot_state, memory_order_acquire) != GEQ_SLOT_READY)
+			continue;
+		const geq_role role = s->role; /* unsynchronized by design: diagnostic */
+		if (role == GEQ_ROLE_MIXER)
+			m++;
+		else if (role == GEQ_ROLE_OUTPUT)
+			o++;
+	}
+	*mixers = m;
+	*outputs = o;
+}
+
 void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, double sample_rate)
 {
 	s->role = role;

@@ -72,6 +72,12 @@ void geq_registry_forget(geq_registry *r, uintptr_t unit);
 /* Number of READY slots. For diagnostics and tests. */
 size_t geq_registry_count(geq_registry *r);
 
+/* Counts READY slots by role (SKIP is not counted). Diagnostic only: `role`
+ * is owned by each stream's render thread and is read here without
+ * synchronization, so a count may be momentarily stale or mid-update. Never
+ * use it for a decision on the render path. */
+void geq_registry_role_counts(geq_registry *r, int *mixers, int *outputs);
+
 /* Stores what the stream is. Resets the crossfade (identity, new sample rate)
  * and sets applied_generation = 0, so the next render reloads the config. */
 void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, double sample_rate);

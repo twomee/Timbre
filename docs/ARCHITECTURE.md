@@ -131,7 +131,10 @@ publishing.
 
 A write that fails part-way (a `notify_set_state` error) leaves the header
 WRITING: daemons read it as torn and keep their current config until the next
-successful publish rewrites all 25 words.
+successful publish rewrites all 25 words. A failed write posts no
+`com.timbreeq.v2.changed`, so running daemons are not even woken. A daemon that
+restarts while the header shows WRITING stays transparent (passes audio
+through untouched) until the next successful publish.
 
 ## The config slot (daemon hand-off)
 
@@ -212,10 +215,14 @@ Every stream owns a `geq_xfade` (two chains with 24 sections and 8 channels of
 history each, about 9 KB). The registry has 64 slots, so about 600 KB of static
 zero-fill memory per daemon, reserved in the image (no malloc on any path, no
 allocation when a stream appears). The daemon does not clear it at load
-(static storage is already zero, which is a valid empty registry), so pages
-become resident only as streams are claimed: a daemon with a handful of live
-streams touches tens of KB, not 600. The fixed size is what makes the slot
-claim a plain CAS.
+(static storage is already zero, which is a valid empty registry). Pages are
+not resident until first touched, but the acquire scan reads `slot_state` in
+all 64 slots, and those words are spread across the array, so once audio has
+played most pages become resident: budget up to ~575 KB per daemon, not tens
+of KB. If memory matters, keep the slot metadata in a separate dense array
+(state words together, `geq_xfade` bodies apart) so the scan touches one page
+and bodies are touched only when claimed. The fixed size is what makes the
+slot claim a plain CAS.
 When all 64 slots are in use, extra streams pass through and slots untouched
 for 10 s are recycled.
 

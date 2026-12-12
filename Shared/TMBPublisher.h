@@ -43,7 +43,9 @@ NSString *TMBKeyForBand(int band);
 /* Takes the publish lock (waits up to ~2 s; NO if it cannot be taken),
  * writes the config with geq_publish_write (generation + 1) and posts
  * GEQ_NOTIFY_V2_CHANGED. NO + os_log on any failure. Blocks: do not call on
- * the main thread. Exposed for plan 2, which publishes from device profiles. */
+ * the main thread, and never from the publisher's own serial queue (the async
+ * publish runs there: calling a blocking method from it would wait on itself
+ * and deadlock). Exposed for plan 2, which publishes from device profiles. */
 + (BOOL)publishConfig:(const geq_config *)config;
 
 /* Writes the gains of a preset (GEQ_NUM_BANDS values) into the prefs domain.

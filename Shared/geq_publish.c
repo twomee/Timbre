@@ -88,6 +88,57 @@ double geq_peak_gain_db(const geq_filter_set *set)
 	return isfinite(peak) ? peak : 0.0;
 }
 
+#define LIMIT_PREAMP_FLOOR_DB (-25.5)
+#define LIMIT_BISECT_STEPS    20
+
+static int is_boostable(const geq_filter *f)
+{
+	return (f->type == GEQ_FILTER_PEAK || f->type == GEQ_FILTER_LOW_SHELF ||
+	        f->type == GEQ_FILTER_HIGH_SHELF) &&
+	       f->gain_db > 0.0;
+}
+
+/* Peak of `c` with every boostable gain of `orig` multiplied by `k`. */
+static double peak_scaled(const geq_filter_set *orig, double k, geq_filter_set *work)
+{
+	*work = *orig;
+	for (int i = 0; i < clamped_count(work); i++)
+		if (is_boostable(&work->filters[i])) work->filters[i].gain_db *= k;
+	return geq_peak_gain_db(work);
+}
+
+int geq_config_limit_gain(geq_config *c, double max_peak_db)
+{
+	if (!c) return 0;
+	const double peak = geq_peak_gain_db(&c->eq);
+	if (!(c->eq.preamp_db + peak > max_peak_db)) return 0;
+
+	const double needed = max_peak_db - peak;
+	if (needed >= LIMIT_PREAMP_FLOOR_DB) {
+		c->eq.preamp_db = needed;
+		return 1;
+	}
+
+	c->eq.preamp_db = LIMIT_PREAMP_FLOOR_DB;
+	const double budget = max_peak_db - LIMIT_PREAMP_FLOOR_DB;
+	geq_filter_set work;
+	if (peak_scaled(&c->eq, 0.0, &work) > budget) {
+		c->enabled = 0; /* even with no boosts the filters exceed the cap */
+		return 1;
+	}
+	double lo = 0.0, hi = 1.0; /* lo always satisfies the cap */
+	for (int i = 0; i < LIMIT_BISECT_STEPS; i++) {
+		const double mid = 0.5 * (lo + hi);
+		if (peak_scaled(&c->eq, mid, &work) <= budget)
+			lo = mid;
+		else
+			hi = mid;
+	}
+	for (int i = 0; i < clamped_count(&c->eq); i++)
+		if (is_boostable(&c->eq.filters[i])) c->eq.filters[i].gain_db *= lo;
+	return 1;
+}
+
 double geq_compute_preamp_db(const geq_filter_set *merged, int auto_preamp, double manual_db,
                              double correction_preamp_db)
 {

@@ -231,6 +231,93 @@ static int try_lock_nb(const char *path)
 	return r;
 }
 
+static void fill_extreme(geq_config *c)
+{
+	geq_config_default(c);
+	for (int i = 0; i < 24; i++)
+		push(&c->eq, mk(GEQ_FILTER_PEAK, 1000, 24, 1));
+	c->eq.preamp_db = 25.5;
+}
+
+static void test_limit_gain_leaves_safe_config(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 1000, 6, 1));
+	c.eq.preamp_db = -6;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 0);
+	CHECK(c.eq.preamp_db == -6.0);
+	CHECK(c.enabled == 1);
+}
+
+static void test_limit_gain_lowers_preamp_only_when_enough(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 1000, 20, 1));
+	c.eq.preamp_db = 10; /* 30 dB total */
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.eq.preamp_db >= -25.5);
+	CHECK(c.eq.filters[0].gain_db == 20.0); /* gains untouched */
+	CHECK(geq_peak_gain_db(&c.eq) + c.eq.preamp_db <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+}
+
+static void test_limit_gain_caps_forged_config(void)
+{
+	geq_config c;
+	fill_extreme(&c);
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.enabled == 1);
+	CHECK(geq_filter_set_response_db(&c.eq, 48000.0, 1000.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.1);
+	CHECK(geq_peak_gain_db(&c.eq) + c.eq.preamp_db <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+}
+
+static void test_limit_gain_never_raises(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	push(&c.eq, mk(GEQ_FILTER_PEAK, 1000, -6, 1));
+	push(&c.eq, mk(GEQ_FILTER_LOW_SHELF, 80, -3, 0.7));
+	c.eq.preamp_db = -20;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 0);
+	CHECK(c.eq.preamp_db == -20.0);
+}
+
+static void test_limit_gain_result_within_wire_range(void)
+{
+	geq_config c;
+	fill_extreme(&c);
+	geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB);
+	CHECK(c.eq.preamp_db >= -25.5);
+	CHECK(geq_peak_gain_db(&c.eq) + c.eq.preamp_db <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+}
+
+static void test_limit_gain_scales_shelves_and_keeps_cuts(void)
+{
+	geq_config c;
+	fill_extreme(&c);
+	c.eq.count = 23; /* replace one boost with a cut */
+	c.eq.filters[22] = mk(GEQ_FILTER_PEAK, 200, -6, 1);
+	c.eq.filters[0] = mk(GEQ_FILTER_HIGH_SHELF, 8000, 24, 0.7);
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.eq.filters[22].gain_db == -6.0);
+	CHECK(c.eq.filters[0].gain_db < 24.0);
+	CHECK(c.eq.filters[0].gain_db >= 0.0);
+}
+
+static void test_limit_gain_disables_when_unfixable(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	for (int i = 0; i < 24; i++)
+		push(&c.eq, mk(GEQ_FILTER_LOW_PASS, 1000, 0, 10));
+	c.eq.preamp_db = 0;
+	CHECK(geq_peak_gain_db(&c.eq) - 25.5 > GEQ_MAX_PEAK_GAIN_DB);
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.enabled == 0);
+	CHECK(c.eq.preamp_db >= -25.5);
+}
+
 static void test_publish_lock_is_exclusive(void)
 {
 	const char *dir = getenv("TMPDIR");
@@ -397,6 +484,13 @@ void run_publish_tests(void)
 	RUN(test_auto_preamp_ignores_correction_preamp);
 	RUN(test_manual_preamp_clamped_and_added);
 	RUN(test_filters_from_bands_matches_legacy_eq);
+	RUN(test_limit_gain_leaves_safe_config);
+	RUN(test_limit_gain_lowers_preamp_only_when_enough);
+	RUN(test_limit_gain_caps_forged_config);
+	RUN(test_limit_gain_never_raises);
+	RUN(test_limit_gain_result_within_wire_range);
+	RUN(test_limit_gain_scales_shelves_and_keeps_cuts);
+	RUN(test_limit_gain_disables_when_unfixable);
 	RUN(test_publish_lock_is_exclusive);
 	RUN(test_publish_write_increments_generation);
 	RUN(test_publish_write_delegates_ordering);

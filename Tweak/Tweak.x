@@ -32,6 +32,7 @@
 
 #import "../Shared/geq_config_slot.h"
 #import "../Shared/geq_policy.h"
+#import "../Shared/geq_publish.h"
 #import "../Shared/geq_status.h"
 #import "../Shared/geq_stream.h"
 #import "../Shared/geq_wire.h"
@@ -128,6 +129,14 @@ static void pull_settings(void)
 	switch (status) {
 	case GEQ_WIRE_OK:
 		gReadFailureLogged = 0;
+		/* The channel is open to any process that can post to notifyd, so
+		 * bound what a forged message can do (settings queue, not realtime). */
+		if (geq_config_limit_gain(&cfg, GEQ_MAX_PEAK_GAIN_DB))
+			os_log(gLog,
+			       "[%{public}s] settings generation %u exceeded +%.0f dB total gain: "
+			       "limited (preamp %.1f dB, enabled %d)",
+			       gProcessName, (unsigned)generation, GEQ_MAX_PEAK_GAIN_DB,
+			       cfg.eq.preamp_db, cfg.enabled);
 		/* A deselected daemon applies the config with enabled = 0, so its
 		 * streams fade to bit-exact bypass like a master-off. */
 		gSelected = geq_process_enabled(gProcessName, &cfg);

@@ -12,42 +12,12 @@
 #include "../Shared/geq_policy.h"
 #include "../Shared/geq_settings.h"
 #include "../Shared/geq_stream.h"
+#include "check.h"
 
-static int g_failures = 0;
-static int g_checks = 0;
-
-#define CHECK(cond)                                                                                \
-	do {                                                                                       \
-		g_checks++;                                                                        \
-		if (!(cond)) {                                                                     \
-			g_failures++;                                                              \
-			fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);          \
-		}                                                                                  \
-	} while (0)
-
-#define CHECK_NEAR(a, b, tol)                                                                      \
-	do {                                                                                       \
-		g_checks++;                                                                        \
-		const double _a = (a), _b = (b);                                                   \
-		if (fabs(_a - _b) > (tol)) {                                                       \
-			g_failures++;                                                              \
-			fprintf(stderr, "  FAIL %s:%d: %s = %f, expected %f (+-%g)\n", __FILE__,   \
-			        __LINE__, #a, _a, _b, (double)(tol));                              \
-		}                                                                                  \
-	} while (0)
-
-#define RUN(fn)                                                                                    \
-	do {                                                                                       \
-		fprintf(stderr, "- %s\n", #fn);                                                    \
-		fn();                                                                              \
-	} while (0)
+int g_failures = 0;
+int g_checks = 0;
 
 static geq_registry g_reg; /* large; keep off the stack */
-
-static double to_db(double m)
-{
-	return 20.0 * log10(m);
-}
 
 static geq_params flat_params(void)
 {
@@ -814,6 +784,8 @@ int main(void)
 	RUN(test_render_respects_byte_size);
 	RUN(test_render_noop_cases);
 	RUN(test_render_too_many_channels);
+
+	RUN(run_filter_tests);
 
 	fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

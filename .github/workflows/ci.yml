@@ -42,8 +42,12 @@ jobs:
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Build rootless package
         run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
-      - name: Verify arm64e slice uses the ptrauth ABI
-        run: python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
+      # Both binaries load into arm64e processes (the daemons / SpringBoard and
+      # the Settings app); dyld silently refuses either one with the old ABI.
+      - name: Verify arm64e slices use the ptrauth ABI
+        run: |
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/GlobalEQPrefs.bundle/GlobalEQPrefs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: GlobalEQ-rootless

@@ -159,7 +159,12 @@ not current, seeds it with the current chain's filter history (warm start), and
 mixes the output from old to new with a linear gain over 20 ms
 (`GEQ_XFADE_MS`). A set that arrives mid-fade is queued (latest wins) and
 starts when the fade ends. Disabling fades to an empty set, then to bit-exact
-bypass; zero filters and 0 dB means no processing at all.
+bypass; zero filters and 0 dB means no processing at all. Deselecting a daemon
+in settings (the per-daemon switches) does the same: the daemon stores the
+config with `enabled = enabled && selected` (`geq_config_for_process`), so the
+hook keeps running and the streams fade out instead of cutting off mid-block.
+The hook is gated only on "a config has been applied"; until the first
+publish (or if the wire reads EMPTY) every render passes through untouched.
 
 Why crossfade instead of interpolating coefficients:
 

@@ -76,3 +76,9 @@ int geq_process_enabled(const char *process_name, const geq_config *c)
 	if (strcmp(process_name, "mediaserverd") == 0) return c->process_mediaserverd;
 	return 0;
 }
+
+void geq_config_for_process(const char *process_name, geq_config *c)
+{
+	if (!c) return;
+	c->enabled = c->enabled && geq_process_enabled(process_name, c);
+}

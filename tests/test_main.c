@@ -343,6 +343,30 @@ static void test_process_selection(void)
 	CHECK(geq_process_enabled(NULL, &s) == 0);
 }
 
+static void test_config_for_process_folds_selection(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	c.process_mediaserverd = 0;
+
+	geq_config a = c, m = c, sb = c, nul = c;
+	geq_config_for_process("audiomxd", &a);
+	geq_config_for_process("mediaserverd", &m);
+	geq_config_for_process("SpringBoard", &sb);
+	geq_config_for_process(NULL, &nul);
+	CHECK(a.enabled == 1);
+	CHECK(m.enabled == 0);
+	CHECK(sb.enabled == 0);
+	CHECK(nul.enabled == 0);
+	/* Only `enabled` changes: filters, flags and target are kept. */
+	CHECK(m.process_audiomxd == 1 && m.process_mediaserverd == 0);
+	CHECK(m.target == c.target && m.eq.count == c.eq.count);
+
+	c.enabled = 0; /* master off wins over a selected daemon */
+	geq_config_for_process("audiomxd", &c);
+	CHECK(c.enabled == 0);
+}
+
 /* ---------------------------------------------------------------- registry */
 
 static void test_registry_acquire_and_reuse(void)
@@ -553,6 +577,80 @@ static void test_render_nan_then_reconfigure_is_finite(void)
 	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), -4.0, 0.1);
 }
 
+/* ---------------------------------------------------------------- daemon selection */
+
+enum { SEL_N = 48000, SEL_BLK = 256 };
+static float g_sel[SEL_N];
+static int g_sel_pos;
+
+/* Renders frames [at, at + n) of a 1 kHz tone through a mono stream. */
+static void sel_run(geq_stream *s, const geq_config_slot *slot, int at, int n)
+{
+	for (int done = 0; done < n; done += SEL_BLK) {
+		float *p = g_sel + at + done;
+		for (int i = 0; i < SEL_BLK; i++, g_sel_pos++)
+			p[i] = (float)(0.5 * sin(2.0 * M_PI * 1000.0 * g_sel_pos / 48000.0));
+		geq_audio_buffer ab = {1, SEL_BLK * sizeof(float), p};
+		geq_stream_render(s, slot, &ab, 1, SEL_BLK);
+	}
+}
+
+static double sel_max_step(int from, int to)
+{
+	double m = 0.0;
+	for (int i = from + 1; i < to; i++) {
+		const double d = fabs((double)g_sel[i] - (double)g_sel[i - 1]);
+		if (d > m) m = d;
+	}
+	return m;
+}
+
+/* Deselecting this daemon in settings fades the EQ out (to bit-exact bypass)
+ * instead of cutting it, and reselecting fades it back in, as the daemon now
+ * stores the selection folded into `enabled` (geq_config_for_process). */
+static void test_render_daemon_selection_fades(void)
+{
+	geq_registry_init(&g_reg);
+	g_sel_pos = 0;
+	geq_config on = peak_config(9.0);
+	geq_config_for_process("audiomxd", &on);
+	const geq_config_slot *slot = publish(&on);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0xa000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+
+	sel_run(s, slot, 0, 9984); /* fade in + settle */
+	const double steady_eq = sel_max_step(4992, 9984);
+
+	geq_config off = peak_config(9.0);
+	off.process_audiomxd = 0;
+	geq_config_for_process("audiomxd", &off);
+	CHECK(off.enabled == 0);
+	geq_config_slot_store(&g_slot, &off);
+	sel_run(s, slot, 9984, 1536); /* the fade out (960 frames) */
+	const double fade_out = sel_max_step(9984 - 1, 9984 + 1536);
+
+	/* After the fade the stream is bit-exact: no processing at all. */
+	float in[SEL_BLK], buf[SEL_BLK];
+	for (int i = 0; i < SEL_BLK; i++)
+		in[i] = buf[i] = (float)(0.5 * sin(0.37 * i));
+	geq_audio_buffer ab = {1, sizeof buf, buf};
+	CHECK(geq_stream_render(s, slot, &ab, 1, SEL_BLK) == 0);
+	CHECK(memcmp(in, buf, sizeof in) == 0);
+
+	sel_run(s, slot, 11520, 9984);
+	const double steady_flat = sel_max_step(11520 + 4992, 11520 + 9984);
+
+	geq_config_slot_store(&g_slot, &on); /* reselected */
+	sel_run(s, slot, 21504, 1536);
+	const double fade_in = sel_max_step(21504 - 1, 21504 + 1536);
+	sel_run(s, slot, 23040, 9984);
+
+	const double lim = 1.25 * fmax(steady_eq, steady_flat); /* as test_xfade */
+	CHECK(fade_out <= lim);
+	CHECK(fade_in <= lim);
+	CHECK(geq_xfade_needs_processing(&s->xf) == 1);
+}
+
 int main(void)
 {
 	RUN(test_peaking_hits_gain_at_center);
@@ -561,6 +659,7 @@ int main(void)
 	RUN(test_sample_kinds);
 	RUN(test_should_process_matrix);
 	RUN(test_process_selection);
+	RUN(test_config_for_process_folds_selection);
 	RUN(test_nesting_top_level_matches_plain_policy);
 	RUN(test_nesting_auto_skips_inside_processing_render);
 	RUN(test_nesting_diagnostic_targets_stay_raw);
@@ -579,6 +678,7 @@ int main(void)
 	RUN(test_render_too_many_channels);
 	RUN(test_render_recovers_from_nan);
 	RUN(test_render_nan_then_reconfigure_is_finite);
+	RUN(test_render_daemon_selection_fades);
 
 	RUN(run_filter_tests);
 	RUN(run_chain_tests);

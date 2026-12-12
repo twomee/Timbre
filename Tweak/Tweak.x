@@ -59,7 +59,10 @@ static geq_registry gRegistry;
 static geq_config_slot gConfig;
 static _Atomic int gTarget; /* geq_target of gConfig, for the per-render policy */
 static _Atomic uint64_t gLastOutputStageNs;
-static _Atomic int gProcessEnabled; /* this daemon is selected in settings */
+/* A config is in gConfig: the hook processes at all. The per-daemon selection
+ * is NOT this flag: it is folded into gConfig's `enabled` (see pull_settings),
+ * so deselecting fades out instead of cutting off mid-block. */
+static _Atomic int gHasConfig;
 static _Atomic int gVerbose;
 static int gIsAudioDaemon;
 static const char *gProcessName = "";
@@ -84,7 +87,7 @@ static int gReadFailureLogged; /* gSettingsQueue only: one log per failure strea
 static _Atomic uint64_t gLastProcessedNs; /* last render that actually equalized; 0 = never */
 static _Atomic int gNestingSeen;          /* a render ran inside a processing render */
 static uint16_t gAppliedGeneration;       /* wire generation of the config in gConfig */
-static int gConfigApplied;                /* a config has been applied since load */
+static int gSelected;                     /* this daemon is selected in the applied config */
 static char gStatusName[96];              /* GEQ_NOTIFY_STATUS_PREFIX + process name */
 static int gStatusToken = NOTIFY_TOKEN_INVALID;
 
@@ -122,17 +125,22 @@ static void pull_settings(void)
 	switch (status) {
 	case GEQ_WIRE_OK:
 		gReadFailureLogged = 0;
-		/* Config first: by the time a render sees the process enabled, the
-		 * slot already holds what it should fade to. */
+		/* A deselected daemon applies the config with enabled = 0, so its
+		 * streams fade to bit-exact bypass like a master-off. */
+		gSelected = geq_process_enabled(gProcessName, &cfg);
+		geq_config_for_process(gProcessName, &cfg);
+		/* Config first: by the time a render sees gHasConfig, the slot
+		 * already holds what it should fade to. */
 		geq_config_slot_store(&gConfig, &cfg);
 		gAppliedGeneration = generation;
-		gConfigApplied = 1;
 		atomic_store(&gTarget, (int)cfg.target);
 		atomic_store(&gVerbose, cfg.verbose);
-		atomic_store(&gProcessEnabled, geq_process_enabled(gProcessName, &cfg));
+		atomic_store(&gHasConfig, 1);
 		if (cfg.verbose)
-			os_log(gLog, "[%{public}s] settings generation %u count %d enabled %d target %d",
-			       gProcessName, (unsigned)generation, cfg.eq.count, cfg.enabled,
+			os_log(gLog,
+			       "[%{public}s] settings generation %u count %d enabled %d selected %d "
+			       "target %d",
+			       gProcessName, (unsigned)generation, cfg.eq.count, cfg.enabled, gSelected,
 			       (int)cfg.target);
 		break;
 
@@ -141,7 +149,7 @@ static void pull_settings(void)
 		 * SpringBoard publishes. Passing audio through untouched is the
 		 * only safe default for a system daemon. */
 		gReadFailureLogged = 0;
-		atomic_store(&gProcessEnabled, 0);
+		atomic_store(&gHasConfig, 0);
 		break;
 
 	case GEQ_WIRE_TORN:
@@ -169,7 +177,7 @@ static void answer_status_request(void)
 
 	geq_status st = {0};
 	st.loaded = 1;
-	st.active = atomic_load(&gProcessEnabled) && gConfigApplied;
+	st.active = atomic_load(&gHasConfig) && gSelected;
 	geq_registry_role_counts(&gRegistry, &st.mixer_streams, &st.output_streams);
 	st.nesting_seen = atomic_load_explicit(&gNestingSeen, memory_order_relaxed);
 	st.last_render = geq_age_bucket(
@@ -303,7 +311,7 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
        const AudioTimeStamp *inTimeStamp, UInt32 inOutputBusNumber, UInt32 inNumberFrames,
        AudioBufferList *ioData)
 {
-	if (!inUnit || !atomic_load_explicit(&gProcessEnabled, memory_order_relaxed))
+	if (!inUnit || !atomic_load_explicit(&gHasConfig, memory_order_relaxed))
 		return %orig;
 
 	/* Decide BEFORE %orig: renders nested inside this one run during %orig
@@ -408,7 +416,7 @@ static void daemon_init(void)
 	geq_config_slot_init(&gConfig);
 	atomic_store(&gTarget, (int)GEQ_TARGET_AUTO);
 
-	/* gProcessEnabled stays 0 (transparent) unless settings are read. */
+	/* gHasConfig stays 0 (transparent) unless settings are read. */
 	if (!register_wire_tokens()) {
 		os_log_error(gLog, "[%{public}s] settings unavailable; staying inactive",
 			     gProcessName);

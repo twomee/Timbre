@@ -51,3 +51,19 @@
   install a patched SDK into ~/theos/sdks.
 - Bass behaviour on headphones/AirPods not yet checked (a route change may
   also change the unit layout: re-capture logs on AirPods).
+
+## Engine v2 (Timbre) - pending device verification
+
+Branch feat/timbre-engine. Uninstall `com.globaleq.tweak`, install the new
+`.deb` (CI artifact `Timbre-rootless`), respring, then check each item and
+record the result next to it.
+
+- [ ] 1. Settings > Timbre > Bass Reducer, music playing: the bass drops.
+- [ ] 2. Drag a band slider continuously: no clicks.
+- [ ] 3. Master off and on: no click, and it fades.
+- [ ] 4. Verbose on: Console shows the settings line with `generation N, count k`, and a `renders inside unit` line answers the nesting question.
+- [ ] 5. Flat with 1 kHz +6 dB, Auto vs Mixer: Auto is one step quieter if the mixers are chained.
+- [ ] 6. CPU: `ps -o %cpu= -p $(pgrep audiomxd)` sampled 10x during playback, EQ on vs off: difference under 1 %.
+- [ ] 7. Reboot: the EQ is still applied without opening Settings.
+- [ ] 8. Status: `notifyutil -p com.timbreeq.v2.status-request`, then `notifyutil -g com.timbreeq.v2.status.audiomxd` gives a non-zero word (if `notifyutil` is missing, use the verbose log line).
+- [ ] 9. AirPods with Spatial Audio: still equalized.

@@ -1,0 +1,64 @@
+# ADR 0002: Carry the config over several notifyd names with a generation counter
+
+Status: accepted; implemented in the Timbre engine (branch feat/timbre-engine), device verification pending (see `.claude/dev-docs/2026-12-12-globaleq-device-verification.md`)
+
+## Context
+
+The v1 engine sent all settings as one 64-bit notifyd state word (10 bands x 5
+bits plus flags). The Timbre engine is parametric: up to 24 filters, each with
+type, frequency, gain and Q, plus a preamp and flags. That needs about 35 bits
+per filter, far more than 64 bits in total. The audio daemons (`audiomxd`,
+`mediaserverd`) are sandboxed, so the transport must be something they can
+reach today and on later iOS 17.x builds.
+
+## Options
+
+1. **Several notifyd names plus a generation counter.** One header name and one
+   name per filter slot (25 words), the writer sets filters first and the
+   header last, readers use a seqlock on the generation. Reuses the channel
+   that is already proven inside the sandbox.
+2. **An XPC service** (for example hosted in SpringBoard) that the daemons
+   query. A proper authenticated channel, but reaching a custom Mach service
+   from a system daemon very likely needs sandbox workarounds: the highest
+   risk of the three, in the one process we must not destabilise.
+3. **A shared file** the daemons read. Depends on sandbox paths that change
+   between iOS versions and gives no change notification by itself.
+
+## Decision
+
+Option 1. Names are `com.timbreeq.v2.hdr`, `com.timbreeq.v2.f00` .. `f23` and
+the signal `com.timbreeq.v2.changed`; the layout is in `Shared/geq_wire.h`.
+Publishers (Settings pane and SpringBoard, through `TMBPublisher`) write
+filters, then the header with `generation + 1`, then post `changed`. Daemons
+read header -> filters -> header, retry up to 3 times, and keep the previous
+config if the read stays torn. Concurrent publishers are serialised by an
+`flock`-based publish lock. Unpacking clamps every field.
+
+## Consequences
+
+* The channel is open: any process can write the names, so any installed app
+  could change or disable the EQ. This stays a documented limitation. The
+  impact is bounded because daemons clamp every field (gain, preamp, Q,
+  frequency, type, count), so a forged config is one the UI could also
+  produce, and none can cause out-of-range memory access. A MAC would not help
+  (sandboxed readers can read any key the daemons can, and notifyd state is
+  world-readable). The real fix would be option 2 with an audit-token check.
+* The publish lock covers concurrent writers. The seqlock alone detects a
+  writer that is mid-write but cannot distinguish two interleaved writers, so
+  Settings and SpringBoard take `/var/mobile/Library/Caches/com.timbreeq.publish.lock`
+  around read-generation / write / post. The wait is bounded (~200 ms); if the
+  lock cannot be taken the publisher logs and publishes anyway, because a rare
+  mixed set is better than a missed route change.
+* Known limitation: a failed partial write (a `notify_set_state` error half
+  way through the 25 words) can leave a mixed set of filters until the next
+  successful publish, because the header may not have been rewritten. Closing
+  this with a "writing" bit in the header, which readers would treat as torn,
+  is planned and not implemented yet.
+* A config is not atomic on the wire, so every reader needs the seqlock and a
+  bounded retry. The daemon then hands the result to render threads through a
+  second, in-memory seqlock (`geq_config_slot`) so the render thread never
+  blocks.
+* notifyd state is lost on reboot: SpringBoard republishes at launch.
+* 16-bit generations wrap; readers only test "different from the applied one".
+* The v1 names (`com.globaleq.*`) are retired. The tweak and the daemons ship
+  in one package, so mixed versions cannot occur.

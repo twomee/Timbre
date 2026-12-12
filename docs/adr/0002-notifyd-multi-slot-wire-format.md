@@ -66,8 +66,9 @@ stays torn. Concurrent publishers are serialised by an
   blocks.
 * The channel is open: any process that can post to notifyd can publish. The
   daemon therefore caps what it applies (`geq_config_limit_gain`): the
-  chain-exact peak (checked at 44.1, 48 and 96 kHz, with extra samples at each
-  filter's centre and half-bandwidth edges) plus preamp plus a 0.5 dB margin
+  chain-exact peak (checked at every standard rate from 8 to 192 kHz over 10 Hz to
+  0.499 fs, with extra samples at each filter's centre and half-bandwidth
+  edges) plus preamp plus a 0.5 dB margin
   never exceeds +12 dB. It lowers the preamp first, then scales
   positive peak/shelf gains if the preamp floor (-25.5 dB) is not enough, and
   disables the config if even that cannot satisfy the cap. A forged message

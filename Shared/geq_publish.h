@@ -36,8 +36,9 @@ double geq_peak_gain_db(const geq_filter_set *set);
 /* Enforces limiter_peak + c->eq.preamp_db + 0.5 dB <= max_peak_db, where
  * limiter_peak is the worst filters-only response of the chain the daemon
  * would build (geq_chain_configure: same Nyquist guard and minimum-gain drops)
- * at 44.1, 48 and 96 kHz, sampled on a 192-point log grid plus each filter's
- * f0 and f0*(1 +- 0.5/Q). Never raises anything:
+ * at every standard rate 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 88.2, 96,
+ * 176.4 and 192 kHz, sampled on a log grid 10 Hz..0.499*fs (endpoints exact)
+ * plus each filter's  * f0 and f0*(1 +- 0.5/Q), clamped into that band. Never raises anything:
  *  1. lowers preamp_db (down to the wire floor -25.5);
  *  2. if that is not enough, sets the preamp to -25.5 and scales every
  *     positive peak/shelf gain by one common factor (bisection, <= 20 steps);

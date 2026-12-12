@@ -94,7 +94,12 @@ double geq_peak_gain_db(const geq_filter_set *set)
 #define LIMIT_BISECT_STEPS    20
 #define LIMIT_MARGIN_DB       0.5
 
-static const double limit_rates[] = {44100.0, 48000.0, 96000.0};
+static const double limit_rates[] = {8000.0,  11025.0, 16000.0, 22050.0, 24000.0,  32000.0,
+                                     44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+#define LIMIT_RATE_COUNT   ((int)(sizeof(limit_rates) / sizeof(limit_rates[0])))
+#define LIMIT_GRID_POINTS  256
+#define LIMIT_F_MIN        10.0
+#define LIMIT_NYQUIST_FRAC 0.499
 
 static int is_boostable(const geq_filter *f)
 {
@@ -103,17 +108,21 @@ static int is_boostable(const geq_filter *f)
 	       f->gain_db > 0.0;
 }
 
+/* f is clamped into the band, never rejected. */
 static void limit_probe(const geq_chain *ch, double f, double *peak)
 {
-	if (!(f >= 20.0) || f >= ch->sample_rate * 0.5) return;
+	const double top = ch->sample_rate * LIMIT_NYQUIST_FRAC;
+	if (f < LIMIT_F_MIN) f = LIMIT_F_MIN;
+	if (f > top) f = top;
 	const double r = geq_chain_response_db(ch, f);
 	if (r > *peak) *peak = r;
 }
 
-/* Filters-only peak as the daemon's chain would render it: for each device
- * rate the chain's own Nyquist guard and minimum-gain drops apply. Samples a
- * 192-point log grid plus, per filter, f0 and f0*(1 +- 0.5/Q) so a narrow
- * peak between grid points is not missed. Stack only. */
+/* Filters-only peak as the daemon's chain would render it, at every standard
+ * device rate (the chain's own Nyquist guard and minimum-gain drops differ per
+ * rate). Per rate: a log grid 10 Hz..0.499 fs with both endpoints exact, plus
+ * per filter f0 and f0*(1 +- 0.5/Q) so a narrow peak between grid points is not
+ * missed. Stack only. */
 static double limiter_peak_db(const geq_filter_set *set)
 {
 	geq_filter_set flat = *set;
@@ -124,11 +133,20 @@ static double limiter_peak_db(const geq_filter_set *set)
 	double peak = -INFINITY;
 	geq_chain ch;
 	geq_chain_reset(&ch);
-	for (size_t r = 0; r < sizeof(limit_rates) / sizeof(limit_rates[0]); r++) {
+	for (int r = 0; r < LIMIT_RATE_COUNT; r++) {
 		geq_chain_configure(&ch, &flat, limit_rates[r]);
-		const double lo = log(20.0), hi = log(20000.0);
-		for (int i = 0; i < PEAK_POINTS; i++)
-			limit_probe(&ch, exp(lo + (hi - lo) * i / (PEAK_POINTS - 1)), &peak);
+		const double top = limit_rates[r] * LIMIT_NYQUIST_FRAC;
+		const double ratio = top / LIMIT_F_MIN;
+		for (int i = 0; i < LIMIT_GRID_POINTS; i++) {
+			double f;
+			if (i == 0)
+				f = LIMIT_F_MIN;
+			else if (i == LIMIT_GRID_POINTS - 1)
+				f = top;
+			else
+				f = LIMIT_F_MIN * pow(ratio, (double)i / (LIMIT_GRID_POINTS - 1));
+			limit_probe(&ch, f, &peak);
+		}
 		for (int i = 0; i < n; i++) {
 			const double f0 = clampd(flat.filters[i].freq_hz, 20.0, 20000.0);
 			const double q = clampd(flat.filters[i].q, 0.1, 10.0);

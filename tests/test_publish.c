@@ -320,28 +320,37 @@ static void test_limit_gain_disables_when_unfixable(void)
 	CHECK(c.eq.preamp_db >= -25.5);
 }
 
-/* Independent of the limiter: dense scan 20 Hz..min(20k, 0.45 fs) through a
- * chain configured at `fs`; the worst response incl. preamp. */
-static double dense_peak_db(const geq_config *c, double fs)
+static const double test_rates[] = {8000.0,  11025.0, 16000.0, 22050.0, 24000.0,  32000.0,
+                                    44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+#define TEST_RATES ((int)(sizeof(test_rates) / sizeof(test_rates[0])))
+
+/* Independent of the limiter: dense scan 10 Hz..0.499 fs through a chain
+ * configured at `fs`; the worst response incl. preamp. */
+static double dense_peak_db(const geq_config *c, double fs, int points)
 {
 	geq_chain ch;
 	geq_chain_reset(&ch);
 	geq_chain_configure(&ch, &c->eq, fs);
-	const double hi_f = fmin(20000.0, 0.45 * fs);
+	const double hi_f = 0.499 * fs;
 	double worst = -1e9;
-	for (int i = 0; i < 6000; i++) {
-		const double f = 20.0 * pow(hi_f / 20.0, i / 5999.0);
+	for (int i = 0; i < points; i++) {
+		const double f = 10.0 * pow(hi_f / 10.0, (double)i / (points - 1));
 		const double r = geq_chain_response_db(&ch, f);
 		if (r > worst) worst = r;
 	}
 	return worst;
 }
 
+static int dense_cap_holds(const geq_config *c, int points)
+{
+	for (int r = 0; r < TEST_RATES; r++)
+		if (dense_peak_db(c, test_rates[r], points) > GEQ_MAX_PEAK_GAIN_DB + 0.01) return 0;
+	return 1;
+}
+
 static void check_dense_cap(const geq_config *c)
 {
-	CHECK(dense_peak_db(c, 44100.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
-	CHECK(dense_peak_db(c, 48000.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
-	CHECK(dense_peak_db(c, 96000.0) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(dense_cap_holds(c, 6000));
 }
 
 static void test_limit_gain_caps_high_q_off_grid(void)
@@ -371,6 +380,78 @@ static void test_limit_gain_caps_at_all_rates(void)
 	c.eq.preamp_db = 25.5;
 	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
 	check_dense_cap(&c);
+}
+
+static void test_limit_gain_caps_low_edge(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	for (int i = 0; i < 12; i++)
+		push(&c.eq, mk(GEQ_FILTER_LOW_SHELF, 20, 24, 0.1));
+	for (int i = 0; i < 12; i++)
+		push(&c.eq, mk(GEQ_FILTER_PEAK, 20, 24, 0.5));
+	c.eq.preamp_db = 25.5;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(c.enabled == 1);
+	check_dense_cap(&c);
+}
+
+static void test_limit_gain_caps_low_rate(void)
+{
+	/* At 16 kHz the 8 kHz cut is above the guard (0.45 * 16000 = 7200) and is
+	 * dropped, so the 6 kHz boost is no longer offset. */
+	geq_config c;
+	geq_config_default(&c);
+	for (int i = 0; i < 6; i++)
+		push(&c.eq, mk(GEQ_FILTER_PEAK, 6000, 24, 0.5));
+	for (int i = 0; i < 6; i++)
+		push(&c.eq, mk(GEQ_FILTER_PEAK, 8000, -24, 0.5));
+	c.eq.preamp_db = 25.5;
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	CHECK(dense_peak_db(&c, 16000.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	check_dense_cap(&c);
+}
+
+static void test_limit_gain_caps_ultrasonic(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	for (int i = 0; i < 12; i++)
+		push(&c.eq, mk(GEQ_FILTER_PEAK, 21000, 24, 0.5));
+	for (int i = 0; i < 12; i++)
+		push(&c.eq, mk(GEQ_FILTER_HIGH_SHELF, 20000, 24, 0.7));
+	c.eq.preamp_db = 25.5;
+	geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB);
+	CHECK(dense_peak_db(&c, 44100.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(dense_peak_db(&c, 48000.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(dense_peak_db(&c, 96000.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+}
+
+static uint32_t lcg_state = 12345u;
+static double lcg_unit(void)
+{
+	lcg_state = lcg_state * 1664525u + 1013904223u;
+	return (double)(lcg_state >> 8) / 16777216.0;
+}
+
+static void test_limit_gain_random_configs(void)
+{
+	lcg_state = 12345u;
+	for (int n = 0; n < 200; n++) {
+		geq_config c;
+		geq_config_default(&c);
+		const int count = 1 + (int)(lcg_unit() * 24.0);
+		for (int i = 0; i < count && c.eq.count < 24; i++) {
+			const geq_filter_type t = (geq_filter_type)(int)(lcg_unit() * 5.0);
+			const double f = 20.0 * pow(1000.0, lcg_unit());
+			const double g = -24.0 + 48.0 * lcg_unit();
+			const double q = 0.1 * pow(100.0, lcg_unit());
+			push(&c.eq, mk(t, f, g, q));
+		}
+		c.eq.preamp_db = 25.5;
+		geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB);
+		CHECK(c.enabled == 0 || dense_cap_holds(&c, 1500));
+	}
 }
 
 static void test_limit_gain_nan_preamp_disables(void)
@@ -558,6 +639,10 @@ void run_publish_tests(void)
 	RUN(test_limit_gain_disables_when_unfixable);
 	RUN(test_limit_gain_caps_high_q_off_grid);
 	RUN(test_limit_gain_caps_at_all_rates);
+	RUN(test_limit_gain_caps_low_edge);
+	RUN(test_limit_gain_caps_low_rate);
+	RUN(test_limit_gain_caps_ultrasonic);
+	RUN(test_limit_gain_random_configs);
 	RUN(test_limit_gain_nan_preamp_disables);
 	RUN(test_publish_lock_is_exclusive);
 	RUN(test_publish_write_increments_generation);

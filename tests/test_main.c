@@ -786,6 +786,7 @@ int main(void)
 	RUN(test_render_too_many_channels);
 
 	RUN(run_filter_tests);
+	RUN(run_chain_tests);
 
 	fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -58,15 +58,17 @@ Branch feat/timbre-engine. Uninstall `com.globaleq.tweak`, install the new
 `.deb` (CI artifact `Timbre-rootless`), respring, then check each item and
 record the result next to it.
 
-- [ ] 1. Settings > Timbre > Bass Reducer, music playing: the bass drops.
-- [ ] 2. Drag a band slider continuously: no clicks.
-- [ ] 3. Master off and on: no click, and it fades.
+- [x] 1. Settings > Timbre > Bass Reducer, music playing: the bass drops.
+- [x] 2. Drag a band slider continuously: no clicks.
+- [x] 3. Master off and on: no click, and it fades.
 - [ ] 4. Verbose on: Console shows the settings line with `settings generation N count k` (no commas; it also shows `enabled`, `selected`, `target`), and a `renders inside unit` line answers the nesting question.
 - [ ] 5. Flat with 1 kHz +6 dB, Auto vs Mixer: Auto is one step quieter if the mixers are chained.
 - [ ] 6. CPU: `ps -o %cpu= -p $(pgrep audiomxd)` sampled 10x during playback, EQ on vs off: difference under 1 %.
-- [ ] 7. Reboot: the EQ is still applied without opening Settings.
+- [x] 7. Reboot: the EQ is still applied without opening Settings.
 - [ ] 8. Status: `notifyutil -p com.timbreeq.v2.status-request`, then `notifyutil -g com.timbreeq.v2.status.audiomxd` gives a non-zero word (if `notifyutil` is missing, use the verbose log line).
 - [ ] 9. AirPods with Spatial Audio: still equalized.
-- [ ] 10. Drag one band slowly through 0 dB (e.g. -2 to +2) with music playing: listen for a blip as the band drops out of and back into the filter list.
+- [x] 10. Drag one band slowly through 0 dB (e.g. -2 to +2) with music playing: listen for a blip as the band drops out of and back into the filter list.
 - [ ] 11. Toggle audiomxd off and on in the pane with music playing: no click; it fades out and back in (status `active` follows).
 - [ ] 12. (Optional) Play a file containing a NaN sample: audio continues after at most one muted block; the EQ fades back in.
+
+Results 2026-12-12 (owner, iPhone 15 Pro, iOS 17.1.1, build 1.0.0~engine1 from PR #2 CI): installed and working; no clicks dragging a band through 0 dB; master off/on fades smoothly; EQ still applied after reboot without opening Settings. Items 4-6, 8, 9, 11, 12 not yet run.

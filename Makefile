@@ -17,7 +17,7 @@ TWEAK_NAME = Timbre
 
 Timbre_FILES = Tweak/Tweak.x \
 	Shared/geq_dsp.c Shared/geq_settings.c Shared/geq_policy.c Shared/geq_stream.c \
-	Shared/geq_chain.c Shared/geq_xfade.c Shared/geq_wire.c \
+	Shared/geq_chain.c Shared/geq_xfade.c Shared/geq_wire.c Shared/geq_publish.c \
 	Shared/GEQPrefsBridge.m
 Timbre_CFLAGS = -fobjc-arc -O2 -Wall -Werror
 Timbre_FRAMEWORKS = AudioToolbox Foundation

@@ -181,8 +181,8 @@ generation changed, it retries (max 3, then keeps the previous config and logs).
 Unpacking clamps every field, as today (bounded impact of the open channel).
 
 The **preamp is computed by the publisher** (shared C): the peak of the
-merged response on a log grid, as today's auto preamp does, plus the
-correction's own preamp. The daemon applies exactly what it is given, so the
+merged response on a log grid, as today's auto preamp does (auto); with auto off, the correction's preamp plus the
+manual preamp. The daemon applies exactly what it is given, so the
 curve in the app and the sound always match.
 
 ### 5.4 Daemon engine

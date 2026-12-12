@@ -1,4 +1,5 @@
-/* Publisher math: layer merge, preamp, preset -> filters, publish lock. */
+/* Publisher math: layer merge, preamp, preset -> filters, publish lock,
+ * generation handling of a publish. */
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,7 @@
 #include "../Shared/geq_dsp.h"
 #include "../Shared/geq_publish.h"
 #include "../Shared/geq_settings.h"
+#include "../Shared/geq_wire.h"
 #include "check.h"
 
 static geq_filter mk(geq_filter_type t, double f, double g, double q)
@@ -245,16 +247,141 @@ static void test_publish_lock_is_exclusive(void)
 	geq_publish_unlock(fd);
 	CHECK(try_lock_nb(path) == 0); /* free again */
 
-	/* Contended: lock gives up (~200 ms) and returns -1 instead of hanging. */
+	/* Contended: gives up after max_tries (10 ms apart) and returns -1
+	 * instead of hanging. geq_publish_lock itself waits ~2 s; the short
+	 * variant keeps the test fast. */
 	int holder = open(path, O_RDWR | O_CLOEXEC);
 	CHECK(holder >= 0);
 	CHECK(flock(holder, LOCK_EX | LOCK_NB) == 0);
-	CHECK(geq_publish_lock(path) == -1);
+	CHECK(geq_publish_lock_timeout(path, 3) == -1);
+	CHECK(geq_publish_lock_timeout(path, 0) == -1); /* < 1 means one try */
 	close(holder);
+	const int again = geq_publish_lock_timeout(path, 1);
+	CHECK(again >= 0); /* released by the holder: taken on the first try */
+	geq_publish_unlock(again);
 
 	geq_publish_unlock(-1); /* harmless */
 	CHECK(geq_publish_lock("/nonexistent-dir/x.lock") == -1);
 	unlink(path);
+}
+
+/* ---------------------------------------------------------------- publish write */
+
+enum { HDR = GEQ_MAX_FILTERS };
+
+typedef struct {
+	uint64_t slots[GEQ_MAX_FILTERS + 1];
+	int fail_get, fail_set; /* 1: every get / set fails */
+	int sets;
+	int set_log[64];
+} pub_io;
+
+static int pub_get(void *ctx, int slot, uint64_t *w)
+{
+	pub_io *p = ctx;
+	if (p->fail_get) return 0;
+	*w = p->slots[slot == GEQ_WIRE_SLOT_HDR ? HDR : slot];
+	return 1;
+}
+
+static int pub_set(void *ctx, int slot, uint64_t w)
+{
+	pub_io *p = ctx;
+	if (p->fail_set) return 0;
+	if (p->sets < 64) p->set_log[p->sets] = slot;
+	p->sets++;
+	p->slots[slot == GEQ_WIRE_SLOT_HDR ? HDR : slot] = w;
+	return 1;
+}
+
+static uint16_t header_generation(const pub_io *p)
+{
+	geq_config c;
+	uint16_t gen = 0xBEEF;
+	CHECK(geq_wire_unpack_header(p->slots[HDR], &c, &gen));
+	return gen;
+}
+
+static geq_config two_filter_config(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	c.eq.count = 2;
+	c.eq.filters[0] = mk(GEQ_FILTER_PEAK, 100.0, 3.0, 1.0);
+	c.eq.filters[1] = mk(GEQ_FILTER_PEAK, 2000.0, -3.0, 1.0);
+	return c;
+}
+
+static void test_publish_write_increments_generation(void)
+{
+	pub_io p;
+	memset(&p, 0, sizeof p);
+	geq_wire_io io = {&p, pub_get, pub_set};
+	const geq_config c = two_filter_config();
+	uint16_t written = 0;
+
+	/* Nothing published yet (fresh notifyd): starts at 1. */
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	CHECK(written == 1);
+	CHECK(header_generation(&p) == 1);
+
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	CHECK(written == 2);
+
+	/* Wraps by design. */
+	p.slots[HDR] = geq_wire_pack_header(&c, 65535);
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	CHECK(written == 0);
+	CHECK(header_generation(&p) == 0);
+
+	/* A header left WRITING by a failed publish still provides the base. */
+	p.slots[HDR] = geq_wire_pack_header(&c, 41) | GEQ_WIRE_HDR_WRITING;
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	CHECK(written == 42);
+	CHECK((p.slots[HDR] & GEQ_WIRE_HDR_WRITING) == 0);
+
+	/* An invalid header (garbage, other version) counts as generation 0. */
+	p.slots[HDR] = 0x1234;
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	CHECK(written == 1);
+
+	CHECK(geq_publish_write(&io, &c, NULL) == GEQ_WIRE_OK); /* out is optional */
+}
+
+static void test_publish_write_delegates_ordering(void)
+{
+	pub_io p;
+	memset(&p, 0, sizeof p);
+	geq_wire_io io = {&p, pub_get, pub_set};
+	const geq_config c = two_filter_config();
+	uint16_t written = 0;
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_OK);
+	/* geq_wire_write's protocol: header (WRITING), filters, header. */
+	CHECK(p.sets == 4);
+	CHECK(p.set_log[0] == GEQ_WIRE_SLOT_HDR);
+	CHECK(p.set_log[1] == 0 && p.set_log[2] == 1);
+	CHECK(p.set_log[3] == GEQ_WIRE_SLOT_HDR);
+}
+
+static void test_publish_write_failures(void)
+{
+	pub_io p;
+	memset(&p, 0, sizeof p);
+	geq_wire_io io = {&p, pub_get, pub_set};
+	const geq_config c = two_filter_config();
+	uint16_t written = 777;
+
+	/* Header unreadable: no generation to build on, so nothing is written. */
+	p.fail_get = 1;
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_IO_ERROR);
+	CHECK(p.sets == 0);
+	CHECK(written == 777);
+
+	/* A failing set is reported; written is left alone. */
+	p.fail_get = 0;
+	p.fail_set = 1;
+	CHECK(geq_publish_write(&io, &c, &written) == GEQ_WIRE_IO_ERROR);
+	CHECK(written == 777);
 }
 
 void run_publish_tests(void)
@@ -271,4 +398,7 @@ void run_publish_tests(void)
 	RUN(test_manual_preamp_clamped_and_added);
 	RUN(test_filters_from_bands_matches_legacy_eq);
 	RUN(test_publish_lock_is_exclusive);
+	RUN(test_publish_write_increments_generation);
+	RUN(test_publish_write_delegates_ordering);
+	RUN(test_publish_write_failures);
 }

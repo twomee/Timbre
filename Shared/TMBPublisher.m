@@ -2,6 +2,7 @@
 
 #import <notify.h>
 #import <os/log.h>
+#import <stdatomic.h>
 
 #include "geq_publish.h"
 #include "geq_settings.h"
@@ -134,19 +135,10 @@ static BOOL TMBWriteAndPost(const geq_config *config)
 {
 	const geq_wire_io io = {NULL, TMBWireGet, TMBWireSet};
 
-	/* The daemons only look for a generation different from the last one
-	 * they applied, so a missing or invalid header simply starts from 0. */
-	uint64_t header = 0;
-	if (!io.get(io.ctx, GEQ_WIRE_SLOT_HDR, &header)) return NO;
-	geq_config current;
-	uint16_t generation = 0;
-	if (!geq_wire_unpack_header(header, &current, &generation)) generation = 0;
-
-	const uint16_t next = (uint16_t)(generation + 1); /* wraps by design */
-	const geq_wire_status status = geq_wire_write(&io, config, next);
+	uint16_t written = 0;
+	const geq_wire_status status = geq_publish_write(&io, config, &written);
 	if (status != GEQ_WIRE_OK) {
-		os_log_error(TMBLog(), "writing generation %u failed (status %d)", (unsigned)next,
-		             (int)status);
+		os_log_error(TMBLog(), "writing the config failed (status %d)", (int)status);
 		return NO;
 	}
 
@@ -159,32 +151,27 @@ static BOOL TMBWriteAndPost(const geq_config *config)
 	return YES;
 }
 
-@implementation TMBPublisher
-
-+ (BOOL)publishConfig:(const geq_config *)config
+/* TMBQueue() only. Lock, write, post, unlock. */
+static BOOL TMBPublishOnQueue(const geq_config *config)
 {
-	if (!config) {
-		os_log_error(TMBLog(), "publishConfig: called with NULL");
+	if (!TMBEnsureTokens()) return NO;
+
+	/* Writing without the lock could interleave with another publisher's
+	 * words, which the wire seqlock cannot detect. */
+	const int lock = geq_publish_lock(GEQ_PUBLISH_LOCK_PATH);
+	if (lock < 0) {
+		os_log_error(TMBLog(), "publish lock %{public}s not taken in time; not publishing",
+		             GEQ_PUBLISH_LOCK_PATH);
 		return NO;
 	}
 
-	__block BOOL ok = NO;
-	dispatch_sync(TMBQueue(), ^{
-		if (!TMBEnsureTokens()) return;
-
-		const int lock = geq_publish_lock(GEQ_PUBLISH_LOCK_PATH);
-		if (lock < 0)
-			os_log_error(TMBLog(),
-			             "publish lock %{public}s not taken; publishing without it",
-			             GEQ_PUBLISH_LOCK_PATH);
-
-		ok = TMBWriteAndPost(config);
-		geq_publish_unlock(lock);
-	});
+	const BOOL ok = TMBWriteAndPost(config);
+	geq_publish_unlock(lock);
 	return ok;
 }
 
-+ (BOOL)publishFromPreferences
+/* Builds the config from the prefs domain. NO + os_log on failure. Any thread. */
+static BOOL TMBConfigFromPreferences(geq_config *config)
 {
 	NSUserDefaults *d = TMBDefaults();
 	if (!d) {
@@ -192,8 +179,7 @@ static BOOL TMBWriteAndPost(const geq_config *config)
 		return NO;
 	}
 
-	geq_config config;
-	geq_config_default(&config);
+	geq_config_default(config);
 
 	int gains[GEQ_NUM_BANDS];
 	for (int b = 0; b < GEQ_NUM_BANDS; b++)
@@ -214,18 +200,63 @@ static BOOL TMBWriteAndPost(const geq_config *config)
 	/* Whole dB, as the pane rounds slider values. */
 	const double manualDb = (double)lround([d doubleForKey:TMBKeyPreamp]);
 	merged.preamp_db = geq_compute_preamp_db(&merged, autoPreamp, manualDb, 0.0);
-	config.eq = merged;
+	config->eq = merged;
 
-	config.enabled = TMBBool(d, TMBKeyEnabled, config.enabled);
+	config->enabled = TMBBool(d, TMBKeyEnabled, config->enabled);
 	if ([d objectForKey:TMBKeyTarget]) {
 		const NSInteger t = [d integerForKey:TMBKeyTarget];
-		if (t >= GEQ_TARGET_AUTO && t <= GEQ_TARGET_ALL) config.target = (geq_target)t;
+		if (t >= GEQ_TARGET_AUTO && t <= GEQ_TARGET_ALL) config->target = (geq_target)t;
 	}
-	config.process_audiomxd = TMBBool(d, TMBKeyAudiomxd, config.process_audiomxd);
-	config.process_mediaserverd = TMBBool(d, TMBKeyMediaserverd, config.process_mediaserverd);
-	config.verbose = TMBBool(d, TMBKeyVerbose, NO);
+	config->process_audiomxd = TMBBool(d, TMBKeyAudiomxd, config->process_audiomxd);
+	config->process_mediaserverd = TMBBool(d, TMBKeyMediaserverd, config->process_mediaserverd);
+	config->verbose = TMBBool(d, TMBKeyVerbose, NO);
+	return YES;
+}
 
+/* An asynchronous publish is queued on TMBQueue() and has not started yet. */
+static atomic_bool gAsyncQueued;
+
+@implementation TMBPublisher
+
++ (BOOL)publishConfig:(const geq_config *)config
+{
+	if (!config) {
+		os_log_error(TMBLog(), "publishConfig: called with NULL");
+		return NO;
+	}
+
+	__block BOOL ok = NO;
+	dispatch_sync(TMBQueue(), ^{
+		ok = TMBPublishOnQueue(config);
+	});
+	return ok;
+}
+
++ (BOOL)publishFromPreferences
+{
+	geq_config config;
+	if (!TMBConfigFromPreferences(&config)) return NO;
 	return [self publishConfig:&config];
+}
+
++ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion
+{
+	/* Coalesce: while one publish is queued, later calls ride on it. It reads
+	 * the prefs only when it runs, so it carries every change made before. */
+	if (atomic_exchange(&gAsyncQueued, true)) return;
+
+	dispatch_async(TMBQueue(), ^{
+		/* Clear BEFORE reading the prefs: a change saved after this point
+		 * queues a new publish instead of being missed. */
+		atomic_store(&gAsyncQueued, false);
+
+		geq_config config;
+		const BOOL ok = TMBConfigFromPreferences(&config) && TMBPublishOnQueue(&config);
+		if (completion)
+			dispatch_async(dispatch_get_main_queue(), ^{
+				completion(ok);
+			});
+	});
 }
 
 + (void)writeBandGains:(const int *)gains

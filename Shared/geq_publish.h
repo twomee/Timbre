@@ -8,7 +8,10 @@
 #ifndef GEQ_PUBLISH_H
 #define GEQ_PUBLISH_H
 
+#include <stdint.h>
+
 #include "geq_dsp.h"
+#include "geq_wire.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,10 +40,24 @@ double geq_compute_preamp_db(const geq_filter_set *merged, int auto_preamp, doub
 /* 10 ISO peaks at GEQ_BAND_Q with the given gains (zeros kept; merge drops them). */
 void geq_filters_from_bands(const int gains_db[GEQ_NUM_BANDS], geq_filter_set *out);
 
+/* One publish on the wire: reads the header, takes its generation (0 if the
+ * header is missing or invalid; a WRITING header still counts), writes `cfg`
+ * with generation + 1 (wrapping 65535 -> 0) through geq_wire_write, and on OK
+ * stores that generation in *written_generation (may be NULL). IO_ERROR
+ * without writing anything if the header cannot be read. Caller holds the
+ * publish lock and posts GEQ_NOTIFY_V2_CHANGED after OK. */
+geq_wire_status geq_publish_write(const geq_wire_io *io, const geq_config *cfg,
+                                  uint16_t *written_generation);
+
 /* Cross-process publish lock (flock on `path`, O_CREAT, mode 0644). Returns an
- * fd >= 0 when held, -1 if it could not be taken within ~200 ms (callers log and
- * publish anyway: a rare torn mix beats a missed route change). */
+ * fd >= 0 when held, -1 if it could not be taken within GEQ_PUBLISH_LOCK_TRIES
+ * tries 10 ms apart (~2 s). Callers must then FAIL the publish: writing without
+ * the lock could interleave with another publisher and corrupt the seqlock.
+ * Blocks: never call it on a main thread. */
+#define GEQ_PUBLISH_LOCK_TRIES 200
 int geq_publish_lock(const char *path);
+/* Same, giving up after `max_tries` attempts (< 1 means 1). For tests. */
+int geq_publish_lock_timeout(const char *path, int max_tries);
 void geq_publish_unlock(int fd);
 #define GEQ_PUBLISH_LOCK_PATH "/var/mobile/Library/Caches/com.timbreeq.publish.lock"
 

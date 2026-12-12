@@ -11,7 +11,6 @@
 #define PEAK_POINTS     192
 #define PEAK_FS         48000.0
 #define DROP_BELOW_DB   0.05
-#define LOCK_TRIES      20
 #define LOCK_RETRY_NSEC (10L * 1000000L)
 
 static double clampd(double v, double lo, double hi)
@@ -110,18 +109,43 @@ void geq_filters_from_bands(const int gains_db[GEQ_NUM_BANDS], geq_filter_set *o
 	}
 }
 
-int geq_publish_lock(const char *path)
+geq_wire_status geq_publish_write(const geq_wire_io *io, const geq_config *cfg,
+                                  uint16_t *written_generation)
 {
+	uint64_t header = 0;
+	if (!io->get(io->ctx, GEQ_WIRE_SLOT_HDR, &header)) return GEQ_WIRE_IO_ERROR;
+
+	/* Daemons only look for a generation different from the one they
+	 * applied, so a missing or invalid header simply starts from 0. */
+	geq_config current;
+	uint16_t generation = 0;
+	if (!geq_wire_unpack_header(header, &current, &generation)) generation = 0;
+
+	const uint16_t next = (uint16_t)(generation + 1); /* wraps by design */
+	const geq_wire_status status = geq_wire_write(io, cfg, next);
+	if (status == GEQ_WIRE_OK && written_generation) *written_generation = next;
+	return status;
+}
+
+int geq_publish_lock_timeout(const char *path, int max_tries)
+{
+	if (max_tries < 1) max_tries = 1;
 	const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 	if (fd < 0) return -1;
-	for (int attempt = 0; attempt < LOCK_TRIES; attempt++) {
+	for (int attempt = 0; attempt < max_tries; attempt++) {
 		if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
 		if (errno != EWOULDBLOCK && errno != EINTR) break;
+		if (attempt + 1 == max_tries) break; /* no pointless last sleep */
 		const struct timespec ts = {0, LOCK_RETRY_NSEC};
 		nanosleep(&ts, NULL);
 	}
 	close(fd);
 	return -1;
+}
+
+int geq_publish_lock(const char *path)
+{
+	return geq_publish_lock_timeout(path, GEQ_PUBLISH_LOCK_TRIES);
 }
 
 void geq_publish_unlock(int fd)

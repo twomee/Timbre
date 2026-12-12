@@ -1,8 +1,9 @@
 /*
  * TMBPublisher - turns the user's saved preferences into a v2 config
  * (geq_wire.h) and publishes it through notifyd. Used by:
- *   - the Settings pane, after every change and when it opens
- *   - SpringBoard, once at launch (notifyd state is lost on reboot)
+ *   - the Settings pane, after every change and when it opens (async)
+ *   - SpringBoard, once at launch from a background queue (notifyd state is
+ *     lost on reboot)
  *
  * Not realtime code. Publishing takes the cross-process publish lock, so
  * concurrent publishers never interleave their 25 notifyd words.
@@ -28,13 +29,21 @@ NSString *TMBKeyForBand(int band);
 
 /* Reads the prefs domain (the 10 band gains, autoPreamp, preamp, enabled,
  * target, daemons, verbose), builds the config and publishes it with
- * +publishConfig:. NO + os_log on any failure. */
+ * +publishConfig:. NO + os_log on any failure. Blocks (publish lock): do not
+ * call on the main thread. */
 + (BOOL)publishFromPreferences;
 
-/* Takes the publish lock (publishes without it, logged, if it cannot be
- * taken), reads the current header generation (0 if none), writes the config
- * with generation + 1 and posts GEQ_NOTIFY_V2_CHANGED. NO + os_log on any
- * failure. Exposed for plan 2, which publishes from device profiles. */
+/* Non-blocking, for UI: publishes the prefs on the publisher's serial queue.
+ * Coalesced: while a publish is queued and not yet started, further calls
+ * are absorbed by it (it reads the prefs when it runs, so it publishes the
+ * latest state) and their completions are dropped. `completion` (optional)
+ * runs on the main queue with the result of the publish this call queued. */
++ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion;
+
+/* Takes the publish lock (waits up to ~2 s; NO if it cannot be taken),
+ * writes the config with geq_publish_write (generation + 1) and posts
+ * GEQ_NOTIFY_V2_CHANGED. NO + os_log on any failure. Blocks: do not call on
+ * the main thread. Exposed for plan 2, which publishes from device profiles. */
 + (BOOL)publishConfig:(const geq_config *)config;
 
 /* Writes the gains of a preset (GEQ_NUM_BANDS values) into the prefs domain.

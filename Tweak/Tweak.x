@@ -465,9 +465,13 @@ static void daemon_init(void)
 		if (gIsAudioDaemon) {
 			daemon_init();
 		} else if ([name isEqualToString:@"SpringBoard"]) {
-			/* notifyd state does not survive a reboot. */
-			if (![TMBPublisher publishFromPreferences])
-				os_log_error(gLog, "[SpringBoard] failed to publish settings");
+			/* notifyd state does not survive a reboot. Off the main
+			 * thread: publishing may wait up to ~2 s for the publish
+			 * lock, and the constructor runs before SpringBoard's UI. */
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+				if (![TMBPublisher publishFromPreferences])
+					os_log_error(gLog, "[SpringBoard] failed to publish settings");
+			});
 		}
 	}
 }

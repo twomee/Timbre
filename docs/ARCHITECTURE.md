@@ -118,10 +118,14 @@ looks; it cannot tell two writers apart.
 
 `geq_publish_lock` is an `flock` on
 `/var/mobile/Library/Caches/com.timbreeq.publish.lock`, taken for the whole
-read-generation / write / post sequence, with a bounded wait of about 200 ms.
-If the lock cannot be taken the publisher logs and publishes anyway: a rare
-mixed set is better than a missed route change. Inside one process,
-`TMBPublisher` additionally serialises on a private dispatch queue.
+read-generation / write / post sequence (`geq_publish_write`, then the post),
+with a bounded wait of about 2 s (200 tries, 10 ms apart). If the lock cannot
+be taken the publish **fails** (logged, `NO`): writing without it could
+interleave two writers, which the seqlock cannot detect. Because the wait can
+block, publishing never runs on a main thread: SpringBoard publishes from a
+utility-QoS queue and the Settings pane publishes asynchronously, coalesced
+to the latest state. Inside one process, `TMBPublisher` additionally
+serialises on a private dispatch queue.
 `flock` is released by the kernel if a publisher dies, so a crash cannot wedge
 publishing.
 

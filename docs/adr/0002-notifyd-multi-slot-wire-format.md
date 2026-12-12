@@ -49,9 +49,10 @@ stays torn. Concurrent publishers are serialised by an
 * The publish lock covers concurrent writers. The seqlock alone detects a
   writer that is mid-write but cannot distinguish two interleaved writers, so
   Settings and SpringBoard take `/var/mobile/Library/Caches/com.timbreeq.publish.lock`
-  around read-generation / write / post. The wait is bounded (~200 ms); if the
-  lock cannot be taken the publisher logs and publishes anyway, because a rare
-  mixed set is better than a missed route change.
+  around read-generation / write / post. The wait is bounded (~2 s); if the
+  lock cannot be taken the publish fails and is logged, because writing
+  without it could interleave two writers undetectably. Publishing therefore
+  never runs on a main thread.
 * A failed partial write (a `notify_set_state` error half way through the 25
   words) leaves the header WRITING, so daemons read it as torn and keep their
   previous config until the next successful publish. Guarantee: with writers

@@ -5,7 +5,10 @@
 
 #import "../Shared/TMBPublisher.h"
 
-@implementation GEQRootListController
+@implementation GEQRootListController {
+	/* Main queue only. The failure alert is shown once per failure streak. */
+	BOOL _failureAlertShown;
+}
 
 - (NSArray *)specifiers
 {
@@ -32,19 +35,35 @@
 	[self publish];
 }
 
+/* Never blocks the UI: TMBPublisher publishes on its own queue (it may wait
+ * for the cross-process publish lock) and coalesces rapid slider changes. */
 - (void)publish
 {
-	if (![TMBPublisher publishFromPreferences]) {
-		UIAlertController *alert = [UIAlertController
-		        alertControllerWithTitle:@"Timbre"
-		                         message:@"Could not deliver settings to the audio "
-		                                 @"service. Try reopening this page."
-		                  preferredStyle:UIAlertControllerStyleAlert];
-		[alert addAction:[UIAlertAction actionWithTitle:@"OK"
-		                                          style:UIAlertActionStyleDefault
-		                                        handler:nil]];
-		[self presentViewController:alert animated:YES completion:nil];
+	__weak GEQRootListController *weakSelf = self;
+	[TMBPublisher publishFromPreferencesAsync:^(BOOL ok) {
+		[weakSelf publishFinished:ok];
+	}];
+}
+
+/* Main queue. */
+- (void)publishFinished:(BOOL)ok
+{
+	if (ok) {
+		_failureAlertShown = NO;
+		return;
 	}
+	if (_failureAlertShown || !self.isViewLoaded || !self.view.window) return;
+	_failureAlertShown = YES;
+
+	UIAlertController *alert = [UIAlertController
+	        alertControllerWithTitle:@"Timbre"
+	                         message:@"Could not deliver settings to the audio "
+	                                 @"service. Try reopening this page."
+	                  preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK"
+	                                          style:UIAlertActionStyleDefault
+	                                        handler:nil]];
+	[self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)applyGains:(const int *)gains

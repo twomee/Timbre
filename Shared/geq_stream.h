@@ -39,6 +39,7 @@ typedef struct {
 	geq_sample_kind kind;
 	double sample_rate;
 	uint64_t applied_word; /* settings word the EQ was configured with */
+	int nesting_reported;  /* verbose "renders inside" line already logged */
 	geq_eq eq;
 } geq_stream;
 

@@ -115,6 +115,7 @@ void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, dou
 	s->kind = kind;
 	s->sample_rate = sample_rate;
 	s->applied_word = 0; /* force geq_eq_configure on next render */
+	s->nesting_reported = 0;
 	geq_eq_reset(&s->eq);
 	atomic_store_explicit(&s->needs_describe, 0, memory_order_release);
 }

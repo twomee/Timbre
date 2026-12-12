@@ -39,11 +39,15 @@
 
 ## Open Questions
 
-- **Are the two mixers chained?** If one feeds the other, Auto equalizes the
-  same audio twice (double gain). Logs cannot tell. Proposed diagnostic: a
-  thread-local render depth in the hook; log when one hooked render runs inside
-  another on the same thread, and in Auto process only the outermost mixer.
-  Caveat: an internal pull that bypasses the exported `AudioUnitRender` would
-  not be seen, so "no nesting logged" is not proof of parallel mixers.
+- **Are the two mixers chained?** Nested-render detection is now implemented
+  (render frames linked through a pthread key; Auto skips a render nested in
+  one that equalizes; Mixer/All stay raw). Not yet run on the device. Next
+  install: Verbose on, restart daemons, look for `renders inside unit` lines,
+  and compare Auto vs Mixer with 1 kHz at +6 dB (Mixer louder ⇒ chained).
+  No line + same loudness ⇒ parallel, or a pull the hook cannot see.
+- Local builds: `~/theos/sdks/iPhoneOS26.5.sdk` is a dangling symlink (Xcode
+  now ships 27.2). Building against Xcode's SDK compiles the tweak but not the
+  prefs bundle (no private Preferences.framework). Use CI for the .deb, or
+  install a patched SDK into ~/theos/sdks.
 - Bass behaviour on headphones/AirPods not yet checked (a route change may
   also change the unit layout: re-capture logs on AirPods).

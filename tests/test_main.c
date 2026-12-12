@@ -504,6 +504,131 @@ static void test_ios17_1_1_audiomxd_layout(void)
 	CHECK(geq_registry_count(&g_reg) == 2);
 }
 
+/* ----------------------------------------------------------- nested renders */
+/*
+ * A frame is one hooked AudioUnitRender in progress on a thread; `parent` is
+ * the render it was called from. If mixer B is pulled from inside mixer A's
+ * render, A's output already contains B's audio: equalizing both applies the
+ * EQ twice. Auto equalizes only the outermost processing render.
+ */
+
+static void test_nesting_top_level_matches_plain_policy(void)
+{
+	const geq_role roles[] = {GEQ_ROLE_SKIP, GEQ_ROLE_MIXER, GEQ_ROLE_OUTPUT};
+	const geq_target targets[] = {GEQ_TARGET_AUTO, GEQ_TARGET_MIXER, GEQ_TARGET_OUTPUT,
+	                              GEQ_TARGET_ALL};
+	for (int r = 0; r < 3; r++)
+		for (int t = 0; t < 4; t++)
+			for (int active = 0; active <= 1; active++)
+				CHECK(geq_should_process_in_frame(roles[r], targets[t], active,
+				                                  NULL) ==
+				      geq_should_process(roles[r], targets[t], active));
+	CHECK(geq_frame_processing_ancestor(NULL) == NULL);
+}
+
+static void test_nesting_auto_skips_inside_processing_render(void)
+{
+	const geq_render_frame outer = {NULL, 0xA, 1};
+	CHECK(geq_frame_processing_ancestor(&outer) == &outer);
+	CHECK(geq_should_process_in_frame(GEQ_ROLE_MIXER, GEQ_TARGET_AUTO, 0, &outer) == 0);
+}
+
+static void test_nesting_diagnostic_targets_stay_raw(void)
+{
+	/* Mixer / All are for diagnosis: they keep processing every candidate, so
+	 * comparing Auto with Mixer on the device reveals a chain by ear. */
+	const geq_render_frame outer = {NULL, 0xA, 1};
+	CHECK(geq_should_process_in_frame(GEQ_ROLE_MIXER, GEQ_TARGET_MIXER, 0, &outer) == 1);
+	CHECK(geq_should_process_in_frame(GEQ_ROLE_MIXER, GEQ_TARGET_ALL, 0, &outer) == 1);
+}
+
+static void test_nesting_non_processing_parent_does_not_suppress(void)
+{
+	/* e.g. a mixer pulled by a per-client converter that we skip. */
+	const geq_render_frame converter = {NULL, 0xC, 0};
+	CHECK(geq_frame_processing_ancestor(&converter) == NULL);
+	CHECK(geq_should_process_in_frame(GEQ_ROLE_MIXER, GEQ_TARGET_AUTO, 0, &converter) == 1);
+}
+
+static void test_nesting_finds_processing_grandparent(void)
+{
+	/* mixer A -> converter C -> mixer B: A's output still contains B. */
+	const geq_render_frame a = {NULL, 0xA, 1};
+	const geq_render_frame c = {&a, 0xC, 0};
+	CHECK(geq_frame_processing_ancestor(&c) == &a);
+	CHECK(geq_should_process_in_frame(GEQ_ROLE_MIXER, GEQ_TARGET_AUTO, 0, &c) == 0);
+}
+
+static void test_nesting_walk_is_bounded(void)
+{
+	/* A corrupted (cyclic) chain must not hang the render thread. */
+	geq_render_frame x = {NULL, 0x1, 0}, y = {&x, 0x2, 0};
+	x.parent = &y;
+	CHECK(geq_frame_processing_ancestor(&y) == NULL);
+}
+
+/* Gain at 1 kHz after the inner render, then the outer render, run on the same
+ * buffer (the outer mix contains the inner one), each only if the policy says. */
+static double chained_gain_db(geq_target target)
+{
+	enum { N = 8192, SETTLE = 4096 };
+	static float buf[N];
+	const double fs = 48000.0, f = 1000.0;
+	for (int i = 0; i < N; i++)
+		buf[i] = (float)(0.1 * sin(2.0 * M_PI * f * i / fs));
+
+	geq_settings settings;
+	geq_settings_default(&settings);
+	settings.eq.gains_db[5] = 6; /* 1 kHz band */
+	settings.eq.auto_preamp = 0;
+	settings.eq.preamp_db = 0;
+	settings.target = target;
+	const uint64_t word = geq_settings_pack(&settings);
+
+	geq_registry_init(&g_reg);
+	geq_stream *outer_s = geq_registry_acquire(&g_reg, 0xA, 0, 1);
+	geq_stream *inner_s = geq_registry_acquire(&g_reg, 0xB, 0, 1);
+	geq_stream_describe(outer_s, GEQ_ROLE_MIXER, GEQ_KIND_F32, fs);
+	geq_stream_describe(inner_s, GEQ_ROLE_MIXER, GEQ_KIND_F32, fs);
+	geq_audio_buffer ab = {1, sizeof(buf), buf};
+
+	/* The hook decides the outer render before calling %orig, inside which
+	 * the inner render runs; the inner one is post-processed first. */
+	const geq_render_frame outer = {
+	        NULL, 0xA, geq_should_process_in_frame(GEQ_ROLE_MIXER, target, 0, NULL)};
+	if (geq_should_process_in_frame(GEQ_ROLE_MIXER, target, 0, &outer))
+		geq_stream_render(inner_s, word, &ab, 1, N);
+	if (outer.processes) geq_stream_render(outer_s, word, &ab, 1, N);
+
+	double in = 0, out = 0;
+	for (int i = SETTLE; i < N; i++) {
+		const double x = 0.1 * sin(2.0 * M_PI * f * i / fs);
+		in += x * x;
+		out += (double)buf[i] * buf[i];
+	}
+	return 10.0 * log10(out / in);
+}
+
+static void test_describe_rearms_nesting_report(void)
+{
+	/* The verbose "renders inside" line is logged once per description, like
+	 * the unit line, so a format change re-reports the layout. */
+	geq_registry_init(&g_reg);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0xB, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 44100.0);
+	CHECK(s->nesting_reported == 0);
+	s->nesting_reported = 1;
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	CHECK(s->nesting_reported == 0);
+}
+
+static void test_chained_mixers_equalized_once_in_auto(void)
+{
+	CHECK_NEAR(chained_gain_db(GEQ_TARGET_AUTO), 6.0, 0.5);
+	/* Control: the raw Mixer target shows the double EQ this prevents. */
+	CHECK_NEAR(chained_gain_db(GEQ_TARGET_MIXER), 12.0, 0.5);
+}
+
 static void test_process_selection(void)
 {
 	geq_settings s;
@@ -672,6 +797,14 @@ int main(void)
 	RUN(test_sample_kinds);
 	RUN(test_should_process_matrix);
 	RUN(test_process_selection);
+	RUN(test_nesting_top_level_matches_plain_policy);
+	RUN(test_nesting_auto_skips_inside_processing_render);
+	RUN(test_nesting_diagnostic_targets_stay_raw);
+	RUN(test_nesting_non_processing_parent_does_not_suppress);
+	RUN(test_nesting_finds_processing_grandparent);
+	RUN(test_nesting_walk_is_bounded);
+	RUN(test_chained_mixers_equalized_once_in_auto);
+	RUN(test_describe_rearms_nesting_report);
 	RUN(test_device_settings_words_decode);
 	RUN(test_ios17_1_1_audiomxd_layout);
 	RUN(test_registry_acquire_and_reuse);

@@ -11,6 +11,11 @@
  * holds the rendered PCM for that unit; we filter it in place before the
  * caller (the next stage of the server's graph) consumes it.
  *
+ * Renders nest: a mixer pulls its inputs, possibly by calling AudioUnitRender
+ * on another mixer. Each hooked call pushes a frame (on its own C stack,
+ * linked through a pthread key) before %orig, so a nested render can see that
+ * an enclosing render will equalize the mix it feeds, and Auto skips it.
+ *
  * Realtime rules for everything reached from the AudioUnitRender hook:
  * no Objective-C, no malloc, no blocking locks, no file IO, no logging except
  * the one-time "new unit" diagnostics, which only fire when verbose is on.
@@ -21,6 +26,7 @@
 #import <mach/mach_time.h>
 #import <notify.h>
 #import <os/log.h>
+#import <pthread.h>
 #import <stdatomic.h>
 #import <stddef.h>
 
@@ -55,6 +61,11 @@ static int gIsAudioDaemon;
 static const char *gProcessName = "";
 static os_log_t gLog;
 static double gTicksToNs = 1.0;
+/* Innermost geq_render_frame of the current thread. A pthread key rather than
+ * _Thread_local: a dylib's TLV is allocated lazily (malloc) on first access in
+ * each thread, which must not happen on the render thread. */
+static pthread_key_t gFrameKey;
+static int gFrameKeyReady;
 
 static inline uint64_t now_ns(void)
 {
@@ -148,6 +159,22 @@ static void describe_stream(geq_stream *s, AudioUnit unit, UInt32 bus)
 	}
 }
 
+/* Verbose only, once per stream (reset on re-describe): the evidence for
+ * whether mixers are chained on this firmware. */
+static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
+			   const geq_render_frame *parent, int processes)
+{
+	if (s->nesting_reported || !atomic_load_explicit(&gVerbose, memory_order_relaxed))
+		return;
+	s->nesting_reported = 1;
+	const geq_render_frame *owner = geq_frame_processing_ancestor(parent);
+	os_log(gLog,
+	       "[%{public}s] unit %p bus %u renders inside unit %p; equalizing ancestor %p "
+	       "-> %{public}s",
+	       gProcessName, unit, (unsigned)bus, (void *)parent->unit,
+	       (void *)(owner ? owner->unit : 0), processes ? "equalized here" : "skipped");
+}
+
 #pragma mark - Hooks
 
 %group AudioDaemon
@@ -156,33 +183,46 @@ static void describe_stream(geq_stream *s, AudioUnit unit, UInt32 bus)
        const AudioTimeStamp *inTimeStamp, UInt32 inOutputBusNumber, UInt32 inNumberFrames,
        AudioBufferList *ioData)
 {
-	const OSStatus status = %orig;
+	if (!inUnit || !atomic_load_explicit(&gProcessEnabled, memory_order_relaxed))
+		return %orig;
 
-	if (status != noErr || !inUnit || !ioData || ioData->mNumberBuffers == 0 ||
-	    inNumberFrames == 0)
-		return status;
-	if (!atomic_load_explicit(&gProcessEnabled, memory_order_relaxed)) return status;
-	if (ioActionFlags && (*ioActionFlags & kAudioUnitRenderAction_OutputIsSilence))
-		return status;
-
+	/* Decide BEFORE %orig: renders nested inside this one run during %orig
+	 * and need to know whether this render will equalize their output. */
 	const uint64_t t = now_ns();
 	geq_stream *s = geq_registry_acquire(&gRegistry, (uintptr_t)inUnit, inOutputBusNumber, t);
-	if (!s) return status;
-
-	if (atomic_load_explicit(&s->needs_describe, memory_order_acquire))
+	if (s && atomic_load_explicit(&s->needs_describe, memory_order_acquire))
 		describe_stream(s, inUnit, inOutputBusNumber);
-	if (s->role == GEQ_ROLE_SKIP) return status;
-
-	if (s->role == GEQ_ROLE_OUTPUT)
-		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
+	const geq_role role = s ? s->role : GEQ_ROLE_SKIP;
 
 	const uint64_t word = atomic_load_explicit(&gSettingsWord, memory_order_relaxed);
 	geq_settings settings;
 	geq_settings_unpack(word, &settings);
 
+	/* An output-stage render is itself evidence that the output stage is live. */
 	const uint64_t last_out = atomic_load_explicit(&gLastOutputStageNs, memory_order_relaxed);
-	const int output_stage_active = last_out != 0 && t - last_out < GEQ_OUTPUT_STAGE_WINDOW_NS;
-	if (!geq_should_process(s->role, settings.target, output_stage_active)) return status;
+	const int output_stage_active = role == GEQ_ROLE_OUTPUT ||
+					(last_out != 0 && t - last_out < GEQ_OUTPUT_STAGE_WINDOW_NS);
+
+	const geq_render_frame *parent =
+		gFrameKeyReady ? (const geq_render_frame *)pthread_getspecific(gFrameKey) : NULL;
+	const geq_render_frame frame = {
+		parent, (uintptr_t)inUnit,
+		geq_should_process_in_frame(role, settings.target, output_stage_active, parent)};
+	if (parent && role != GEQ_ROLE_SKIP)
+		report_nesting(s, inUnit, inOutputBusNumber, parent, frame.processes);
+
+	if (gFrameKeyReady) pthread_setspecific(gFrameKey, &frame);
+	const OSStatus status = %orig;
+	if (gFrameKeyReady) pthread_setspecific(gFrameKey, parent);
+
+	if (status != noErr || !ioData || ioData->mNumberBuffers == 0 || inNumberFrames == 0)
+		return status;
+	if (ioActionFlags && (*ioActionFlags & kAudioUnitRenderAction_OutputIsSilence))
+		return status;
+
+	if (role == GEQ_ROLE_OUTPUT)
+		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
+	if (!frame.processes) return status;
 
 	geq_stream_render(s, word, (geq_audio_buffer *)ioData->mBuffers, ioData->mNumberBuffers,
 			  inNumberFrames);
@@ -247,6 +287,14 @@ static void daemon_init(void)
 	if (status != NOTIFY_STATUS_OK)
 		os_log_error(gLog, "[%{public}s] notify_register_dispatch failed: %u",
 			     gProcessName, status);
+
+	/* Without the key nesting is invisible and every candidate is processed,
+	 * exactly as before nesting detection existed. */
+	if (pthread_key_create(&gFrameKey, NULL) == 0)
+		gFrameKeyReady = 1;
+	else
+		os_log_error(gLog, "[%{public}s] pthread_key_create failed; nesting detection off",
+			     gProcessName);
 
 	%init(AudioDaemon);
 	os_log(gLog, "[%{public}s] GlobalEQ loaded", gProcessName);

@@ -77,9 +77,11 @@ items += [
     group(
         "Advanced",
         "Target selects which stage of the audio server is "
-        "equalized. Keep Auto. If you hear no effect, try Mixer; if the "
-        "effect sounds doubled, disable one daemon. Verbose logging writes "
-        "unit diagnostics to the system log (filter by 'GlobalEQ').",
+        "equalized. Keep Auto: it equalizes the final mix once, even when "
+        "mixers feed each other. Mixer and All process every candidate and "
+        "are for diagnosis; if Mixer sounds stronger than Auto, the mixers "
+        "are chained. Verbose logging writes unit diagnostics to the system "
+        "log (filter by 'GlobalEQ').",
     ),
     {
         "cell": "PSSegmentCell",

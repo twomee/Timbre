@@ -73,6 +73,26 @@ policy (`geq_policy.c`) classifies each unit once (cached, re-done on
 same audio is never equalized twice. `Mixer`/`Output`/`All` exist for
 diagnosis on firmware where Auto picks the wrong stage.
 
+### Nested renders (chained mixers)
+
+Two units of the *same* role can also be in series: mixer A pulls its input
+by rendering mixer B, so A's output already contains B's. Equalizing both
+doubles the EQ. The role policy cannot see this; the call nesting can.
+
+* Each hooked `AudioUnitRender` builds a `geq_render_frame` on its own C stack
+  **before** `%orig` (role, and whether it will equalize), and publishes it
+  through a pthread key; the frame links to the enclosing render's frame.
+* A render nested inside a render that equalizes is skipped in **Auto**
+  (`geq_should_process_in_frame`). Mixer / Output / All stay raw, so comparing
+  Auto with Mixer on a device tells by ear whether the mixers are chained.
+* Why a pthread key and not `_Thread_local`: a dylib's thread-local variables
+  are allocated lazily, with malloc, on first access in each thread. That
+  would happen on the render thread. The built dylib imports no `_tlv_*`.
+* Blind spot: a pull that bypasses the exported `AudioUnitRender` (internal
+  dispatch) is invisible, and then behaviour is exactly as without nesting
+  detection. With Verbose on, every detected nesting is logged once per unit
+  (`renders inside unit …`), so "no such line" means none was seen.
+
 ### Observed on device: iOS 17.1.1 (iPhone 15 Pro, Dopamine)
 
 Captured with Verbose Logging on 2026-12-12, pinned by
@@ -93,15 +113,19 @@ Captured with Verbose Logging on 2026-12-12, pinned by
   reproduce the boosted bands below ~150 Hz, while auto preamp lowers the whole
   signal. Bass changes need headphones to judge.
 
-**Open:** whether the two mixers run in parallel (each mix equalized once) or
-in a chain (the same audio equalized twice). The logs cannot tell these apart.
+**Open:** whether the two mixers run in parallel or in a chain. Nested-render
+detection (above) equalizes a chain once in Auto; to find out which it is,
+check the Verbose log for `renders inside` lines and compare Auto with Mixer by
+ear (Mixer louder ⇒ chained).
 
 ## Realtime rules (render thread)
 
 * no Objective-C messaging, no malloc, no locks (slot claim is a CAS)
 * the only blocking-capable call is one `AudioUnitGetProperty(StreamFormat)` per
   unit, on its first render or after a format change
-* no logging except one line per newly described unit, and only when Verbose is on
+* per-thread state uses a pthread key (fixed TSD slot), never `_Thread_local`
+* no logging except one line per newly described unit (and one if it renders
+  nested), and only when Verbose is on
 * each stream has its own filter state: sharing state between streams (one
   global filter) corrupts both signals
 * unsupported formats (24-bit packed, big-endian, compressed) pass through

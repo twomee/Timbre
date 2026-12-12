@@ -52,6 +52,23 @@ int geq_should_process(geq_role role, geq_target target, int output_stage_active
 	}
 }
 
+const geq_render_frame *geq_frame_processing_ancestor(const geq_render_frame *parent)
+{
+	for (int depth = 0; parent && depth < GEQ_MAX_RENDER_NESTING; depth++) {
+		if (parent->processes) return parent;
+		parent = parent->parent;
+	}
+	return NULL;
+}
+
+int geq_should_process_in_frame(geq_role role, geq_target target, int output_stage_active,
+                                const geq_render_frame *parent)
+{
+	if (!geq_should_process(role, target, output_stage_active)) return 0;
+	if (target != GEQ_TARGET_AUTO) return 1;
+	return geq_frame_processing_ancestor(parent) == NULL;
+}
+
 int geq_process_enabled(const char *process_name, const geq_settings *s)
 {
 	if (!process_name) return 0;

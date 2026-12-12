@@ -63,6 +63,32 @@ geq_sample_kind geq_sample_kind_for_format(uint32_t format_id, uint32_t format_f
  */
 int geq_should_process(geq_role role, geq_target target, int output_stage_active);
 
+/*
+ * One hooked AudioUnitRender in progress on a thread. The hook keeps these on
+ * its own C stack and links each to the render it was called from, so the
+ * chain mirrors the call nesting with no allocation (render-thread safe).
+ */
+typedef struct geq_render_frame {
+	const struct geq_render_frame *parent;
+	uintptr_t unit;
+	int processes; /* this render will equalize its output */
+} geq_render_frame;
+
+/* Longest chain walked; a corrupted (cyclic) chain cannot hang the thread. */
+#define GEQ_MAX_RENDER_NESTING 16
+
+/* The nearest enclosing frame that equalizes its output, or NULL. */
+const geq_render_frame *geq_frame_processing_ancestor(const geq_render_frame *parent);
+
+/*
+ * geq_should_process, plus nesting: in AUTO a render running inside a render
+ * that equalizes is skipped, because the outer output already contains it
+ * (two chained mixers would otherwise get the EQ twice). MIXER / OUTPUT / ALL
+ * stay raw for diagnosis. `parent` is NULL for a top-level render.
+ */
+int geq_should_process_in_frame(geq_role role, geq_target target, int output_stage_active,
+                                const geq_render_frame *parent);
+
 /* Whether this process is one the user enabled processing for. */
 int geq_process_enabled(const char *process_name, const geq_settings *s);
 

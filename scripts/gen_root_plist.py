@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Generates Prefs/Resources/Root.plist.
+
+The Settings pane has ten near-identical band sliders; generating them keeps
+band frequencies in one place (must match geq_band_freqs in Shared/geq_dsp.c).
+Run: python3 scripts/gen_root_plist.py
+"""
+
+import plistlib
+from pathlib import Path
+
+DOMAIN = "com.globaleq.prefs"
+BANDS = [
+    "32 Hz",
+    "64 Hz",
+    "125 Hz",
+    "250 Hz",
+    "500 Hz",
+    "1 kHz",
+    "2 kHz",
+    "4 kHz",
+    "8 kHz",
+    "16 kHz",
+]
+GAIN_MIN, GAIN_MAX = -12, 12
+
+
+def group(label="", footer=None):
+    g = {"cell": "PSGroupCell", "label": label}
+    if footer:
+        g["footerText"] = footer
+    return g
+
+
+def switch(key, label, default):
+    return {
+        "cell": "PSSwitchCell",
+        "key": key,
+        "label": label,
+        "default": default,
+        "defaults": DOMAIN,
+    }
+
+
+def slider(key, default=0):
+    return {
+        "cell": "PSSliderCell",
+        "key": key,
+        "default": default,
+        "defaults": DOMAIN,
+        "min": GAIN_MIN,
+        "max": GAIN_MAX,
+        "showValue": True,
+        "isSegmented": True,
+        "segmentCount": GAIN_MAX - GAIN_MIN,
+    }
+
+
+items = [
+    group("", "System-wide equalizer. Changes apply live, no respring needed."),
+    switch("enabled", "Enabled", True),
+    group(
+        "Level",
+        "Auto preamp lowers the volume by the largest boost so "
+        "loud tracks do not clip. Leave it on unless you know why.",
+    ),
+    switch("autoPreamp", "Auto Preamp", True),
+    group("Preamp (dB)"),
+    slider("preamp"),
+    group("Presets"),
+    {"cell": "PSButtonCell", "label": "Choose Preset…", "action": "showPresets:"},
+]
+for i, name in enumerate(BANDS):
+    items += [group(f"{name} (dB)"), slider(f"band{i}")]
+
+items += [
+    group(
+        "Advanced",
+        "Target selects which stage of the audio server is "
+        "equalized. Keep Auto. If you hear no effect, try Mixer; if the "
+        "effect sounds doubled, disable one daemon. Verbose logging writes "
+        "unit diagnostics to the system log (filter by 'GlobalEQ').",
+    ),
+    {
+        "cell": "PSSegmentCell",
+        "key": "target",
+        "default": 0,
+        "defaults": DOMAIN,
+        "validValues": [0, 1, 2, 3],
+        "validTitles": ["Auto", "Mixer", "Output", "All"],
+    },
+    switch("audiomxd", "Process audiomxd", True),
+    switch("mediaserverd", "Process mediaserverd", True),
+    switch("verbose", "Verbose Logging", False),
+]
+
+root = {"title": "GlobalEQ", "items": items}
+out = Path(__file__).resolve().parent.parent / "Prefs" / "Resources" / "Root.plist"
+with out.open("wb") as f:
+    plistlib.dump(root, f, sort_keys=True)
+print(f"wrote {out}")

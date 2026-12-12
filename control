@@ -1,0 +1,9 @@
+Package: com.globaleq.tweak
+Name: GlobalEQ
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: System-wide 10-band equalizer. Hooks the audio server (audiomxd / mediaserverd), so every app is affected. Configure in Settings > GlobalEQ.
+Depends: ellekit | mobilesubstrate, preferenceloader, firmware (>= 15.0)
+Maintainer: GlobalEQ
+Author: GlobalEQ
+Section: Tweaks

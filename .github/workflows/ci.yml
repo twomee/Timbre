@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - run: ./scripts/lint.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: make -C tests run
+      - name: Unit tests under ASan/UBSan
+        run: make -C tests sanitize
+      - name: Coverage gate (Shared/ >= 80%)
+        run: make -C tests coverage MIN_COVERAGE=80
+
+  # Release build. macOS on purpose: audiomxd/mediaserverd are arm64e and only
+  # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux
+  # toolchains produce an old-ABI arm64e slice that the daemons refuse to load.
+  build:
+    needs: [lint, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Randomblock1/theos-action@v1
+      - name: Build rootless package
+        run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
+      - name: Verify arm64e slice uses the ptrauth ABI
+        run: python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GlobalEQ-rootless
+          path: packages/*.deb
+          if-no-files-found: error

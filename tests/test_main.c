@@ -369,6 +369,21 @@ static void test_config_for_process_folds_selection(void)
 
 /* ---------------------------------------------------------------- registry */
 
+/* The daemon relies on this: a zero-initialized static registry is a valid
+ * empty registry, so it never calls geq_registry_init (whose memset would
+ * make all ~600 KB resident at load). */
+static void test_registry_static_zero_needs_no_init(void)
+{
+	static geq_registry fresh; /* never initialized */
+	CHECK(geq_registry_count(&fresh) == 0);
+	geq_stream *s = geq_registry_acquire(&fresh, 0xb000, 0, 1);
+	CHECK(s == &fresh.streams[0]);
+	CHECK(geq_registry_count(&fresh) == 1);
+	CHECK(atomic_load(&s->needs_describe) == 1);
+	CHECK(s->applied_generation == 0);
+	CHECK(geq_xfade_needs_processing(&s->xf) == 0);
+}
+
 static void test_registry_acquire_and_reuse(void)
 {
 	geq_registry_init(&g_reg);
@@ -669,6 +684,7 @@ int main(void)
 	RUN(test_chained_mixers_equalized_once_in_auto);
 	RUN(test_describe_rearms_nesting_report);
 	RUN(test_ios17_1_1_audiomxd_layout);
+	RUN(test_registry_static_zero_needs_no_init);
 	RUN(test_registry_acquire_and_reuse);
 	RUN(test_registry_invalidate_and_forget);
 	RUN(test_registry_full_then_recycles_stale);

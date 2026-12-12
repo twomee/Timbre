@@ -417,7 +417,9 @@ static int register_wire_tokens(void)
 
 static void daemon_init(void)
 {
-	geq_registry_init(&gRegistry);
+	/* No geq_registry_init: gRegistry is static, so it is already zero (an
+	 * empty registry), and a memset would dirty all ~600 KB at load. Pages
+	 * become resident only as streams are claimed. */
 	geq_config_slot_init(&gConfig);
 	atomic_store(&gTarget, (int)GEQ_TARGET_AUTO);
 	gSettingsQueue = dispatch_queue_create("com.timbreeq.settings", DISPATCH_QUEUE_SERIAL);

@@ -24,7 +24,8 @@ extern "C" {
 #endif
 
 /* Each stream holds a geq_xfade (~9 KB), so the registry is ~600 KB of static
- * memory per daemon. */
+ * (zero-fill) memory per daemon; pages become resident only as slots are
+ * claimed. */
 #define GEQ_MAX_STREAMS 64
 /* A slot untouched for this long may be recycled when the table is full. */
 #define GEQ_STALE_NS (10ULL * 1000ULL * 1000ULL * 1000ULL)
@@ -58,6 +59,8 @@ typedef struct {
 	void *data;
 } geq_audio_buffer;
 
+/* Empties the registry (memset). Static storage is already an empty registry,
+ * so the daemon skips this; tests use it to reuse one registry. */
 void geq_registry_init(geq_registry *r);
 
 /* Finds or claims the slot for (unit, bus). NULL if the table is full. */

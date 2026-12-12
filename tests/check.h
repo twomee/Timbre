@@ -41,5 +41,6 @@ static inline double to_db(double m)
 void run_filter_tests(void);
 void run_chain_tests(void);
 void run_xfade_tests(void);
+void run_wire_tests(void);
 
 #endif

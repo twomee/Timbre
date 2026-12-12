@@ -1,6 +1,7 @@
 /*
- * Host-side unit tests for everything that does not need iOS: DSP accuracy,
- * the settings wire format, unit-selection policy and the stream registry.
+ * Host-side unit tests for everything that does not need iOS: the peaking
+ * design, presets, unit-selection policy and the stream registry (the filter
+ * chain, crossfade, wire format and publisher math have their own files).
  * Run: make -C tests run
  */
 #include <math.h>
@@ -50,31 +51,6 @@ static void finish_fade(geq_stream *s, const geq_config_slot *slot)
 	geq_stream_render(s, slot, &ab, 1, 2048);
 }
 
-static geq_params flat_params(void)
-{
-	geq_params p;
-	memset(&p, 0, sizeof(p));
-	p.enabled = 1;
-	return p;
-}
-
-/* Measures the steady-state gain of a sine through channel 0 of `eq`. */
-static double measure_gain_db(geq_eq *eq, double freq, double fs)
-{
-	enum { N = 48000 };
-	static float buf[N];
-	for (int i = 0; i < N; i++)
-		buf[i] = (float)(0.25 * sin(2.0 * M_PI * freq * i / fs));
-	geq_eq_reset(eq);
-	geq_eq_process_f32(eq, buf, N, 1, 0);
-
-	/* Skip the first half to let the filters settle. */
-	double peak = 0.0;
-	for (int i = N / 2; i < N; i++)
-		if (fabs(buf[i]) > peak) peak = fabs(buf[i]);
-	return to_db(peak / 0.25);
-}
-
 /* ---------------------------------------------------------------- DSP */
 
 static void test_peaking_hits_gain_at_center(void)
@@ -89,253 +65,15 @@ static void test_peaking_hits_gain_at_center(void)
 	}
 }
 
-static void test_flat_is_inactive_and_bit_exact(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.auto_preamp = 1;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 0);
-
-	float buf[64];
-	for (int i = 0; i < 64; i++)
-		buf[i] = (float)i / 64.0f;
-	float copy[64];
-	memcpy(copy, buf, sizeof(buf));
-	geq_eq_process_f32(&eq, buf, 64, 1, 0);
-	CHECK(memcmp(buf, copy, sizeof(buf)) == 0);
-}
-
-static void test_disabled_is_bypass(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.enabled = 0;
-	p.gains_db[5] = 12;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 0);
-}
-
-static void test_band_boost_measured_by_signal(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 6; /* 1 kHz */
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 1);
-	CHECK_NEAR(measure_gain_db(&eq, 1000.0, 48000.0), 6.0, 0.15);
-	CHECK_NEAR(measure_gain_db(&eq, 100.0, 48000.0), 0.0, 0.3);
-}
-
-static void test_low_band_precision_at_44k1(void)
-{
-	/* 32 Hz is the numerically hardest band; double precision keeps it exact. */
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[0] = -9;
-	geq_eq_configure(&eq, &p, 44100.0);
-	CHECK_NEAR(to_db(geq_eq_magnitude(&eq, 32.0)), -9.0, 0.05);
-	CHECK_NEAR(measure_gain_db(&eq, 32.0, 44100.0), -9.0, 0.3);
-}
-
-static void test_auto_preamp_prevents_boost_above_0db(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.auto_preamp = 1;
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		p.gains_db[b] = 8;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	double peak = 0.0;
-	for (double f = 20.0; f < 20000.0; f *= 1.02) {
-		const double m = to_db(geq_eq_magnitude(&eq, f));
-		if (m > peak) peak = m;
-	}
-	CHECK(peak <= 0.1);
-	CHECK(peak > -1.0); /* and it does not over-attenuate */
-}
-
-static void test_manual_preamp_only(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 1);
-	CHECK_NEAR(to_db(eq.output_gain), -6.0, 1e-9);
-}
-
-static void test_band_above_nyquist_guard_skipped(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[9] = 6; /* 16 kHz at 22.05 kHz: 16k > 0.45 * 22050 */
-	geq_eq_configure(&eq, &p, 22050.0);
-	CHECK(eq.band_active[9] == 0);
-	CHECK(eq.active == 0);
-}
-
-static void test_gain_clamped(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 40;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK_NEAR(to_db(geq_eq_magnitude(&eq, 1000.0)), 12.0, 0.01);
-}
-
-static void test_s16_saturates_instead_of_wrapping(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = 12;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	int16_t buf[4] = {30000, -30000, 100, -100};
-	geq_eq_process_s16(&eq, buf, 4, 1, 0);
-	CHECK(buf[0] == INT16_MAX);
-	CHECK(buf[1] == INT16_MIN);
-	CHECK(buf[2] > 390 && buf[2] < 410); /* +12 dB ~= x3.98 */
-	CHECK(buf[3] < -390 && buf[3] > -410);
-}
-
-static void test_s32_roundtrip_gain(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	int32_t buf[2] = {1 << 24, -(1 << 24)};
-	geq_eq_process_s32(&eq, buf, 2, 1, 0);
-	CHECK_NEAR((double)buf[0] / (1 << 24), pow(10.0, -6.0 / 20.0), 1e-6);
-	CHECK_NEAR((double)buf[1] / (1 << 24), -pow(10.0, -6.0 / 20.0), 1e-6);
-}
-
-static void test_interleaved_channels_independent(void)
-{
-	/* Left gets a 1 kHz tone, right is silent: right must stay silent. */
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 6;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	enum { N = 512 };
-	float buf[N * 2];
-	for (int i = 0; i < N; i++) {
-		buf[2 * i] = (float)sin(2.0 * M_PI * 1000.0 * i / 48000.0);
-		buf[2 * i + 1] = 0.0f;
-	}
-	geq_eq_process_f32(&eq, buf, N, 2, 0);
-	geq_eq_process_f32(&eq, buf + 1, N, 2, 1);
-
-	int right_silent = 1;
-	for (int i = 0; i < N; i++)
-		if (buf[2 * i + 1] != 0.0f) right_silent = 0;
-	CHECK(right_silent);
-}
-
-static void test_reconfigure_keeps_state_finite(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	enum { N = 256 };
-	float buf[N];
-	for (int round = 0; round < 50; round++) {
-		for (int b = 0; b < GEQ_NUM_BANDS; b++)
-			p.gains_db[b] = ((round + b) % 25) - 12;
-		geq_eq_configure(&eq, &p, round % 2 ? 44100.0 : 48000.0);
-		for (int i = 0; i < N; i++)
-			buf[i] = (float)sin(i * 0.1);
-		geq_eq_process_f32(&eq, buf, N, 1, 0);
-	}
-	int finite = 1;
-	for (int i = 0; i < N; i++)
-		if (!isfinite(buf[i])) finite = 0;
-	CHECK(finite);
-}
-
-static void test_out_of_range_channel_ignored(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	float v = 1.0f;
-	geq_eq_process_f32(&eq, &v, 1, 1, GEQ_MAX_CHANNELS);
-	CHECK(v == 1.0f);
-}
-
-/* ---------------------------------------------------------------- settings */
-
-static void test_settings_roundtrip(void)
-{
-	geq_settings in, out;
-	geq_settings_default(&in);
-	in.eq.enabled = 1;
-	in.eq.auto_preamp = 0;
-	in.eq.preamp_db = -7;
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		in.eq.gains_db[b] = b * 2 - 9;
-	in.target = GEQ_TARGET_MIXER;
-	in.process_audiomxd = 1;
-	in.process_mediaserverd = 0;
-	in.verbose = 1;
-
-	CHECK(geq_settings_unpack(geq_settings_pack(&in), &out) == 1);
-	CHECK(memcmp(&in, &out, sizeof(in)) == 0);
-}
-
-static void test_settings_extremes_and_clamping(void)
-{
-	geq_settings in, out;
-	geq_settings_default(&in);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		in.eq.gains_db[b] = b % 2 ? 99 : -99;
-	in.eq.preamp_db = -12;
-	geq_settings_unpack(geq_settings_pack(&in), &out);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		CHECK(out.eq.gains_db[b] == (b % 2 ? GEQ_GAIN_MAX_DB : GEQ_GAIN_MIN_DB));
-	CHECK(out.eq.preamp_db == -12);
-}
-
-static void test_settings_zero_word_is_invalid(void)
-{
-	geq_settings s;
-	CHECK(geq_settings_unpack(0, &s) == 0);
-	CHECK(s.eq.enabled == 1); /* defaults */
-	CHECK(s.eq.gains_db[0] == 0);
-}
-
-static void test_flat_default_packs_nonzero(void)
-{
-	/* A valid flat config must never encode to 0 (which means "no data"). */
-	geq_settings s;
-	geq_settings_default(&s);
-	CHECK(geq_settings_pack(&s) != 0);
-}
-
 static void test_presets_are_in_range(void)
 {
 	CHECK(geq_preset_count > 0);
 	CHECK(strcmp(geq_presets[0].name, "Flat") == 0);
 	for (int i = 0; i < geq_preset_count; i++)
 		for (int b = 0; b < GEQ_NUM_BANDS; b++) {
-			CHECK(geq_presets[i].gains_db[b] >= GEQ_GAIN_MIN_DB);
-			CHECK(geq_presets[i].gains_db[b] <= GEQ_GAIN_MAX_DB);
+			/* The Settings pane's band sliders span -12..+12 dB. */
+			CHECK(geq_presets[i].gains_db[b] >= -12);
+			CHECK(geq_presets[i].gains_db[b] <= 12);
 		}
 }
 
@@ -738,23 +476,6 @@ static void test_render_too_many_channels(void)
 int main(void)
 {
 	RUN(test_peaking_hits_gain_at_center);
-	RUN(test_flat_is_inactive_and_bit_exact);
-	RUN(test_disabled_is_bypass);
-	RUN(test_band_boost_measured_by_signal);
-	RUN(test_low_band_precision_at_44k1);
-	RUN(test_auto_preamp_prevents_boost_above_0db);
-	RUN(test_manual_preamp_only);
-	RUN(test_band_above_nyquist_guard_skipped);
-	RUN(test_gain_clamped);
-	RUN(test_s16_saturates_instead_of_wrapping);
-	RUN(test_s32_roundtrip_gain);
-	RUN(test_interleaved_channels_independent);
-	RUN(test_reconfigure_keeps_state_finite);
-	RUN(test_out_of_range_channel_ignored);
-	RUN(test_settings_roundtrip);
-	RUN(test_settings_extremes_and_clamping);
-	RUN(test_settings_zero_word_is_invalid);
-	RUN(test_flat_default_packs_nonzero);
 	RUN(test_presets_are_in_range);
 	RUN(test_classify_units);
 	RUN(test_sample_kinds);

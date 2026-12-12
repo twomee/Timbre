@@ -62,11 +62,11 @@
 			<key>key</key>
 			<string>preamp</string>
 			<key>max</key>
-			<integer>12</integer>
+			<integer>6</integer>
 			<key>min</key>
-			<integer>-12</integer>
+			<integer>-24</integer>
 			<key>segmentCount</key>
-			<integer>24</integer>
+			<integer>30</integer>
 			<key>showValue</key>
 			<true/>
 		</dict>

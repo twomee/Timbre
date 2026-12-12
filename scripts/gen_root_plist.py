@@ -23,6 +23,8 @@ BANDS = [
     "16 kHz",
 ]
 GAIN_MIN, GAIN_MAX = -12, 12
+# Manual preamp range; geq_compute_preamp_db clamps to the same -24..+6 dB.
+PREAMP_MIN, PREAMP_MAX = -24, 6
 
 
 def group(label="", footer=None):
@@ -42,17 +44,17 @@ def switch(key, label, default):
     }
 
 
-def slider(key, default=0):
+def slider(key, default=0, lo=GAIN_MIN, hi=GAIN_MAX):
     return {
         "cell": "PSSliderCell",
         "key": key,
         "default": default,
         "defaults": DOMAIN,
-        "min": GAIN_MIN,
-        "max": GAIN_MAX,
+        "min": lo,
+        "max": hi,
         "showValue": True,
         "isSegmented": True,
-        "segmentCount": GAIN_MAX - GAIN_MIN,
+        "segmentCount": hi - lo,
     }
 
 
@@ -66,7 +68,7 @@ items = [
     ),
     switch("autoPreamp", "Auto Preamp", True),
     group("Preamp (dB)"),
-    slider("preamp"),
+    slider("preamp", lo=PREAMP_MIN, hi=PREAMP_MAX),
     group("Presets"),
     {"cell": "PSButtonCell", "label": "Choose Preset…", "action": "showPresets:"},
 ]

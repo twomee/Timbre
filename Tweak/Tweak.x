@@ -34,7 +34,7 @@
 #import "../Shared/geq_policy.h"
 #import "../Shared/geq_stream.h"
 #import "../Shared/geq_wire.h"
-#import "../Shared/GEQPrefsBridge.h"
+#import "../Shared/TMBPublisher.h"
 
 /* The render path casts AudioBufferList buffers to our mirror type. */
 _Static_assert(sizeof(geq_audio_buffer) == sizeof(AudioBuffer), "AudioBuffer layout");
@@ -376,7 +376,7 @@ static void daemon_init(void)
 			daemon_init();
 		} else if ([name isEqualToString:@"SpringBoard"]) {
 			/* notifyd state does not survive a reboot. */
-			if (![GEQPrefsBridge publishFromPreferences])
+			if (![TMBPublisher publishFromPreferences])
 				os_log_error(gLog, "[SpringBoard] failed to publish settings");
 		}
 	}

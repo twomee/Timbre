@@ -3,7 +3,7 @@
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 
-#import "../Shared/GEQPrefsBridge.h"
+#import "../Shared/TMBPublisher.h"
 
 @implementation GEQRootListController
 
@@ -34,7 +34,7 @@
 
 - (void)publish
 {
-	if (![GEQPrefsBridge publishFromPreferences]) {
+	if (![TMBPublisher publishFromPreferences]) {
 		UIAlertController *alert = [UIAlertController
 		        alertControllerWithTitle:@"Timbre"
 		                         message:@"Could not deliver settings to the audio "
@@ -49,7 +49,7 @@
 
 - (void)applyGains:(const int *)gains
 {
-	[GEQPrefsBridge writeBandGains:gains];
+	[TMBPublisher writeBandGains:gains];
 	[self reloadSpecifiers];
 	[self publish];
 }

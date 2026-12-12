@@ -158,29 +158,65 @@ static void test_manual_preamp_clamped_and_added(void)
 	CHECK_NEAR(geq_compute_preamp_db(&s, 0, -24, -100), -25.5, 1e-9);
 }
 
+/*
+ * Response (dB) of the retired v1 graphic EQ (removed with the v1 settings
+ * word) at each band centre, per preset, at 48 kHz. Captured once from a run of
+ * the old code before it was deleted: configured with enabled=1, auto preamp
+ * off, preamp 0 dB and the preset's gains, then 20*log10(magnitude(f)) for f in
+ * geq_band_freqs, printed with %.6f. Rows follow geq_presets[].
+ */
+static const double k_legacy_eq_db[][GEQ_NUM_BANDS] = {
+        /* Flat           */ {0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000,
+                              0.000000, 0.000000, 0.000000},
+        /* Bass Boost     */
+        {7.106509, 7.007172, 5.601857, 2.989571, 0.567204, 0.116868, 0.027655, 0.006600, 0.001418,
+         0.000157},
+        /* Bass Reducer   */
+        {-7.106509, -7.007172, -5.601857, -2.989571, -0.567204, -0.116868, -0.027655, -0.006600,
+         -0.001418, -0.000157},
+        /* Treble Boost   */
+        {0.000424, 0.001697, 0.006494, 0.026285, 0.110330, 0.538315, 2.877758, 5.203511, 6.090218,
+         6.402689},
+        /* Treble Reducer */
+        {-0.000424, -0.001697, -0.006494, -0.026285, -0.110330, -0.538315, -2.877758, -5.203511,
+         -6.090218, -6.402689},
+        /* Vocal          */
+        {-2.397325, -2.537100, -1.363922, 0.226822, 2.615901, 3.965781, 3.960108, 2.631061,
+         0.344411, -0.963311},
+        /* Loudness       */
+        {6.739767, 5.122927, 0.955202, -0.172047, -1.994224, -0.572475, -1.293279, -1.552923,
+         3.800732, 2.243382},
+        /* V-Shape        */
+        {5.812308, 5.310141, 2.899873, 0.131139, -2.227418, -2.241004, 0.057515, 2.596639, 4.629762,
+         5.295221},
+        /* Acoustic       */
+        {4.869363, 5.394336, 4.219762, 2.206361, 2.830742, 3.105336, 4.068813, 4.093549, 3.691174,
+         2.250416},
+        /* Electronic     */
+        {4.777602, 4.927185, 1.892909, 0.082306, -1.506318, 1.897666, 1.605349, 1.903341, 4.533626,
+         5.288395},
+        /* Hip-Hop        */
+        {5.803901, 5.235501, 2.496954, 3.167265, -0.518260, -0.894582, 0.705619, -0.520297,
+         2.073102, 3.122763},
+        /* Rock           */
+        {5.861261, 5.556684, 4.127724, 1.544197, -0.792949, -0.841693, 1.250415, 2.643638, 3.593652,
+         4.228678},
+        /* Spoken Word    */
+        {-4.536184, -3.670784, -0.409624, 1.588433, 4.055817, 5.418744, 5.393342, 3.982629,
+         1.402309, -2.879954},
+};
+
 static void test_filters_from_bands_matches_legacy_eq(void)
 {
+	CHECK((int)(sizeof(k_legacy_eq_db) / sizeof(k_legacy_eq_db[0])) == geq_preset_count);
 	for (int p = 0; p < geq_preset_count; p++) {
-		geq_params prm;
-		memset(&prm, 0, sizeof(prm));
-		prm.enabled = 1;
-		prm.auto_preamp = 0;
-		prm.preamp_db = 0;
-		memcpy(prm.gains_db, geq_presets[p].gains_db, sizeof(prm.gains_db));
-
-		static geq_eq eq; /* large */
-		memset(&eq, 0, sizeof(eq));
-		geq_eq_configure(&eq, &prm, 48000.0);
-
 		geq_filter_set fs;
-		geq_filters_from_bands(prm.gains_db, &fs);
+		geq_filters_from_bands(geq_presets[p].gains_db, &fs);
 		CHECK(fs.count == GEQ_NUM_BANDS);
 		fs.preamp_db = 0;
-		for (int b = 0; b < GEQ_NUM_BANDS; b++) {
-			double f = geq_band_freqs[b];
-			CHECK_NEAR(geq_filter_set_response_db(&fs, 48000.0, f),
-			           to_db(geq_eq_magnitude(&eq, f)), 0.01);
-		}
+		for (int b = 0; b < GEQ_NUM_BANDS; b++)
+			CHECK_NEAR(geq_filter_set_response_db(&fs, 48000.0, geq_band_freqs[b]),
+			           k_legacy_eq_db[p][b], 0.01);
 	}
 }
 

@@ -1,4 +1,4 @@
-# GlobalEQ 2.0: parametric engine, per-device EQ, AutoEq search and app
+# Timbre 1.0: parametric engine, per-device EQ, AutoEq search and app
 
 **Date:** 2026-12-12
 **Status:** design, pending approval
@@ -7,7 +7,8 @@
 
 ## 1. Intent
 
-GlobalEQ is going public as a **free, open-source tweak on GitHub**. Today it is
+GlobalEQ, the working prototype, is going public as **Timbre**, a **free,
+open-source tweak on GitHub**. Today it is
 a 10-band graphic EQ controlled from a Settings pane, verified on a single
 phone (iPhone 15 Pro, iOS 17.1.1, Dopamine).
 
@@ -27,7 +28,7 @@ So success is:
 
 ## 2. Goals, non-goals, anti-goals
 
-**Goals (v2.0)**
+**Goals (1.0)**
 
 - Parametric engine: up to **24 filters** (peak, low/high shelf, low/high pass),
   0.1 dB gain steps, free frequency and Q, plus preamp.
@@ -45,7 +46,7 @@ So success is:
 - In-app **"Check my setup"** diagnostics for users on firmware we never tested.
 - An open-source release: license, README, contributor docs, a Sileo repo.
 
-**Non-goals (v2.0)**
+**Non-goals (1.0)**
 
 - Light theme (the Studio look is dark by design), iPad-specific layout,
   localization (English only).
@@ -57,7 +58,7 @@ So success is:
 
 **Anti-goals: a failure even if everything technically works**
 
-- Any audible glitch, click or dropout caused by GlobalEQ.
+- Any audible glitch, click or dropout caused by Timbre.
 - Measurable battery drain: anything running while no audio plays, any
   polling or timers.
 - A crash loop in `audiomxd`, `mediaserverd` or SpringBoard.
@@ -93,32 +94,33 @@ So success is:
 
 | Decision | Options | Chosen | Why |
 |---|---|---|---|
-| Scope of v2.0 | A: app on today's 10 bands, parametric later · B: new parametric engine now | **B** | Corrections that sound exactly as AutoEq intends are a success criterion; A would build the curve UI twice |
+| Scope of 1.0 | A: app on today's 10 bands, parametric later · B: new parametric engine now | **B** | Corrections that sound exactly as AutoEq intends are a success criterion; A would build the curve UI twice |
 | Settings transport | 1: several notifyd names + generation counter · 2: XPC service · 3: shared file | **1** | Reuses the channel already proven inside the sandbox. XPC very likely needs sandbox workarounds in a system daemon (highest risk). Files depend on sandbox paths that change between iOS versions |
 | Getting corrections | A: import file only · B: in-app search (+ import) | **B with import** | Search is the "wow"; import covers offline use and unlisted models |
 | Correction vs preset | A: replace · B: stack (Correction + Sound) | **B** | "Neutral + my taste" is what AutoEq users expect; cap raised from 16 to 24 filters |
 | Look | A Studio · B Console sliders · C Native | **A, with C's output-first header** | Matches "wow" and the parametric engine; sliders fight free filters |
 | Distribution | free/OSS on GitHub · paid store | **Free, OSS, GitHub** | Owner's choice |
-| Name | keep · rename before release | **Keep "GlobalEQ"** | Owner's choice; identifiers (`com.globaleq.*`) stay as they are. Check for a name clash in the big repos before release |
+| Name | keep "GlobalEQ" · rename before release (Contour, CurveEQ, Tonefield, Soundshape, Voicing, Timbre checked) | **Rename to "Timbre"** | Owner's choice. "GlobalEQ" says what it does but is a common audio-hardware term, hard to search and to remember. Contour (an open-source Android EQ for the same audience), CurveEQ (Voxengo plugin) and Tonefield are taken; Soundshape is close to Sony's *Sound Shapes*; Voicing reads as speech. A web and GitHub search found no EQ app or tweak called Timbre. Renaming is cheap only before the first public release |
 
 ## 5. Design
 
 ### 5.1 Components and data flow
 
 ```
- GlobalEQ.app (SwiftUI)          SpringBoard (tweak)              audiomxd / mediaserverd (tweak)
+ Timbre.app (SwiftUI)            SpringBoard (tweak)              audiomxd / mediaserverd (tweak)
  ┌───────────────────────┐       ┌────────────────────────┐       ┌───────────────────────────────┐
  │ edit curve, presets,  │       │ route watcher (events) │       │ dispatch handler (off-thread):│
  │ AutoEq search/import  │       │ boot republish         │       │  seqlock-read 25 names →      │
  └─────────┬─────────────┘       └──────────┬─────────────┘       │  build config → atomic swap   │
            │ writes                         │ reads                │ render hook: crossfade to new │
            ▼                                ▼                      │  config, nested-render policy │
-     Settings store (com.globaleq.prefs) ◀──┘                      └───────────────▲───────────────┘
+     Settings store (com.timbreeq.prefs) ◀──┘                      └───────────────▲───────────────┘
            │                                                                       │
            └──── both use GEQPublisher (Shared, C) ──▶ notifyd: hdr + f00…f23 ─────┘
 ```
 
-- **Settings store** = the existing preferences domain `com.globaleq.prefs`
+- **Settings store** = the preferences domain `com.timbreeq.prefs` (today's
+  `com.globaleq.prefs`, renamed)
   (cfprefsd keeps concurrent writers consistent). It is the single source of
   truth. The app and the Settings pane never keep their own copy; they re-read
   when they appear.
@@ -162,8 +164,8 @@ So success is:
 
 ### 5.3 Wire format v2 (notifyd)
 
-Names: `com.globaleq.v2.hdr`, `com.globaleq.v2.f00` … `f23`; change signal
-`com.globaleq.v2.changed`. v1 names are retired (the tweak and the daemons ship
+Names: `com.timbreeq.v2.hdr`, `com.timbreeq.v2.f00` … `f23`; change signal
+`com.timbreeq.v2.changed`. v1 names are retired (the tweak and the daemons ship
 in one package, so mixed versions can't happen).
 
 Header word (64 bits): `valid(1) · version(3) · generation(16) · count(5) ·
@@ -246,8 +248,8 @@ curve in the app and the sound always match.
   Parses defensively (`- [Model](./source/rig/Model)` lines). Size limits:
   index ≤ 5 MB, correction ≤ 64 KB. A parse failure keeps the last good
   index; the import path always works.
-- **Check my setup:** the app posts `com.globaleq.v2.status-request`. Each
-  daemon's dispatch handler answers on `com.globaleq.v2.status.<daemon>` with
+- **Check my setup:** the app posts `com.timbreeq.v2.status-request`. Each
+  daemon's dispatch handler answers on `com.timbreeq.v2.status.<daemon>` with
   a word: loaded, active, units seen per role, nesting seen, last render
   (coarse). Event-driven, zero cost when not asked. The app turns that into
   plain advice ("audiomxd is processing through 2 mixers ✓",
@@ -255,7 +257,7 @@ curve in the app and the sound always match.
 
 ### 5.7 Settings pane
 
-Keeps: master switch, current device + preset (read-only), "Open GlobalEQ".
+Keeps: master switch, current device + preset (read-only), "Open Timbre".
 Everything else moves to the app.
 
 ### 5.8 Open-source release
@@ -263,12 +265,18 @@ Everything else moves to the app.
 - `LICENSE` (MIT), `CONTRIBUTING.md`, README rewritten for users (install,
   screenshots, supported versions, known limitations including the open
   settings channel and "tested on …" list).
-- `control`: version 2.0.0 and real Maintainer/Author fields.
+- `control`: package `com.timbreeq.tweak`, Name "Timbre EQ", version 1.0.0,
+  real Maintainer/Author fields. The old `com.globaleq.tweak` package is never
+  published; its `Conflicts`/`Replaces` cover the owner's test phone.
+- Rename the GitHub repo `GlobalEQ` → `Timbre` (GitHub redirects the old URL);
+  the tweak, prefs bundle, dylib and Swift module names follow.
 - Distribution: a Sileo/Zebra repo on GitHub Pages, built by CI from a release
   tag (Packages, Release). Later, optionally, submit to a large repo.
 - **Release blockers:** (1) written OK from the AutoEq maintainer for in-app
   fetching (and ideally from Crinacle); without it, ship Find showing only
-  sources that allow it, or import only; (2) the device checklist below passes.
+  sources that allow it, or import only; (2) the device checklist below passes;
+  (3) the name: no "Timbre" package in Sileo's search across the default repos
+  and no conflicting registered mark in the USPTO search for audio software.
 
 ### 5.9 Testing and verification
 

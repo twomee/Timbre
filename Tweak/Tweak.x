@@ -88,6 +88,9 @@ static _Atomic uint64_t gLastProcessedNs; /* last render that actually equalized
 static _Atomic int gNestingSeen;          /* a render ran inside a processing render */
 static uint16_t gAppliedGeneration;       /* wire generation of the config in gConfig */
 static int gSelected;                     /* this daemon is selected in the applied config */
+/* Set once in daemon_init before the status handler is registered. */
+static int gTokensOk;  /* the wire names are registered */
+static int gListening; /* the CHANGED handler is registered */
 static char gStatusName[96];              /* GEQ_NOTIFY_STATUS_PREFIX + process name */
 static int gStatusToken = NOTIFY_TOKEN_INVALID;
 
@@ -183,6 +186,8 @@ static void answer_status_request(void)
 	st.last_render = geq_age_bucket(
 		now_ns(), atomic_load_explicit(&gLastProcessedNs, memory_order_relaxed));
 	st.generation = gAppliedGeneration;
+	st.tokens_ok = gTokensOk;
+	st.listening = gListening;
 	const uint64_t word = geq_status_pack(&st);
 
 	uint32_t rc = notify_set_state(gStatusToken, word);
@@ -198,10 +203,10 @@ static void answer_status_request(void)
 	if (atomic_load_explicit(&gVerbose, memory_order_relaxed))
 		os_log(gLog,
 		       "[%{public}s] status reply 0x%llx: active %d mixers %d outputs %d nesting %d "
-		       "age %d generation %u",
+		       "age %d generation %u tokens %d listening %d",
 		       gProcessName, (unsigned long long)word, st.active, st.mixer_streams,
 		       st.output_streams, st.nesting_seen, (int)st.last_render,
-		       (unsigned)st.generation);
+		       (unsigned)st.generation, st.tokens_ok, st.listening);
 }
 
 /* Registers the reply name once and the request listener on `queue`. */
@@ -415,28 +420,36 @@ static void daemon_init(void)
 	geq_registry_init(&gRegistry);
 	geq_config_slot_init(&gConfig);
 	atomic_store(&gTarget, (int)GEQ_TARGET_AUTO);
+	gSettingsQueue = dispatch_queue_create("com.timbreeq.settings", DISPATCH_QUEUE_SERIAL);
 
 	/* gHasConfig stays 0 (transparent) unless settings are read. */
-	if (!register_wire_tokens()) {
+	gTokensOk = register_wire_tokens();
+	if (gTokensOk) {
+		/* Register the listener BEFORE the initial read: a change posted
+		 * between the read and a later registration would otherwise be
+		 * lost. Both run on the serial queue, so they are ordered. */
+		int changed_token = NOTIFY_TOKEN_INVALID;
+		const uint32_t status = notify_register_dispatch(
+			GEQ_NOTIFY_V2_CHANGED, &changed_token, gSettingsQueue, ^(int unused) {
+				(void)unused;
+				pull_settings();
+			});
+		gListening = status == NOTIFY_STATUS_OK;
+		if (!gListening)
+			os_log_error(gLog, "[%{public}s] notify_register_dispatch failed: %u",
+				     gProcessName, status);
+	}
+
+	/* Always answer "Check my setup", even when settings are unavailable:
+	 * that is exactly when the user needs to see why (tokens_ok = 0,
+	 * active = 0). The flags above are written before the handler can run. */
+	register_status_reply(gSettingsQueue);
+
+	if (!gTokensOk) {
 		os_log_error(gLog, "[%{public}s] settings unavailable; staying inactive",
 			     gProcessName);
 		return;
 	}
-
-	gSettingsQueue = dispatch_queue_create("com.timbreeq.settings", DISPATCH_QUEUE_SERIAL);
-	/* Register the listeners BEFORE the initial read: a change posted between
-	 * the read and a later registration would otherwise be lost. Both run on
-	 * the serial queue, so the initial read and any change are ordered. */
-	int changed_token = NOTIFY_TOKEN_INVALID;
-	const uint32_t status = notify_register_dispatch(GEQ_NOTIFY_V2_CHANGED, &changed_token,
-							 gSettingsQueue, ^(int unused) {
-								 (void)unused;
-								 pull_settings();
-							 });
-	if (status != NOTIFY_STATUS_OK)
-		os_log_error(gLog, "[%{public}s] notify_register_dispatch failed: %u",
-			     gProcessName, status);
-	register_status_reply(gSettingsQueue);
 
 	/* No prefs-file fallback: the daemons are sandboxed and cannot read it.
 	 * Until something is published they stay transparent. */

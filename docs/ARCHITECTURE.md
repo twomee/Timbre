@@ -191,9 +191,15 @@ The app asks the daemons what they are doing without any polling or logging:
 2. Each daemon, via a `notify_register_dispatch` handler on its settings
    queue, packs a 64-bit word (loaded, active, nesting seen, how long ago it
    last rendered as a bucket, mixer and output stream counts, applied
-   generation; layout in `geq_status.h`), sets it as state on
+   generation, and two plumbing bits: `tokens_ok` (the wire names are
+   registered) and `listening` (the settings-changed handler is registered);
+   layout in `geq_status.h`), sets it as state on
    `com.timbreeq.v2.status.<process name>` and posts that name.
 3. The app reads the state. A zero word means "no reply" (daemon not loaded).
+
+The reply is registered even if the wire names could not be registered (the
+daemon then stays transparent and never installs its hooks): that is the case
+where a reply with `tokens_ok = 0, active = 0` is most useful.
 
 It is event-driven: no timer, nothing runs unless a request arrives. The
 render thread only does relaxed atomic stores (last-render time and a nesting

@@ -9,8 +9,8 @@ static geq_registry g_status_reg; /* large; keep off the stack */
 
 static void test_status_roundtrip(void)
 {
-	const geq_status lo = {1, 0, 0, 0, 0, GEQ_AGE_NEVER, 0};
-	const geq_status hi = {1, 1, 63, 63, 1, GEQ_AGE_OLDER, 0xFFFF};
+	const geq_status lo = {1, 0, 0, 0, 0, GEQ_AGE_NEVER, 0, 0, 0};
+	const geq_status hi = {1, 1, 63, 63, 1, GEQ_AGE_OLDER, 0xFFFF, 0, 0};
 	const geq_status cases[2] = {lo, hi};
 	for (int i = 0; i < 2; i++) {
 		geq_status out;
@@ -25,20 +25,44 @@ static void test_status_roundtrip(void)
 		CHECK(out.generation == cases[i].generation);
 	}
 	/* Fields do not bleed into each other. */
-	const geq_status m = {1, 0, 63, 0, 0, GEQ_AGE_NEVER, 0};
+	const geq_status m = {1, 0, 63, 0, 0, GEQ_AGE_NEVER, 0, 0, 0};
 	geq_status out;
 	CHECK(geq_status_unpack(geq_status_pack(&m), &out) == 1);
 	CHECK(out.output_streams == 0 && out.generation == 0 && out.active == 0);
 }
 
+/* The daemon's own plumbing: wire tokens registered, CHANGED listener live.
+ * Each is its own bit, independent of every other field. */
+static void test_status_plumbing_bits(void)
+{
+	geq_status st = {1, 0, 0, 0, 0, GEQ_AGE_NEVER, 0, 0, 0};
+	st.tokens_ok = 1;
+	CHECK(geq_status_pack(&st) == ((1ULL << 63) | (1ULL << 33)));
+	st.tokens_ok = 0;
+	st.listening = 1;
+	CHECK(geq_status_pack(&st) == ((1ULL << 63) | (1ULL << 34)));
+
+	const geq_status all = {1, 1, 63, 63, 1, GEQ_AGE_OLDER, 0xFFFF, 1, 1};
+	geq_status out;
+	memset(&out, 0xAA, sizeof out);
+	CHECK(geq_status_unpack(geq_status_pack(&all), &out) == 1);
+	CHECK(out.listening == 1 && out.tokens_ok == 1);
+	CHECK(out.active == 1 && out.generation == 0xFFFF && out.mixer_streams == 63);
+
+	const geq_status none = {1, 1, 63, 63, 1, GEQ_AGE_OLDER, 0xFFFF, 0, 0};
+	memset(&out, 0xAA, sizeof out);
+	CHECK(geq_status_unpack(geq_status_pack(&none), &out) == 1);
+	CHECK(out.listening == 0 && out.tokens_ok == 0);
+}
+
 static void test_status_counts_saturate(void)
 {
-	const geq_status s = {1, 1, 100, 200, 0, GEQ_AGE_NEVER, 7};
+	const geq_status s = {1, 1, 100, 200, 0, GEQ_AGE_NEVER, 7, 0, 0};
 	geq_status out;
 	CHECK(geq_status_unpack(geq_status_pack(&s), &out) == 1);
 	CHECK(out.mixer_streams == 63);
 	CHECK(out.output_streams == 63);
-	const geq_status neg = {1, 1, -5, -1, 0, GEQ_AGE_NEVER, 7};
+	const geq_status neg = {1, 1, -5, -1, 0, GEQ_AGE_NEVER, 7, 0, 0};
 	CHECK(geq_status_unpack(geq_status_pack(&neg), &out) == 1);
 	CHECK(out.mixer_streams == 0 && out.output_streams == 0);
 }
@@ -50,7 +74,7 @@ static void test_status_zero_word_is_no_reply(void)
 	/* Any word without the loaded bit is not a reply. */
 	CHECK(geq_status_unpack(0x7FFFFFFFFFFFFFFFULL, &out) == 0);
 	/* A packed status is never zero, even when everything else is. */
-	const geq_status z = {1, 0, 0, 0, 0, GEQ_AGE_NEVER, 0};
+	const geq_status z = {1, 0, 0, 0, 0, GEQ_AGE_NEVER, 0, 0, 0};
 	CHECK(geq_status_pack(&z) != 0);
 }
 
@@ -99,6 +123,7 @@ static void test_registry_role_counts(void)
 void run_status_tests(void)
 {
 	RUN(test_status_roundtrip);
+	RUN(test_status_plumbing_bits);
 	RUN(test_status_counts_saturate);
 	RUN(test_status_zero_word_is_no_reply);
 	RUN(test_age_buckets);

@@ -7,6 +7,8 @@
  *
  * Word layout (bit 63 = most significant):
  *   63      loaded        always 1 in a reply; a zero word means "no reply"
+ *   34      listening     the settings-changed listener is registered
+ *   33      tokens_ok     the 25 wire names are registered (settings readable)
  *   32      active        daemon is selected and has applied a config
  *   31      nesting_seen  a render ran inside another processing render
  *   28..30  last_render   geq_age bucket (0..4)
@@ -43,6 +45,8 @@ typedef struct {
 	int nesting_seen;
 	geq_age last_render;
 	uint16_t generation; /* wire generation of the applied config */
+	int listening;       /* GEQ_NOTIFY_V2_CHANGED handler registered */
+	int tokens_ok;       /* wire names registered; 0 = settings unreadable */
 } geq_status;
 
 /* Always sets the loaded bit (the `loaded` field is ignored). Counts are

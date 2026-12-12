@@ -1,6 +1,8 @@
 #include "geq_status.h"
 
 #define LOADED_BIT  (1ULL << 63)
+#define LISTEN_BIT  (1ULL << 34)
+#define TOKENS_BIT  (1ULL << 33)
 #define ACTIVE_BIT  (1ULL << 32)
 #define NESTING_BIT (1ULL << 31)
 #define AGE_SHIFT   28
@@ -17,6 +19,8 @@ static uint64_t clamp_count(int n)
 uint64_t geq_status_pack(const geq_status *s)
 {
 	uint64_t w = LOADED_BIT;
+	if (s->listening) w |= LISTEN_BIT;
+	if (s->tokens_ok) w |= TOKENS_BIT;
 	if (s->active) w |= ACTIVE_BIT;
 	if (s->nesting_seen) w |= NESTING_BIT;
 	w |= ((uint64_t)s->last_render & 7) << AGE_SHIFT;
@@ -30,6 +34,8 @@ int geq_status_unpack(uint64_t word, geq_status *s)
 {
 	if (!(word & LOADED_BIT)) return 0;
 	s->loaded = 1;
+	s->listening = (word & LISTEN_BIT) != 0;
+	s->tokens_ok = (word & TOKENS_BIT) != 0;
 	s->active = (word & ACTIVE_BIT) != 0;
 	s->nesting_seen = (word & NESTING_BIT) != 0;
 	s->last_render = (geq_age)((word >> AGE_SHIFT) & 7);

@@ -30,9 +30,9 @@ extern "C" {
 #endif
 
 /* Darwin notification names. */
-#define GEQ_NOTIFY_STATE   "com.globaleq.state"         /* carries the word */
-#define GEQ_NOTIFY_CHANGED "com.globaleq.state-changed" /* "re-read the word" */
-#define GEQ_PREFS_DOMAIN   "com.globaleq.prefs"
+#define GEQ_NOTIFY_STATE   "com.timbreeq.state"         /* carries the word */
+#define GEQ_NOTIFY_CHANGED "com.timbreeq.state-changed" /* "re-read the word" */
+#define GEQ_PREFS_DOMAIN   "com.timbreeq.prefs"
 
 typedef enum {
 	GEQ_TARGET_AUTO = 0,   /* final output stage if seen, else mixers */

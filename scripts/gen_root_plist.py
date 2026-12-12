@@ -9,7 +9,7 @@ Run: python3 scripts/gen_root_plist.py
 import plistlib
 from pathlib import Path
 
-DOMAIN = "com.globaleq.prefs"
+DOMAIN = "com.timbreeq.prefs"
 BANDS = [
     "32 Hz",
     "64 Hz",
@@ -81,7 +81,7 @@ items += [
         "mixers feed each other. Mixer and All process every candidate and "
         "are for diagnosis; if Mixer sounds stronger than Auto, the mixers "
         "are chained. Verbose logging writes unit diagnostics to the system "
-        "log (filter by 'GlobalEQ').",
+        "log (filter by 'Timbre').",
     ),
     {
         "cell": "PSSegmentCell",
@@ -96,7 +96,7 @@ items += [
     switch("verbose", "Verbose Logging", False),
 ]
 
-root = {"title": "GlobalEQ", "items": items}
+root = {"title": "Timbre", "items": items}
 out = Path(__file__).resolve().parent.parent / "Prefs" / "Resources" / "Root.plist"
 with out.open("wb") as f:
     plistlib.dump(root, f, sort_keys=True)

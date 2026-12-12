@@ -1,7 +1,7 @@
 /*
- * GlobalEQ - system-wide equalizer for rootless jailbreaks (iOS 15-17).
+ * Timbre - system-wide equalizer for rootless jailbreaks (iOS 15-17).
  *
- * Injected into (see GlobalEQ.plist):
+ * Injected into (see Timbre.plist):
  *   audiomxd      iOS 17 audio server (owns playback mixing on most builds)
  *   mediaserverd  pre-iOS 17 audio server; on iOS 17 some paths still live here
  *   SpringBoard   republishes saved settings at boot (the daemons are
@@ -146,7 +146,7 @@ static void describe_stream(geq_stream *s, AudioUnit unit, UInt32 bus)
 
 	if (atomic_load_explicit(&gVerbose, memory_order_relaxed)) {
 		/* Diagnostic, fires once per unit/format change. View with:
-		 *   oslog --process audiomxd | grep GlobalEQ   (or Console.app) */
+		 *   oslog --process audiomxd | grep Timbre   (or Console.app) */
 		char type[5], subtype[5];
 		fourcc_str(desc.componentType, type);
 		fourcc_str(desc.componentSubType, subtype);
@@ -297,7 +297,7 @@ static void daemon_init(void)
 			     gProcessName);
 
 	%init(AudioDaemon);
-	os_log(gLog, "[%{public}s] GlobalEQ loaded", gProcessName);
+	os_log(gLog, "[%{public}s] Timbre loaded", gProcessName);
 }
 
 %ctor
@@ -307,7 +307,7 @@ static void daemon_init(void)
 		if (mach_timebase_info(&info) == KERN_SUCCESS && info.denom)
 			gTicksToNs = (double)info.numer / (double)info.denom;
 
-		gLog = os_log_create("com.globaleq", "tweak");
+		gLog = os_log_create("com.timbreeq", "tweak");
 
 		NSString *name = [[NSProcessInfo processInfo] processName] ?: @"";
 		gProcessName = strdup(name.UTF8String ?: "");

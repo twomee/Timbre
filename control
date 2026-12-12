@@ -1,9 +1,11 @@
-Package: com.globaleq.tweak
-Name: GlobalEQ
-Version: 1.0.0
+Package: com.timbreeq.tweak
+Name: Timbre EQ
+Version: 1.0.0~engine1
 Architecture: iphoneos-arm64
-Description: System-wide 10-band equalizer. Hooks the audio server (audiomxd / mediaserverd), so every app is affected. Configure in Settings > GlobalEQ.
+Description: System-wide parametric equalizer. Hooks the audio server (audiomxd / mediaserverd), so every app is affected. Configure in Settings > Timbre.
 Depends: ellekit | mobilesubstrate, preferenceloader, firmware (>= 15.0)
-Maintainer: GlobalEQ
-Author: GlobalEQ
+Conflicts: com.globaleq.tweak
+Replaces: com.globaleq.tweak
+Maintainer: Timbre
+Author: Timbre
 Section: Tweaks

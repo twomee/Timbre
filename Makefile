@@ -1,4 +1,4 @@
-# GlobalEQ - rootless (Dopamine / palera1n rootless) build.
+# Timbre - rootless (Dopamine / palera1n rootless) build.
 # Canonical release builds run on macOS in CI (see .github/workflows/ci.yml):
 # arm64e binaries for system daemons need Apple clang's arm64e ABI.
 # The 16.5 SDK is Theos' patched SDK, which ships Preferences.framework stubs.
@@ -13,13 +13,13 @@ INSTALL_TARGET_PROCESSES = audiomxd mediaserverd Preferences
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = GlobalEQ
+TWEAK_NAME = Timbre
 
-GlobalEQ_FILES = Tweak/Tweak.x \
+Timbre_FILES = Tweak/Tweak.x \
 	Shared/geq_dsp.c Shared/geq_settings.c Shared/geq_policy.c Shared/geq_stream.c \
 	Shared/GEQPrefsBridge.m
-GlobalEQ_CFLAGS = -fobjc-arc -O2 -Wall -Werror
-GlobalEQ_FRAMEWORKS = AudioToolbox Foundation
+Timbre_CFLAGS = -fobjc-arc -O2 -Wall -Werror
+Timbre_FRAMEWORKS = AudioToolbox Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 

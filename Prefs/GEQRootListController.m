@@ -36,7 +36,7 @@
 {
 	if (![GEQPrefsBridge publishFromPreferences]) {
 		UIAlertController *alert = [UIAlertController
-		        alertControllerWithTitle:@"GlobalEQ"
+		        alertControllerWithTitle:@"Timbre"
 		                         message:@"Could not deliver settings to the audio "
 		                                 @"service. Try reopening this page."
 		                  preferredStyle:UIAlertControllerStyleAlert];

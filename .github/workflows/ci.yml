@@ -46,10 +46,10 @@ jobs:
       # the Settings app); dyld silently refuses either one with the old ABI.
       - name: Verify arm64e slices use the ptrauth ABI
         run: |
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/GlobalEQPrefs.bundle/GlobalEQPrefs
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: GlobalEQ-rootless
+          name: Timbre-rootless
           path: packages/*.deb
           if-no-files-found: error

@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>English</string>
 	<key>CFBundleExecutable</key>
-	<string>GlobalEQPrefs</string>
+	<string>TimbrePrefs</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.globaleq.prefsbundle</string>
+	<string>com.timbreeq.prefsbundle</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>

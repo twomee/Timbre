@@ -53,8 +53,9 @@ so it is unit tested on Linux in CI (`make test`).
 
 1. User changes a setting -> the Settings pane writes `com.timbreeq.prefs` via cfprefsd.
 2. `TMBPublisher` takes the publish lock, builds a `geq_config` (merged
-   filters, preamp, flags), writes filter words `f00..f(n-1)`, then the header
-   word with `generation + 1`, then posts `com.timbreeq.v2.changed`.
+   filters, preamp, flags), writes the header with `generation + 1` marked
+   WRITING, the filter words `f00..f(n-1)`, then the header again with the
+   mark cleared, then posts `com.timbreeq.v2.changed`.
 3. Each daemon's dispatch handler (a serial settings queue) runs
    `geq_wire_read`, and on success stores the config in its `geq_config_slot`.
 4. On its next render block each stream sees a new slot generation, loads the
@@ -85,12 +86,24 @@ parametric filter needs about 35. The price is that a config is not written
 atomically, so readers need a consistency check. That is a **seqlock** on the
 generation counter:
 
-* The writer sets the filter words first and the header (with `generation + 1`)
-  last.
-* The reader reads header -> filters -> header again. If the header differs the
-  publisher was mid-write, so it retries (`GEQ_WIRE_MAX_RETRIES` = 3 attempts).
-  After that it reports `GEQ_WIRE_TORN`, leaves its output untouched, and the
-  daemon keeps the config it has. The next `changed` notification retries.
+* The writer (`geq_wire_write`) makes three steps: (1) the header with the
+  new generation (`generation + 1`) and the **WRITING** bit (header bit 23)
+  set, (2) the filter words, (3) the same header with WRITING clear. It stops
+  at the first failed `notify_set_state`, which leaves the header WRITING.
+* The reader reads header -> filters -> header again. It retries if the first
+  header has WRITING set or the two headers differ (`GEQ_WIRE_MAX_RETRIES` = 3
+  attempts). After that it reports `GEQ_WIRE_TORN`, leaves its output
+  untouched, and the daemon keeps the config it has. The publisher posts
+  `changed` only after step 3, so a read that gave up because of a live write
+  is always followed by another notification.
+* The guarantee: with writers serialised by the publish lock, a filter word
+  only changes while the header says WRITING. A read that saw the same clean
+  header before and after its filter reads therefore returns exactly one
+  publisher's complete set, never a mix. That covers a writer that is stalled
+  part-way, a writer that runs a whole publish during the read, and a write
+  that failed part-way (the header stays WRITING until the next successful
+  publish, so daemons keep the previous config). The only gap is ABA: 65536
+  publishes inside one read would wrap the generation back to the same value.
 * Generations wrap at 16 bits by design; daemons only compare for "different
   from the one I applied".
 
@@ -112,10 +125,9 @@ mixed set is better than a missed route change. Inside one process,
 `flock` is released by the kernel if a publisher dies, so a crash cannot wedge
 publishing.
 
-Known limitation (ADR 0002): if a write fails part-way (a `notify_set_state`
-error), the names can hold a mixed set until the next successful publish. A
-"writing" bit in the header, which readers would treat as torn, is planned and
-not implemented.
+A write that fails part-way (a `notify_set_state` error) leaves the header
+WRITING: daemons read it as torn and keep their current config until the next
+successful publish rewrites all 25 words.
 
 ## The config slot (daemon hand-off)
 

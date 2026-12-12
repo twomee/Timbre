@@ -14,8 +14,9 @@ reach today and on later iOS 17.x builds.
 ## Options
 
 1. **Several notifyd names plus a generation counter.** One header name and one
-   name per filter slot (25 words), the writer sets filters first and the
-   header last, readers use a seqlock on the generation. Reuses the channel
+   name per filter slot (25 words), the writer marks the header WRITING,
+   sets the filters and then clears the mark, readers use a seqlock on the
+   header. Reuses the channel
    that is already proven inside the sandbox.
 2. **An XPC service** (for example hosted in SpringBoard) that the daemons
    query. A proper authenticated channel, but reaching a custom Mach service
@@ -28,10 +29,12 @@ reach today and on later iOS 17.x builds.
 
 Option 1. Names are `com.timbreeq.v2.hdr`, `com.timbreeq.v2.f00` .. `f23` and
 the signal `com.timbreeq.v2.changed`; the layout is in `Shared/geq_wire.h`.
-Publishers (Settings pane and SpringBoard, through `TMBPublisher`) write
-filters, then the header with `generation + 1`, then post `changed`. Daemons
-read header -> filters -> header, retry up to 3 times, and keep the previous
-config if the read stays torn. Concurrent publishers are serialised by an
+Publishers (Settings pane and SpringBoard, through `TMBPublisher`) write the
+header with `generation + 1` and the WRITING bit (header bit 23) set, then the
+filters, then the same header with WRITING clear, then post `changed`. Daemons
+read header -> filters -> header, treat a WRITING header or a header that
+changed as torn, retry up to 3 times, and keep the previous config if the read
+stays torn. Concurrent publishers are serialised by an
 `flock`-based publish lock. Unpacking clamps every field.
 
 ## Consequences
@@ -49,11 +52,13 @@ config if the read stays torn. Concurrent publishers are serialised by an
   around read-generation / write / post. The wait is bounded (~200 ms); if the
   lock cannot be taken the publisher logs and publishes anyway, because a rare
   mixed set is better than a missed route change.
-* Known limitation: a failed partial write (a `notify_set_state` error half
-  way through the 25 words) can leave a mixed set of filters until the next
-  successful publish, because the header may not have been rewritten. Closing
-  this with a "writing" bit in the header, which readers would treat as torn,
-  is planned and not implemented yet.
+* A failed partial write (a `notify_set_state` error half way through the 25
+  words) leaves the header WRITING, so daemons read it as torn and keep their
+  previous config until the next successful publish. Guarantee: with writers
+  serialised by the lock, a filter word only changes while the header is
+  WRITING, so a read that sees the same clean header before and after its
+  filter reads gets one complete set, never a mix (barring a 16-bit generation
+  wrap inside one read).
 * A config is not atomic on the wire, so every reader needs the seqlock and a
   bounded retry. The daemon then hands the result to render threads through a
   second, in-memory seqlock (`geq_config_slot`) so the render thread never

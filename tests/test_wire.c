@@ -14,8 +14,12 @@ typedef struct fake_io {
 	int fail_set;
 	int sets;
 	int set_log[64];
+	uint64_t set_words[64];
 	/* Called before each header get; may mutate slots to simulate a concurrent writer. */
 	void (*hook)(struct fake_io *f);
+	/* Called before each filter get (filter_gets counts them, 1-based). */
+	int filter_gets;
+	void (*filter_hook)(struct fake_io *f);
 } fake_io;
 
 static int idx(int slot)
@@ -29,6 +33,9 @@ static int fake_get(void *ctx, int slot, uint64_t *w)
 	if (slot == GEQ_WIRE_SLOT_HDR) {
 		f->hdr_gets++;
 		if (f->hook) f->hook(f);
+	} else {
+		f->filter_gets++;
+		if (f->filter_hook) f->filter_hook(f);
 	}
 	if (f->fail_get == idx(slot) + 1) return 0;
 	*w = f->slots[idx(slot)];
@@ -39,7 +46,10 @@ static int fake_set(void *ctx, int slot, uint64_t w)
 {
 	fake_io *f = ctx;
 	if (f->fail_set == idx(slot) + 1) return 0;
-	if (f->sets < 64) f->set_log[f->sets] = slot;
+	if (f->sets < 64) {
+		f->set_log[f->sets] = slot;
+		f->set_words[f->sets] = w;
+	}
 	f->sets++;
 	f->slots[idx(slot)] = w;
 	return 1;
@@ -220,17 +230,29 @@ static void test_wire_header_rejects_other_version(void)
 	CHECK(!geq_wire_unpack_header(h & ~(1ULL << 63), &r, &gen));
 }
 
+/* Seqlock writer: header marked WRITING (new generation) first, then the
+ * filters, then the clean header with the same generation. */
 static void test_wire_write_order(void)
 {
 	fake_io f;
 	memset(&f, 0, sizeof f);
 	geq_wire_io io = io_of(&f);
-	geq_config c = sample_config(24);
+	geq_config c = sample_config(24), r;
 	CHECK(geq_wire_write(&io, &c, 9) == GEQ_WIRE_OK);
-	CHECK(f.sets == 25);
+	CHECK(f.sets == 26);
+	CHECK(f.set_log[0] == GEQ_WIRE_SLOT_HDR);
+	CHECK((f.set_words[0] & GEQ_WIRE_HDR_WRITING) != 0);
 	for (int i = 0; i < 24; i++)
-		CHECK(f.set_log[i] == i);
-	CHECK(f.set_log[24] == GEQ_WIRE_SLOT_HDR);
+		CHECK(f.set_log[1 + i] == i);
+	CHECK(f.set_log[25] == GEQ_WIRE_SLOT_HDR);
+	CHECK((f.set_words[25] & GEQ_WIRE_HDR_WRITING) == 0);
+	/* Same header apart from the bit: generation and fields are final. */
+	CHECK((f.set_words[0] & ~GEQ_WIRE_HDR_WRITING) == f.set_words[25]);
+
+	/* Unpacking ignores the bit (publishers read the generation from it). */
+	uint16_t gen = 0;
+	CHECK(geq_wire_unpack_header(f.set_words[0], &r, &gen));
+	CHECK(gen == 9);
 }
 
 static void test_wire_write_io_error_stops(void)
@@ -241,12 +263,152 @@ static void test_wire_write_io_error_stops(void)
 	geq_wire_io io = io_of(&f);
 	geq_config c = sample_config(8);
 	CHECK(geq_wire_write(&io, &c, 1) == GEQ_WIRE_IO_ERROR);
-	CHECK(f.sets == 3);
-	CHECK(f.slots[HDR_IDX] == 0);
+	CHECK(f.sets == 4); /* header (WRITING) + filters 0..2 */
+	/* The header stays WRITING: readers keep their previous config. */
+	CHECK((f.slots[HDR_IDX] & GEQ_WIRE_HDR_WRITING) != 0);
 
+	/* The first header set fails: no filter is touched. */
 	memset(&f, 0, sizeof f);
 	f.fail_set = HDR_IDX + 1;
 	CHECK(geq_wire_write(&io, &c, 1) == GEQ_WIRE_IO_ERROR);
+	CHECK(f.sets == 0);
+}
+
+/* A header left WRITING (a stalled or failed writer) never reads as OK. */
+static void test_wire_read_writing_header_is_torn(void)
+{
+	fake_io f;
+	memset(&f, 0, sizeof f);
+	geq_wire_io io = io_of(&f);
+	geq_config c = sample_config(4), r;
+	CHECK(geq_wire_write(&io, &c, 7) == GEQ_WIRE_OK);
+	f.slots[HDR_IDX] |= GEQ_WIRE_HDR_WRITING;
+	f.hdr_gets = 0;
+
+	memset(&r, 0x5a, sizeof r);
+	const geq_config before = r;
+	uint16_t gen = 4242;
+	CHECK(geq_wire_read(&io, &r, &gen) == GEQ_WIRE_TORN);
+	CHECK(memcmp(&r, &before, sizeof r) == 0);
+	CHECK(gen == 4242);
+	CHECK(f.hdr_gets == GEQ_WIRE_MAX_RETRIES);
+}
+
+/* Checks that a successful read returned exactly the set behind `slots`
+ * (header + filter words as a writer left them), not a mix. */
+static int read_matches(const geq_config *r, uint16_t gen, const uint64_t *slots)
+{
+	geq_config want;
+	uint16_t want_gen = 0;
+	memset(&want, 0, sizeof want);
+	if (!geq_wire_unpack_header(slots[HDR_IDX], &want, &want_gen)) return 0;
+	if (gen != want_gen || r->eq.count != want.eq.count) return 0;
+	for (int i = 0; i < want.eq.count; i++) {
+		geq_filter w;
+		if (!geq_wire_unpack_filter(slots[i], &w)) return 0;
+		const geq_filter *g = &r->eq.filters[i];
+		if (g->type != w.type || g->freq_hz != w.freq_hz || g->gain_db != w.gain_db ||
+		    g->q != w.q)
+			return 0;
+	}
+	return 1;
+}
+
+/* Replays a recorded writer against the reader: before every reader get,
+ * `per_get` more writer sets land (0 = the writer is stalled). */
+typedef struct {
+	uint64_t slots[GEQ_MAX_FILTERS + 1];
+	int op_slot[64];
+	uint64_t op_word[64];
+	int ops, applied, per_get;
+} script_io;
+
+static int script_get(void *ctx, int slot, uint64_t *w)
+{
+	script_io *s = ctx;
+	for (int k = 0; k < s->per_get && s->applied < s->ops; k++, s->applied++)
+		s->slots[idx(s->op_slot[s->applied])] = s->op_word[s->applied];
+	*w = s->slots[idx(slot)];
+	return 1;
+}
+
+/* For every point a writer can be at (stalled, or still advancing while the
+ * reader runs), a read is OK only with the complete old or the complete new
+ * set; otherwise it is TORN. */
+static void test_wire_read_never_returns_a_mixed_set(void)
+{
+	fake_io f;
+	memset(&f, 0, sizeof f);
+	geq_wire_io wio = io_of(&f);
+	geq_config old_cfg = sample_config(6), new_cfg = sample_config(6);
+	for (int i = 0; i < 6; i++)
+		new_cfg.eq.filters[i].gain_db += 3.0; /* every word differs */
+	CHECK(geq_wire_write(&wio, &old_cfg, 1) == GEQ_WIRE_OK);
+	uint64_t old_slots[GEQ_MAX_FILTERS + 1];
+	memcpy(old_slots, f.slots, sizeof old_slots);
+	f.sets = 0;
+	CHECK(geq_wire_write(&wio, &new_cfg, 2) == GEQ_WIRE_OK);
+	uint64_t new_slots[GEQ_MAX_FILTERS + 1];
+	memcpy(new_slots, f.slots, sizeof new_slots);
+	const int ops = f.sets;
+
+	int mixed = 0, ok_old = 0, ok_new = 0;
+	for (int per_get = 0; per_get <= 3; per_get++) {
+		for (int prefix = 0; prefix <= ops; prefix++) {
+			static script_io s;
+			memset(&s, 0, sizeof s);
+			memcpy(s.slots, old_slots, sizeof s.slots);
+			memcpy(s.op_slot, f.set_log, sizeof s.op_slot);
+			memcpy(s.op_word, f.set_words, sizeof s.op_word);
+			s.ops = ops;
+			for (; s.applied < prefix; s.applied++)
+				s.slots[idx(s.op_slot[s.applied])] = s.op_word[s.applied];
+			s.per_get = per_get;
+
+			geq_wire_io io = {&s, script_get, fake_set};
+			geq_config r;
+			uint16_t gen = 0;
+			const geq_wire_status st = geq_wire_read(&io, &r, &gen);
+			CHECK(st == GEQ_WIRE_OK || st == GEQ_WIRE_TORN);
+			if (st != GEQ_WIRE_OK) continue;
+			if (read_matches(&r, gen, old_slots))
+				ok_old++;
+			else if (read_matches(&r, gen, new_slots))
+				ok_new++;
+			else
+				mixed++;
+		}
+	}
+	CHECK(mixed == 0);
+	CHECK(ok_old > 0 && ok_new > 0); /* the scenarios do reach both ends */
+}
+
+/* A writer that runs a whole publish between two of the reader's filter
+ * reads: the reader retries and returns the new set (or TORN), never a mix. */
+static geq_config g_mid_cfg;
+static void write_mid_filters(fake_io *f)
+{
+	if (f->filter_gets != 2) return;
+	geq_wire_io io = io_of(f);
+	geq_wire_write(&io, &g_mid_cfg, 2);
+}
+
+static void test_wire_read_writer_between_filter_reads(void)
+{
+	fake_io f;
+	memset(&f, 0, sizeof f);
+	geq_wire_io io = io_of(&f);
+	geq_config old_cfg = sample_config(5), r;
+	g_mid_cfg = sample_config(5);
+	for (int i = 0; i < 5; i++)
+		g_mid_cfg.eq.filters[i].gain_db += 3.0;
+	CHECK(geq_wire_write(&io, &old_cfg, 1) == GEQ_WIRE_OK);
+	f.filter_hook = write_mid_filters;
+
+	uint16_t gen = 0;
+	const geq_wire_status st = geq_wire_read(&io, &r, &gen);
+	CHECK(st == GEQ_WIRE_OK || st == GEQ_WIRE_TORN);
+	if (st == GEQ_WIRE_OK) CHECK(read_matches(&r, gen, f.slots) && gen == 2);
 }
 
 static void test_wire_read_roundtrip(void)
@@ -413,6 +575,9 @@ void run_wire_tests(void)
 	RUN(test_wire_header_rejects_other_version);
 	RUN(test_wire_write_order);
 	RUN(test_wire_write_io_error_stops);
+	RUN(test_wire_read_writing_header_is_torn);
+	RUN(test_wire_read_never_returns_a_mixed_set);
+	RUN(test_wire_read_writer_between_filter_reads);
 	RUN(test_wire_read_roundtrip);
 	RUN(test_wire_read_retries_torn_once);
 	RUN(test_wire_read_gives_up_after_retries);

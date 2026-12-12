@@ -151,6 +151,9 @@ geq_wire_status geq_wire_read(const geq_wire_io *io, geq_config *out, uint16_t *
 		if (!io->get(io->ctx, GEQ_WIRE_SLOT_HDR, &hdr1)) return GEQ_WIRE_IO_ERROR;
 		memset(&cfg, 0, sizeof cfg);
 		if (!geq_wire_unpack_header(hdr1, &cfg, &gen)) return GEQ_WIRE_EMPTY;
+		/* A writer is between its first and last header write: the filter
+		 * words may be a mix of two configs. */
+		if (hdr1 & GEQ_WIRE_HDR_WRITING) continue;
 
 		int declared = cfg.eq.count, kept = 0;
 		for (int i = 0; i < declared; i++) {
@@ -172,11 +175,21 @@ geq_wire_status geq_wire_read(const geq_wire_io *io, geq_config *out, uint16_t *
 
 geq_wire_status geq_wire_write(const geq_wire_io *io, const geq_config *c, uint16_t generation)
 {
+	const uint64_t header = geq_wire_pack_header(c, generation);
+
+	/* 1. Announce the write: any reader that sees this header, or that read
+	 *    the previous clean header and re-reads after this point, retries. */
+	if (!io->set(io->ctx, GEQ_WIRE_SLOT_HDR, header | GEQ_WIRE_HDR_WRITING))
+		return GEQ_WIRE_IO_ERROR;
+
+	/* 2. Filters. A failure leaves the header WRITING, so readers keep the
+	 *    config they have until the next successful publish. */
 	int count = clamp_int(c->eq.count, 0, GEQ_MAX_FILTERS);
 	for (int i = 0; i < count; i++)
 		if (!io->set(io->ctx, i, geq_wire_pack_filter(&c->eq.filters[i])))
 			return GEQ_WIRE_IO_ERROR;
-	if (!io->set(io->ctx, GEQ_WIRE_SLOT_HDR, geq_wire_pack_header(c, generation)))
-		return GEQ_WIRE_IO_ERROR;
+
+	/* 3. Publish: same generation, WRITING clear. */
+	if (!io->set(io->ctx, GEQ_WIRE_SLOT_HDR, header)) return GEQ_WIRE_IO_ERROR;
 	return GEQ_WIRE_OK;
 }

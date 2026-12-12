@@ -4,9 +4,16 @@
  *
  * notify_set_state()/notify_get_state() carry one uint64_t per notify name. v2
  * uses one name for the header and one per filter slot (24 slots), so a config
- * is 25 words. Readers use a seqlock: header -> filters -> header, and retry if
- * the header (which holds a generation counter) changed in between. The writer
- * sets filters first and the header last.
+ * is 25 words. It is a seqlock on the header (which holds a generation):
+ *   writer: header(new generation, WRITING set) -> filters -> header(same
+ *           generation, WRITING clear); stops at the first failed set, leaving
+ *           the header WRITING.
+ *   reader: header -> filters -> header; retries if the first header has
+ *           WRITING set or the two headers differ.
+ * With writers serialised (the publish lock, geq_publish.h), a filter word
+ * changes only while the header is WRITING, so a read that saw the same clean
+ * header before and after its filter reads cannot hold a mix of two configs
+ * (barring 65536 publishes inside one read, which wraps the generation).
  *
  * Header word (bit 0 = LSB):
  *   63      valid marker (a zero word from a fresh notifyd means "no data yet")
@@ -19,7 +26,8 @@
  *   27      process audiomxd
  *   26      process mediaserverd
  *   24..25  target policy (geq_target)
- *   0..23   spare (0)
+ *   23      WRITING: a publish is in progress (GEQ_WIRE_HDR_WRITING)
+ *   0..22   spare (0)
  *
  * Filter word:
  *   63      valid marker
@@ -46,7 +54,8 @@ extern "C" {
 
 #define GEQ_WIRE_VERSION      2
 #define GEQ_WIRE_MAX_RETRIES  3
-#define GEQ_WIRE_SLOT_HDR     (-1) /* filter slots are 0..23 */
+#define GEQ_WIRE_SLOT_HDR     (-1)         /* filter slots are 0..23 */
+#define GEQ_WIRE_HDR_WRITING  (1ULL << 23) /* header bit: a write is in progress */
 #define GEQ_NOTIFY_V2_HDR     "com.timbreeq.v2.hdr"
 #define GEQ_NOTIFY_V2_CHANGED "com.timbreeq.v2.changed"
 
@@ -69,7 +78,8 @@ uint64_t geq_wire_pack_filter(const geq_filter *f); /* bit 63 = valid */
 /* 0: invalid word or type >= 5 */
 int geq_wire_unpack_filter(uint64_t word, geq_filter *f);
 uint64_t geq_wire_pack_header(const geq_config *c, uint16_t generation);
-/* Fills everything except eq.filters; returns 0 without valid bit or version != 2. */
+/* Fills everything except eq.filters; returns 0 without valid bit or version != 2.
+ * Ignores the WRITING bit (a publisher still reads the generation from it). */
 int geq_wire_unpack_header(uint64_t word, geq_config *c, uint16_t *generation);
 
 typedef struct {
@@ -80,11 +90,13 @@ typedef struct {
 
 typedef enum { GEQ_WIRE_OK = 0, GEQ_WIRE_EMPTY, GEQ_WIRE_TORN, GEQ_WIRE_IO_ERROR } geq_wire_status;
 
-/* hdr -> filters[0..count) -> hdr; retries while the header moved (at most
- * GEQ_WIRE_MAX_RETRIES attempts). On anything but OK, *out and *generation are
- * untouched. */
+/* hdr -> filters[0..count) -> hdr; retries while the header is WRITING or
+ * moved (at most GEQ_WIRE_MAX_RETRIES attempts, then TORN). On anything but OK,
+ * *out and *generation are untouched. */
 geq_wire_status geq_wire_read(const geq_wire_io *io, geq_config *out, uint16_t *generation);
-/* filters[0..count) first, header last. */
+/* hdr | WRITING -> filters[0..count) -> hdr (same generation). IO_ERROR at the
+ * first failed set; the header then stays WRITING, so readers keep their
+ * previous config. Callers must serialise writers (geq_publish_lock). */
 geq_wire_status geq_wire_write(const geq_wire_io *io, const geq_config *c, uint16_t generation);
 
 #ifdef __cplusplus

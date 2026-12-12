@@ -473,6 +473,86 @@ static void test_render_too_many_channels(void)
 	CHECK(data[CH - 1] == 1.0f); /* beyond 7.1 passes through */
 }
 
+/* ---------------------------------------------------------------- NaN recovery */
+
+static geq_config peak_config(double gain_db)
+{
+	geq_config c;
+	geq_config_default(&c);
+	c.eq.count = 1;
+	c.eq.filters[0] = (geq_filter){GEQ_FILTER_PEAK, 1000.0, gain_db, 1.0};
+	return c;
+}
+
+/* Renders `frames` of a quiet 440 Hz tone through a planar stereo stream,
+ * in 512-frame blocks. Returns 1 if every output sample was finite. */
+static int render_tone(geq_stream *s, const geq_config_slot *slot, int frames)
+{
+	enum { BLK = 512 };
+	static float l[BLK], r[BLK];
+	static int pos;
+	int finite = 1;
+	for (int done = 0; done < frames; done += BLK) {
+		for (int i = 0; i < BLK; i++, pos++)
+			l[i] = r[i] = (float)(0.1 * sin(2.0 * M_PI * 440.0 * pos / 48000.0));
+		geq_audio_buffer planar[2] = {{1, sizeof l, l}, {1, sizeof r, r}};
+		geq_stream_render(s, slot, planar, 2, BLK);
+		for (int i = 0; i < BLK; i++)
+			if (!isfinite(l[i]) || !isfinite(r[i])) finite = 0;
+	}
+	return finite;
+}
+
+/* One block with a NaN sample on the left channel. Returns 1 if the whole
+ * block came out finite. */
+static int render_nan_block(geq_stream *s, const geq_config_slot *slot)
+{
+	float l[256], r[256];
+	for (int i = 0; i < 256; i++)
+		l[i] = r[i] = 0.1f;
+	l[17] = NAN;
+	geq_audio_buffer planar[2] = {{1, sizeof l, l}, {1, sizeof r, r}};
+	CHECK(geq_stream_render(s, slot, planar, 2, 256) == 1);
+	for (int i = 0; i < 256; i++)
+		if (!isfinite(l[i]) || !isfinite(r[i])) return 0;
+	return 1;
+}
+
+static void test_render_recovers_from_nan(void)
+{
+	geq_registry_init(&g_reg);
+	const geq_config cfg = peak_config(6.0);
+	const geq_config_slot *slot = publish(&cfg);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0x8000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), 6.0, 0.1);
+
+	/* The poisoned block is muted, and the very next block is finite. */
+	CHECK(render_nan_block(s, slot));
+	CHECK(render_tone(s, slot, 512));
+
+	/* The EQ fades back in from identity: full gain once settled. */
+	CHECK(render_tone(s, slot, 48000));
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), 6.0, 0.1);
+}
+
+static void test_render_nan_then_reconfigure_is_finite(void)
+{
+	geq_registry_init(&g_reg);
+	geq_config cfg = peak_config(6.0);
+	const geq_config_slot *slot = publish(&cfg);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0x9000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
+
+	render_nan_block(s, slot);
+	cfg = peak_config(-4.0);
+	geq_config_slot_store(&g_slot, &cfg);
+	CHECK(render_tone(s, slot, 48000));
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), -4.0, 0.1);
+}
+
 int main(void)
 {
 	RUN(test_peaking_hits_gain_at_center);
@@ -497,6 +577,8 @@ int main(void)
 	RUN(test_render_respects_byte_size);
 	RUN(test_render_noop_cases);
 	RUN(test_render_too_many_channels);
+	RUN(test_render_recovers_from_nan);
+	RUN(test_render_nan_then_reconfigure_is_finite);
 
 	RUN(run_filter_tests);
 	RUN(run_chain_tests);

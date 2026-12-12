@@ -71,3 +71,11 @@ double geq_chain_response_db(const geq_chain *c, double f)
 		db += 20.0 * log10(geq_biquad_magnitude(&c->coefs[b], c->sample_rate, f));
 	return db;
 }
+
+int geq_chain_state_finite(const geq_chain *c, uint32_t ch)
+{
+	if (!c->active || ch >= GEQ_MAX_CHANNELS) return 1;
+	for (int b = 0; b < c->sections; b++)
+		if (!isfinite(c->state[ch][b].z1) || !isfinite(c->state[ch][b].z2)) return 0;
+	return 1;
+}

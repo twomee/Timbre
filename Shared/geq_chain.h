@@ -35,6 +35,11 @@ void geq_chain_reset(geq_chain *c);
  * are zeroed so re-growing never resumes from stale history. */
 void geq_chain_configure(geq_chain *c, const geq_filter_set *set, double sample_rate);
 
+/* 1 if every running section's history of channel `ch` is finite (always 1
+ * for an inactive chain or ch >= GEQ_MAX_CHANNELS). A NaN/Inf that gets into
+ * the history recirculates forever, so callers reset the chain on 0. */
+int geq_chain_state_finite(const geq_chain *c, uint32_t ch);
+
 /* One sample through channel `ch`, transposed direct form II per section.
  * Returns x unchanged when !active or ch >= GEQ_MAX_CHANNELS. */
 static inline double geq_chain_tick(geq_chain *c, double x, uint32_t ch)

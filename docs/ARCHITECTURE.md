@@ -169,6 +169,15 @@ Why crossfade instead of interpolating coefficients:
 * The warm start avoids a transient from an empty history.
 * The cost is two chains running for 20 ms, per stream, only during a change.
 
+NaN/Inf recovery: an IIR filter that ever takes a NaN or Inf into its history
+keeps recirculating it, so one bad sample would silence (or blast) a stream
+until the daemon restarts. After each block `geq_stream_render` checks that the
+history of every processed channel is finite (a few dozen `isfinite` per
+block). If not, it mutes that block, resets the crossfade to identity and
+clears `applied_generation`, so the current config fades back in from the next
+block. The warm start also never copies a non-finite history row into the new
+chain; that channel starts from silence instead.
+
 ## The status reply ("Check my setup")
 
 The app asks the daemons what they are doing without any polling or logging:

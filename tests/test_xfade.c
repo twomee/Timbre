@@ -242,6 +242,46 @@ static void test_xfade_integer_paths_match_float(void)
 	CHECK(one == 0.25f);
 }
 
+static int all_finite(int from, int to)
+{
+	for (int i = from; i < to; i++)
+		if (!isfinite(g_out[i])) return 0;
+	return 1;
+}
+
+/* A NaN poisons the running chain's history. Its warm start must not carry
+ * the poison into the next chain: once the fade to a new set is over the
+ * output is finite again and the new set responds as designed. */
+static void test_xfade_nan_history_is_not_inherited(void)
+{
+	const geq_filter_set bass = make_set(2, 9.0), other = make_set(3, 4.0);
+	start(FS);
+	geq_xfade_set(&g_x, &bass);
+	run(&g_x, 0, 4096);
+	CHECK(geq_xfade_channel_finite(&g_x, 0));
+
+	float poison[BLOCK];
+	for (int i = 0; i < BLOCK; i++)
+		poison[i] = i == 10 ? NAN : 0.1f;
+	geq_xfade_process_f32(&g_x, poison, BLOCK, 1, 0);
+	geq_xfade_advance(&g_x, BLOCK);
+	CHECK(!geq_xfade_channel_finite(&g_x, 0));
+	CHECK(geq_xfade_channel_finite(&g_x, 1)); /* other channels unaffected */
+
+	geq_xfade_set(&g_x, &other);
+	run(&g_x, 0, 1024);          /* the fade (old chain still NaN) */
+	run(&g_x, 1024, 4800 + 256); /* settled on the new set */
+	CHECK(all_finite(1024, 1024 + 4800 + 256));
+	CHECK(geq_xfade_channel_finite(&g_x, 0));
+	CHECK_NEAR(peak_gain_db(1024 + 256, 1024 + 4800 + 256),
+	           geq_filter_set_response_db(&other, FS, 1000.0), 0.1);
+
+	geq_xfade_reset(&g_x, FS);
+	CHECK(geq_xfade_channel_finite(&g_x, 0));
+	CHECK(geq_xfade_channel_finite(&g_x,
+	                               GEQ_MAX_CHANNELS)); /* out of range: nothing to check */
+}
+
 void run_xfade_tests(void)
 {
 	RUN(test_xfade_idle_identity_is_bit_exact);
@@ -252,4 +292,5 @@ void run_xfade_tests(void)
 	RUN(test_xfade_reset_mid_fade_is_clean);
 	RUN(test_xfade_channels_share_fade_position);
 	RUN(test_xfade_integer_paths_match_float);
+	RUN(test_xfade_nan_history_is_not_inherited);
 }

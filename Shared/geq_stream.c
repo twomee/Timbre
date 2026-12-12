@@ -187,6 +187,20 @@ static void sync_config(geq_stream *s, const geq_config_slot *slot)
 	s->applied_generation = gen;
 }
 
+/* Mutes the first `frames` frames of every buffer (all channels). */
+static void zero_block(geq_audio_buffer *buffers, uint32_t buffer_count, uint32_t frames,
+                       size_t bps)
+{
+	for (uint32_t b = 0; b < buffer_count; b++) {
+		geq_audio_buffer *buf = &buffers[b];
+		const uint32_t nch = buf->channels ? buf->channels : 1;
+		if (!buf->data || buf->byte_size == 0) continue;
+		size_t bytes = (size_t)frames * nch * bps;
+		if (bytes > buf->byte_size) bytes = buf->byte_size;
+		memset(buf->data, 0, bytes);
+	}
+}
+
 int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buffer *buffers,
                       uint32_t buffer_count, uint32_t frames)
 {
@@ -199,6 +213,7 @@ int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buff
 	/* Channels are numbered across buffers: planar stereo is two buffers of
 	 * one channel each, interleaved stereo is one buffer of two. */
 	uint32_t channel_base = 0;
+	uint32_t processed = 0; /* channels 0..processed-1 went through the xfade */
 	int touched = 0;
 
 	for (uint32_t b = 0; b < buffer_count; b++) {
@@ -213,10 +228,24 @@ int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buff
 				const uint32_t channel = channel_base + c;
 				if (channel >= GEQ_MAX_CHANNELS) break; /* surround beyond 7.1 */
 				process_channel(&s->xf, s->kind, buf->data, avail, nch, c, channel);
+				if (channel + 1 > processed) processed = channel + 1;
 				touched = 1;
 			}
 		}
 		channel_base += nch;
+	}
+
+	/* A NaN/Inf (from the source or an overflow) that reached a filter's
+	 * history would recirculate forever and silence or blast this stream
+	 * for good. Mute this block and restart from identity; the current
+	 * config fades back in from the next block (applied_generation 0
+	 * forces the reload). */
+	for (uint32_t ch = 0; ch < processed; ch++) {
+		if (geq_xfade_channel_finite(&s->xf, ch)) continue;
+		zero_block(buffers, buffer_count, frames, bps);
+		geq_xfade_reset(&s->xf, s->sample_rate);
+		s->applied_generation = 0;
+		return 1;
 	}
 
 	/* Once per block, after every channel saw the same fade position. */

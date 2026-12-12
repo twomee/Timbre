@@ -20,7 +20,7 @@ extern int g_failures, g_checks;
 	do {                                                                                       \
 		g_checks++;                                                                        \
 		const double _a = (a), _b = (b);                                                   \
-		if (fabs(_a - _b) > (tol)) {                                                       \
+		if (!(fabs(_a - _b) <= (tol))) { /* NaN fails too */                               \
 			g_failures++;                                                              \
 			fprintf(stderr, "  FAIL %s:%d: %s = %f, expected %f (+-%g)\n", __FILE__,   \
 			        __LINE__, #a, _a, _b, (double)(tol));                              \

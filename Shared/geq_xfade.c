@@ -14,6 +14,13 @@ static int fading(const geq_xfade *x)
 	return x->fade_pos < x->fade_len;
 }
 
+static int row_finite(const geq_biquad_state row[GEQ_MAX_FILTERS])
+{
+	for (int b = 0; b < GEQ_MAX_FILTERS; b++)
+		if (!isfinite(row[b].z1) || !isfinite(row[b].z2)) return 0;
+	return 1;
+}
+
 void geq_xfade_reset(geq_xfade *x, double sample_rate)
 {
 	geq_chain_reset(&x->chains[0]);
@@ -40,7 +47,14 @@ void geq_xfade_set(geq_xfade *x, const geq_filter_set *set)
 	 * sections continue seamlessly. configure keeps surviving indices and
 	 * zeroes the rest. A bypassed current chain has no history to inherit. */
 	if (cur->active) {
-		memcpy(target->state, cur->state, sizeof target->state);
+		/* Never inherit a non-finite history: it would recirculate in the
+		 * new chain forever. Such a channel starts from silence instead. */
+		for (uint32_t ch = 0; ch < GEQ_MAX_CHANNELS; ch++) {
+			if (row_finite(cur->state[ch]))
+				memcpy(target->state[ch], cur->state[ch], sizeof target->state[ch]);
+			else
+				memset(target->state[ch], 0, sizeof target->state[ch]);
+		}
 	} else {
 		memset(target->state, 0, sizeof target->state);
 	}
@@ -99,6 +113,12 @@ void geq_xfade_process_s32(geq_xfade *x, int32_t *data, uint32_t frames, uint32_
 		const double in = (double)data[(size_t)i * stride] / 2147483648.0;
 		data[(size_t)i * stride] = geq_sat_s32(xfade_tick(x, in, ch, i));
 	}
+}
+
+int geq_xfade_channel_finite(const geq_xfade *x, uint32_t ch)
+{
+	if (!geq_chain_state_finite(&x->chains[x->current], ch)) return 0;
+	return !fading(x) || geq_chain_state_finite(&x->chains[1 - x->current], ch);
 }
 
 void geq_xfade_advance(geq_xfade *x, uint32_t frames)

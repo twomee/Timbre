@@ -88,7 +88,10 @@ void geq_stream_describe(geq_stream *s, geq_role role, geq_sample_kind kind, dou
  * an empty set when !enabled, which fades to bit-exact bypass); a load that
  * keeps tearing leaves the current filters for this block. Generation 0 (never
  * published) is never loaded, so the stream stays bit-exact. Processes through
- * the xfade, then advances it once. Returns 1 if audio was modified.
+ * the xfade, then advances it once. If a processed channel's filter history
+ * is no longer finite (a NaN/Inf got in), the whole block is muted, the xfade
+ * is reset to identity and applied_generation set to 0, so the config fades
+ * back in from the next block. Returns 1 if audio was modified.
  */
 int geq_stream_render(geq_stream *s, const geq_config_slot *slot, geq_audio_buffer *buffers,
                       uint32_t buffer_count, uint32_t frames);

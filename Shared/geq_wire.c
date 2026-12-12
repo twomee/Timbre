@@ -39,9 +39,18 @@ static int freq_to_code(double f)
 	                 0, FREQ_CODE_MAX);
 }
 
+/* Clamp in double BEFORE converting to int: casting an out-of-range double
+ * (1e30, +-inf) to int is undefined behaviour. fmin/fmax return the non-NaN
+ * operand, so NaN must be mapped to the neutral value first. */
+static double clamp_double(double v, double lo, double hi)
+{
+	return fmin(fmax(v, lo), hi);
+}
+
 static int gain_to_code(double g)
 {
 	if (isnan(g)) g = 0.0;
+	g = clamp_double(g, -24.0, 24.0);
 	return clamp_int(round_code(g * 10.0 + 240.0), 0, GAIN_CODE_MAX);
 }
 
@@ -57,6 +66,7 @@ static int q_to_code(double q)
 static int preamp_to_code(double p)
 {
 	if (isnan(p)) p = 0.0;
+	p = clamp_double(p, -25.5, 25.5);
 	return clamp_int(round_code(p * 10.0 + 255.0), 0, PREAMP_CODE_MAX);
 }
 

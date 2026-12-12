@@ -113,6 +113,30 @@ static void test_wire_pack_clamps_and_nan(void)
 	CHECK_NEAR(r.eq.preamp_db, -25.5, 1e-9);
 }
 
+/* Out-of-int-range values must be clamped as doubles before the int cast
+ * (casting 1e31 to int is UB; `make -C tests sanitize` traps it). */
+static void test_wire_pack_huge_values_without_ub(void)
+{
+	const double huge[] = {INFINITY, -INFINITY, 1e30, -1e30};
+	const double expect_gain[] = {24.0, -24.0, 24.0, -24.0};
+	const double expect_preamp[] = {25.5, -25.5, 25.5, -25.5};
+	for (size_t i = 0; i < sizeof huge / sizeof huge[0]; i++) {
+		geq_filter f = {GEQ_FILTER_PEAK, 1000.0, huge[i], 1.0}, out;
+		CHECK(geq_wire_unpack_filter(geq_wire_pack_filter(&f), &out));
+		CHECK_NEAR(out.gain_db, expect_gain[i], 1e-9);
+
+		f.freq_hz = huge[i];
+		f.q = huge[i];
+		CHECK(geq_wire_unpack_filter(geq_wire_pack_filter(&f), &out));
+
+		geq_config c = sample_config(0), r;
+		uint16_t gen;
+		c.eq.preamp_db = huge[i];
+		CHECK(geq_wire_unpack_header(geq_wire_pack_header(&c, 1), &r, &gen));
+		CHECK_NEAR(r.eq.preamp_db, expect_preamp[i], 1e-9);
+	}
+}
+
 static void test_wire_filter_invalid_words(void)
 {
 	geq_filter f;
@@ -382,6 +406,7 @@ void run_wire_tests(void)
 {
 	RUN(test_wire_filter_roundtrip_precision);
 	RUN(test_wire_pack_clamps_and_nan);
+	RUN(test_wire_pack_huge_values_without_ub);
 	RUN(test_wire_filter_invalid_words);
 	RUN(test_wire_header_roundtrip);
 	RUN(test_wire_header_clamps);

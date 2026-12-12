@@ -17,7 +17,7 @@ run: | $(BUILD)
 
 # Catches out-of-bounds writes into audio buffers and UB in the DSP.
 sanitize: | $(BUILD)
-	$(CC) $(CFLAGS_COMMON) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+	$(CC) $(CFLAGS_COMMON) -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
 		-o $(BUILD)/test_san $(TESTS) $(SRC) -lm
 	./$(BUILD)/test_san
 

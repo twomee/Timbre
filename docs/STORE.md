@@ -1,0 +1,114 @@
+# Settings store schema
+
+The settings store is the preference domain `com.timbreeq.prefs`. This page is
+the contract: the tweak, the Settings pane and the Swift app all read and write
+exactly these keys. The Objective-C implementation is `Shared/TMBStore.{h,m}`.
+
+```
+Domain  com.timbreeq.prefs
+Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6),
+        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO),
+        newDeviceDefaultPresetId (string, "builtin.flat")
+profile.<deviceId>  dict, written by the pane and the app only:
+        enabled (bool), soundPresetId (string or absent),
+        correction (dict or absent: source, model, rig strings; fetchedAt date;
+        preampDb number; filters array of filter dicts)
+seen.<deviceId>     dict, written by SpringBoard only:
+        kind (int, a geq_device_kind), displayName (string), lastSeen (date)
+presets.user        array of {id: "user.<uuid>", name, filters}
+Built-in IDs        builtin.<slug> from the geq_presets names (lowercase, spaces
+                    as "-"); Flat is builtin.flat
+Filter dict         {type: "PK"|"LSC"|"HSC"|"LP"|"HP", freq, gain, q, enabled}
+                    A disabled filter is skipped when decoded.
+```
+
+## Who writes what
+
+| Key                          | Writer                       |
+| ---------------------------- | ---------------------------- |
+| global keys                  | the pane and the app         |
+| `profile.<deviceId>`         | the pane and the app         |
+| `presets.user`               | the pane and the app         |
+| `seen.<deviceId>`            | SpringBoard (the tweak) only |
+
+SpringBoard never writes `profile.*`, `presets.user` or a global key, so it
+can never overwrite an edit made in the pane or the app. Two writers on one key
+would turn every edit into a race; one writer per key avoids it.
+
+## Global keys
+
+| Key                        | Type   | Default          | Range / notes                      |
+| -------------------------- | ------ | ---------------- | ---------------------------------- |
+| `enabled`                  | bool   | YES              | master switch                      |
+| `autoPreamp`               | bool   | YES              | auto preamp = -max(0, peak)        |
+| `preamp`                   | number | 0                | -24..+6, clamped; manual mode only |
+| `target`                   | int    | 0                | 0 auto, 1 mixer, 2 output, 3 all; out of range = 0 |
+| `audiomxd`, `mediaserverd` | bool   | YES              | which daemons process audio        |
+| `verbose`                  | bool   | NO               | daemon logging                     |
+| `newDeviceDefaultPresetId` | string | `builtin.flat`   | sound preset of a device without a profile |
+
+## `profile.<deviceId>`
+
+`deviceId` is opaque: the OS-derived ID (Bluetooth: the route's unique ID; USB:
+its unique ID, else its name; wired: `wired`; speaker: `speaker`). An empty ID
+is rejected (readers return the default profile, writers do nothing).
+
+- `enabled` (bool). Absent: `kind != speaker`. The speaker profile is
+  disabled by default; every other new device starts enabled.
+- `soundPresetId` (string, optional). Absent: `newDeviceDefaultPresetId`.
+- `correction` (dict, optional): `source`, `model`, `rig` (strings, display
+  only), `fetchedAt` (date), `preampDb` (number, the correction's preamp,
+  clamped to -25.5..+25.5, absent = 0) and `filters` (array of filter dicts).
+  A correction with no `filters` array is ignored.
+
+## `seen.<deviceId>`
+
+`kind` is a `geq_device_kind` (0 speaker, 1 Bluetooth, 2 wired, 3 USB, 4 other),
+`displayName` a string, `lastSeen` a date. It feeds the app's device list.
+
+## `presets.user`
+
+An array of `{id, name, filters}`. `id` is `user.<uuid>`; the pane's graphic
+EQ stores one preset per device with id `user.custom.<deviceId>` and name
+`Custom`: 10 PK filters at the ISO band frequencies (32, 64, 125, 250, 500, 1k,
+2k, 4k, 8k, 16k Hz) with Q 1.41, so the graphic EQ can recognise it again.
+A preset is a "ten-band" preset only if it is exactly those 10 PK filters
+(frequency within 0.5 Hz, Q within 0.01); otherwise the app shows it as a
+parametric preset. Entries with a malformed id or without a `filters` array are
+skipped. Built-in IDs may not appear here.
+
+## Built-in preset IDs
+
+`builtin.<slug>`, the slug being the `geq_presets` name lowercased with spaces
+as `-`: `builtin.flat`, `builtin.bass-boost`, `builtin.bass-reducer`,
+`builtin.treble-boost`, `builtin.treble-reducer`, `builtin.vocal`,
+`builtin.loudness`, `builtin.v-shape`, `builtin.acoustic`,
+`builtin.electronic`, `builtin.hip-hop`, `builtin.rock`, `builtin.spoken-word`.
+
+## Filter dict
+
+`{type, freq, gain, q, enabled}`.
+
+| Field     | Type   | Notes |
+| --------- | ------ | ----- |
+| `type`    | string | `PK`, `LSC`, `HSC`, `LP`, `HP`. Required; anything else skips the filter |
+| `freq`    | number | Hz, required; clamped to 20..20000 |
+| `gain`    | number | dB, clamped to -24..+24; absent = 0 (ignored by `LP`/`HP`) |
+| `q`       | number | clamped to 0.1..10; absent = 0.7071 |
+| `enabled` | bool   | absent = YES; a disabled filter is skipped when decoded |
+
+These ranges are the wire format's (`Shared/geq_wire.h`), so everything the
+store accepts can be published. A filter with a wrong-typed or non-finite
+field is skipped. Lists longer than 24 filters (`GEQ_MAX_FILTERS`) are
+truncated to the first 24 and logged.
+
+## Decoding rules (defensive)
+
+The domain is plain plist data and can be edited by hand, so readers never
+trust it:
+
+- A value of the wrong type means the key's default.
+- A bad filter or preset entry is skipped and logged once per decode; it never
+  throws.
+- Every write goes through the injected `NSUserDefaults`; nothing calls
+  `synchronize`.

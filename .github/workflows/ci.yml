@@ -40,6 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
+      - name: Objective-C store tests
+        run: make objc-test
       - name: Build rootless package
         run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
       # Both binaries load into arm64e processes (the daemons / SpringBoard and

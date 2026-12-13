@@ -18,7 +18,7 @@ TWEAK_NAME = Timbre
 Timbre_FILES = Tweak/Tweak.x \
 	Shared/geq_dsp.c Shared/geq_settings.c Shared/geq_policy.c Shared/geq_stream.c \
 	Shared/geq_chain.c Shared/geq_xfade.c Shared/geq_wire.c Shared/geq_publish.c Shared/geq_config_slot.c Shared/geq_status.c Shared/geq_device.c Shared/geq_profile.c \
-	Shared/TMBPublisher.m
+	Shared/TMBPublisher.m Shared/TMBStore.m
 Timbre_CFLAGS = -fobjc-arc -O2 -Wall -Werror
 Timbre_FRAMEWORKS = AudioToolbox Foundation
 
@@ -28,9 +28,12 @@ SUBPROJECTS += Prefs
 include $(THEOS_MAKE_PATH)/aggregate.mk
 endif
 
-.PHONY: test coverage lint format
+.PHONY: test coverage lint format objc-test
 test:
 	$(MAKE) -C tests run
+
+objc-test:
+	$(MAKE) -C tests/objc run
 
 coverage:
 	$(MAKE) -C tests coverage

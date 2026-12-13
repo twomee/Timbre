@@ -1,6 +1,6 @@
 # Timbre
 
-System-wide 10-band equalizer for rootless jailbreaks (Dopamine on iOS 15–17,
+System-wide parametric equalizer for rootless jailbreaks (Dopamine on iOS 15–17,
 built for and targeting iPhone 15 Pro / iOS 17.1.1).
 Affects every app because it filters audio inside the system audio server
 (`audiomxd` / `mediaserverd`). Edit the sound in the **Timbre** app; changes apply live.
@@ -51,8 +51,8 @@ python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/Dyna
    `unit 0x… bus 0 type aumx/… role 1 kind 1 rate 48000`.
 3. In the app, pick Bass Reducer: bass should clearly drop.
 
-If you hear **no** effect: set Target to `Mixer`, then `Output`. If the effect
-sounds **doubled**: turn off one daemon (`Process mediaserverd`). Please report
+If you hear **no** effect: in the app's Settings tab, under Advanced, set Target to `Mixer`, then `Output`. If the effect
+sounds **doubled**: turn off one daemon there (`Process mediaserverd`). Please report
 the verbose lines; they tell exactly which unit carries the mix on your firmware.
 
 ## Development

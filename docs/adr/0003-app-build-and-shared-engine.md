@@ -14,8 +14,9 @@ in the same `.deb`. Its logic should also be testable without a device.
 ## Options
 
 1. **A Theos `application.mk` target with Swift, plus a SwiftPM package for the
-   shared code and the host tests.** One build system for the package; the
-   engine files stay in `Shared/`.
+   shared code and the host tests.** Theos stays the one build system for the
+   package and the `.deb`; SwiftPM is used only for the host tests and as the
+   map of shared files. The engine files stay in `Shared/`.
 2. **An Xcode project.** Native tooling for Swift and previews, but a second
    build system next to Theos. The `.deb` would need a hand-written bridge
    between the two, CI would need signing and project settings, and the engine

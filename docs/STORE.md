@@ -31,7 +31,7 @@ user presets (see below) and are never migrated.
 
 | Key                          | Writer                       |
 | ---------------------------- | ---------------------------- |
-| `enabled`                    | the pane and the app         |
+| `enabled`                    | the pane only                |
 | other global keys            | the app only                 |
 | `profile.<deviceId>`         | the app only                 |
 | `presets.user`               | the app only                 |

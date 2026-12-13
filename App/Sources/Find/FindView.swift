@@ -1,0 +1,202 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Find tab: bring in an AutoEq correction from a file or pasted text,
+/// preview it and apply it to the current output. Errors are shown in place
+/// (never as a dialog). Search arrives with plan 4 and is not shown at all.
+struct FindView: View {
+    @ObservedObject var model: AppModel
+
+    @State private var parsed: ParsedCorrection?
+    @State private var modelName = ""
+    @State private var source = CorrectionImport.defaultSource
+    @State private var showingImporter = false
+    @State private var showingPaste = false
+    @State private var applied: String?
+
+    var body: some View {
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Find a correction")
+                        .font(.system(size: 22, weight: .bold))
+                    Text("Import an AutoEq ParametricEQ.txt for your headphones.")
+                        .font(.system(size: 13))
+                        .opacity(0.7)
+                    actionButton("Import a ParametricEQ.txt file", systemImage: "doc") {
+                        showingImporter = true
+                    }
+                    actionButton("Paste text", systemImage: "doc.on.clipboard") {
+                        showingPaste = true
+                    }
+                    if let status = model.status {
+                        StatusLine(status: status) { model.status = nil }
+                    }
+                    if let applied {
+                        Text(applied)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Theme.secondaryAccent)
+                    }
+                    if let parsed {
+                        ImportPreview(
+                            parsed: parsed, modelName: $modelName, source: $source,
+                            applyTitle: "Apply to \(model.output.displayName)", apply: apply)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+            }
+        }
+        .fileImporter(
+            isPresented: $showingImporter, allowedContentTypes: [.plainText],
+            onCompletion: fileChosen
+        )
+        .sheet(isPresented: $showingPaste) {
+            PasteSheet(submit: loadPasted)
+        }
+    }
+
+    private func actionButton(
+        _ title: String, systemImage: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: systemImage)
+                Text(title)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 15, weight: .medium))
+            .foregroundColor(Theme.secondaryAccent)
+            .padding(14)
+            .timbreCard()
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Loading
+
+    private func fileChosen(_ result: Result<URL, Error>) {
+        beginImport()
+        switch result {
+        case .failure:
+            model.status = .failure(CorrectionImport.ReadError.unreadable.message)
+        case .success(let url):
+            // Security-scoped: access must be balanced by a stop, whatever happens.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try CorrectionImport.readFile(at: url)
+                show(try ParametricEQParser.parse(data), name: url.lastPathComponent)
+            } catch {
+                reject(error)
+            }
+        }
+    }
+
+    /// Returns nil on success, or the message to show in the sheet.
+    private func loadPasted(_ text: String) -> String? {
+        beginImport()
+        do {
+            show(try CorrectionImport.parse(pasted: text), name: "")
+            return nil
+        } catch {
+            return CorrectionImport.message(for: error)
+        }
+    }
+
+    private func beginImport() {
+        model.status = nil
+        applied = nil
+    }
+
+    private func show(_ correction: ParsedCorrection, name: String) {
+        parsed = correction
+        modelName = CorrectionImport.modelName(fromFileName: name)
+        source = CorrectionImport.defaultSource
+    }
+
+    private func reject(_ error: Error) {
+        parsed = nil
+        model.status = .refusal(CorrectionImport.message(for: error))
+    }
+
+    private func apply() {
+        guard let parsed else { return }
+        let name = CorrectionImport.model(modelName)
+        model.applyCorrection(parsed, source: CorrectionImport.source(source), model: name)
+        // A refusal (the filter budget) changed nothing: keep the preview and
+        // its message. A failure (the publish) happened after the correction
+        // was saved: it is saved, so the preview goes and the message stays.
+        if let status = model.status, !status.isFailure { return }
+        self.parsed = nil
+        if model.status == nil {
+            applied =
+                "Applied \(name.isEmpty ? "the correction" : name) to \(model.output.displayName). See it on the EQ tab."
+        }
+    }
+}
+
+/// The paste sheet. `submit` returns an error message, or nil when the text
+/// was accepted (and the sheet closes). The error shows in the sheet.
+private struct PasteSheet: View {
+    let submit: (String) -> String?
+    @Environment(\.presentationMode) private var presentation
+    @State private var text = ""
+    @State private var error: String?
+
+    init(submit: @escaping (String) -> String?) {
+        self.submit = submit
+        // TextEditor is a UITextView before iOS 16: clear its opaque background
+        // before it is created so the card shows through.
+        UITextView.appearance().backgroundColor = .clear
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 8) {
+                    TextEditor(text: $text)
+                        .font(.system(size: 12, design: .monospaced))
+                        .clearTextEditorBackground()
+                        .padding(8)
+                        .foregroundColor(.white)
+                        .timbreCard()
+                    if let error {
+                        StatusLine(status: .refusal(error)) { self.error = nil }
+                    }
+                }
+                .padding(14)
+            }
+            .navigationTitle("Paste text")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { presentation.wrappedValue.dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Preview") {
+                        error = submit(text)
+                        if error == nil { presentation.wrappedValue.dismiss() }
+                    }
+                    .disabled(text.isEmpty)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+extension View {
+    /// TextEditor draws an opaque background of its own: hidden with the iOS 16
+    /// modifier where it exists (the UITextView appearance covers iOS 15).
+    @ViewBuilder
+    fileprivate func clearTextEditorBackground() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollContentBackground(.hidden)
+        } else {
+            self
+        }
+    }
+}

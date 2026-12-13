@@ -23,23 +23,7 @@ struct RootView: View {
         case .eq: EQView(model: model)
         case .outputs: OutputsView(model: model)
         case .settings: SettingsView(model: model, check: check)
-        case .find: PlaceholderScreen(tab: tab)
-        }
-    }
-}
-
-/// Stands in for each tab's screen until it is built.
-private struct PlaceholderScreen: View {
-    let tab: RootTab
-
-    var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            Text(tab.title)
-                .font(.title2.weight(.semibold))
-                .foregroundColor(Theme.secondaryAccent)
-                .padding(24)
-                .timbreCard()
+        case .find: FindView(model: model)
         }
     }
 }

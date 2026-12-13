@@ -374,6 +374,29 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(publisher.published, [])
     }
 
+    func testImportFlow() throws {
+        outputs.output = .airPods
+        let model = makeModel()
+        let parsed = try CorrectionImport.parse(
+            pasted: """
+                Preamp: -6.5 dB
+                Filter 1: ON LSC Fc 105 Hz Gain -2.5 dB Q 0.70
+                Filter 2: ON PK Fc 224 Hz Gain -2.8 dB Q 0.41
+                """)
+
+        model.applyCorrection(
+            parsed, source: CorrectionImport.source(""),
+            model: CorrectionImport.modelName(fromFileName: "HD 600 ParametricEQ.txt"))
+
+        let stored = store.correction(deviceId: "bt.AA-BB")
+        XCTAssertEqual(stored?.filters.count, 2)
+        XCTAssertEqual(stored?.source, "Imported")
+        XCTAssertEqual(stored?.model, "HD 600")
+        XCTAssertEqual(model.correction?.filters.count, 2)
+        XCTAssertEqual(publisher.published, [.airPods], "exactly one publish")
+        XCTAssertNil(model.status)
+    }
+
     func testClearCorrection() {
         store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(2)))
         outputs.output = .airPods

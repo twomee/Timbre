@@ -28,7 +28,6 @@ extern NSString *const TMBKeyTarget;
 extern NSString *const TMBKeyAudiomxd;
 extern NSString *const TMBKeyMediaserverd;
 extern NSString *const TMBKeyVerbose;
-NSString *TMBKeyForBand(int band);
 
 @interface TMBPublisher : NSObject
 
@@ -74,10 +73,6 @@ NSString *TMBKeyForBand(int band);
  * publish runs there: calling a blocking method from it would wait on itself
  * and deadlock). */
 + (BOOL)publishConfig:(const geq_config *)config;
-
-/* Writes the gains of a preset (GEQ_NUM_BANDS values) into the prefs domain.
- * Does not publish. */
-+ (void)writeBandGains:(const int *)gains;
 
 #ifdef TMB_TESTING
 /* Host-test hooks; not compiled into the tweak. nil restores the default. */

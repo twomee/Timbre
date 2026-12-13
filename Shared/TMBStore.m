@@ -224,6 +224,11 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	NSUserDefaults *_defaults;
 }
 
++ (NSString *)builtinPresetIdForName:(const char *)name
+{
+	return TMBBuiltinId(name);
+}
+
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults
 {
 	if ((self = [super init])) _defaults = defaults;

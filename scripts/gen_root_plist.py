@@ -44,12 +44,16 @@ def switch(key, label, default):
     }
 
 
-def slider(key, default=0, lo=GAIN_MIN, hi=GAIN_MAX):
+def slider(key, default=0, lo=GAIN_MIN, hi=GAIN_MAX, *, global_key=True, spec_id=None):
+    """A slider. Global sliders are bound to a plist key; the band sliders have
+    only an id and are read/written by the controller (per-device profile)."""
+    cell = {"id": spec_id} if spec_id else {}
+    if global_key:
+        cell.update({"key": key, "defaults": DOMAIN})
     return {
+        **cell,
         "cell": "PSSliderCell",
-        "key": key,
         "default": default,
-        "defaults": DOMAIN,
         "min": lo,
         "max": hi,
         "showValue": True,
@@ -59,7 +63,24 @@ def slider(key, default=0, lo=GAIN_MIN, hi=GAIN_MAX):
 
 
 items = [
-    group("", "System-wide equalizer. Changes apply live, no respring needed."),
+    group(
+        "",
+        "The band sliders and presets below edit the EQ of the output that is "
+        "playing right now. Changes apply live, no respring needed.",
+    ),
+    {
+        "cell": "PSTitleValueCell",
+        "id": "currentOutput",
+        "label": "Now playing through:",
+        "get": "currentOutputName:",
+    },
+    {
+        "cell": "PSSwitchCell",
+        "id": "profileEnabled",
+        "label": "EQ on this output",
+        "default": True,
+    },
+    group("System", "Master switch for the whole equalizer, on every output."),
     switch("enabled", "Enabled", True),
     group(
         "Level",
@@ -73,7 +94,10 @@ items = [
     {"cell": "PSButtonCell", "label": "Choose Preset…", "action": "showPresets:"},
 ]
 for i, name in enumerate(BANDS):
-    items += [group(f"{name} (dB)"), slider(f"band{i}")]
+    items += [
+        group(f"{name} (dB)"),
+        slider(f"band{i}", global_key=False, spec_id=f"band{i}"),
+    ]
 
 items += [
     group(

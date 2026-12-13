@@ -22,6 +22,9 @@ Filter dict         {type: "PK"|"LSC"|"HSC"|"LP"|"HP", freq, gain, q, enabled}
                     A disabled filter is skipped when decoded.
 ```
 
+Plan-1 global band keys (`band0`..`band9`) are ignored: bands now live in a
+device's `user.custom.<deviceId>` preset (see below) and are never migrated.
+
 ## Who writes what
 
 | Key                          | Writer                       |

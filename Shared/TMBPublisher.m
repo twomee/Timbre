@@ -20,11 +20,6 @@ NSString *const TMBKeyAudiomxd = @"audiomxd";
 NSString *const TMBKeyMediaserverd = @"mediaserverd";
 NSString *const TMBKeyVerbose = @"verbose";
 
-NSString *TMBKeyForBand(int band)
-{
-	return [NSString stringWithFormat:@"band%d", band];
-}
-
 static os_log_t TMBLog(void)
 {
 	static os_log_t log;
@@ -33,11 +28,6 @@ static os_log_t TMBLog(void)
 		log = os_log_create("com.timbreeq", "publisher");
 	});
 	return log;
-}
-
-static NSUserDefaults *TMBDefaults(void)
-{
-	return [[NSUserDefaults alloc] initWithSuiteName:@GEQ_PREFS_DOMAIN];
 }
 
 #pragma mark - notifyd io
@@ -344,17 +334,6 @@ static atomic_bool gUnknownPresetLogged;
 + (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion
 {
 	[self publishForCurrentOutputAsync:completion];
-}
-
-+ (void)writeBandGains:(const int *)gains
-{
-	NSUserDefaults *d = TMBDefaults();
-	if (!d) {
-		os_log_error(TMBLog(), "cannot open defaults suite %{public}s", GEQ_PREFS_DOMAIN);
-		return;
-	}
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		[d setDouble:(double)gains[b] forKey:TMBKeyForBand(b)];
 }
 
 #ifdef TMB_TESTING

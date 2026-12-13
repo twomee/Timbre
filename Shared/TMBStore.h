@@ -29,6 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface TMBStore : NSObject
 
+/* The id of a built-in preset from its geq_presets name ("Bass Boost" ->
+ * "builtin.bass-boost"). The single place the slug rule lives. */
++ (NSString *)builtinPresetIdForName:(const char *)name;
+
 /* Tests inject a private suite. */
 /* A nil `defaults` gives a store that reads defaults and ignores writes. */
 - (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;

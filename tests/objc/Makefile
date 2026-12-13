@@ -26,6 +26,9 @@ run: | $(BUILD)
 		../../Tweak/TMBRouteWatcher.m $(SHARED)/TMBPublisher.m $(SHARED)/TMBStore.m \
 		$(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
 	./$(BUILD)/tmbroutewatcher_tests
+	$(CC) $(CFLAGS) -o $(BUILD)/tmbpanesupport_tests TMBPaneSupportTests.m $(SHARED)/TMBPaneSupport.m \
+		$(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
+	./$(BUILD)/tmbpanesupport_tests
 
 clean:
 	rm -rf $(BUILD)

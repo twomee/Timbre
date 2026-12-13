@@ -91,3 +91,20 @@ then check each item and record the result next to it.
 - [ ] 11. Bluetooth UID normalisation: with Verbose on and the private-data logging profile installed, connect AirPods, play music, then start a call / Siri. In Console, the "[routewatcher]" debug lines ("output port=... uid=... id=...") show the raw A2DP, HFP and LE UIDs (private) - confirm they all normalise to the same `bt.` id (the A2DP "-tacl" and HFP "-tsco" suffixes are dropped).
 - [ ] 12. During a call on the iPhone earpiece (Receiver) the pane edits the iPhone Speaker profile, and during any call route (AirPods HFP or earpiece) the "Now playing through" group's footer reads "Changes apply after the call."
 - [ ] 13. CPU meter: tap Settings > Timbre > Diagnostics > "Check my setup" twice, 10 min apart, once with the phone idle and once with music playing. Record the "Since last check" percentages for audiomxd and Timbre (idle: ______ / ______, music: ______ / ______). Timbre's figure is an upper bound (wall time).
+
+## Plan 3 (the Timbre app) - pending device verification
+
+Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
+1.0.0~app1), respring, then check each item and record the result next to it.
+
+- [ ] 1. Timbre appears on the home screen after install, opens dark, and has the four tabs.
+- [ ] 2. Dragging a point changes the sound with no clicks; releasing leaves exactly the shown curve.
+- [ ] 3. Switching between the speaker and AirPods while the app is open moves the header; an edit lands on the right device.
+- [ ] 4. A Sound that would make 25 filters is refused, with the message.
+- [ ] 5. Import the file and paste text with an AutoEq correction; the curve shows the dashed correction; the sound changes.
+- [ ] 6. In Check my setup, the advice is correct with music playing and idle, and the CPU line shows a small share (record the numbers: idle ______ / ______, music ______ / ______).
+- [ ] 7. The pane shows only the master switch, the current output and sound, Open Timbre and Check my setup.
+- [ ] 8. Reboot: the EQ comes back without opening the app.
+- [ ] 9. Pan versus pinch on a real device: one finger drags a point, two fingers pinch the Q, and neither gesture fires the other.
+- [ ] 10. The pane and the app do not run Check my setup at the same time: start one in each; one of them reports "Another check is running", and neither shows the other's old answer.
+- [ ] 11. The file picker imports a real ParametricEQ.txt (from Files) and the curve shows its correction.

@@ -53,7 +53,9 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/TMBOutputs.*` | Settings pane, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
 | `Tweak/TMBRouteWatcher.*` | SpringBoard | route change / media-services reset -> record the device in `seen.*` -> republish |
 | `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
-| `Prefs/` | Settings app | UI only |
+| `Prefs/` | Settings app | the pane: master switch, current output and sound, Open Timbre, Check my setup |
+| `TimbreKit/` | the app | Swift logic of the app (state, curve math, import, advice) plus `GEQCore` and `TimbreStoreObjC` SwiftPM targets over symlinks into `Shared/` |
+| `App/` | the app | the SwiftUI views and the Theos app build |
 
 Everything under `Shared/` except the bridge is plain C with no OS dependencies
 so it is unit tested on Linux in CI (`make test`).
@@ -132,6 +134,147 @@ the preamp is not finite, it disables the config. It never raises anything.
 This is a numerical bound verified by dense scans in the tests, not an
 analytic guarantee; the margin absorbs the residual sampling error. It runs on
 the settings queue, never on a render thread.
+
+## The Timbre app (plan 3)
+
+The app is where a person edits sound. It is SwiftUI, installed at
+`/var/jb/Applications/Timbre.app`, opens dark, and has four tabs: EQ, Find,
+Outputs and Settings. The Settings pane only shows the master switch, the
+current output and sound, Open Timbre and Check my setup.
+
+### Who writes what
+
+One writer per key, so no read-modify-write can lose an update:
+
+| Writer | Writes |
+|---|---|
+| The app | `profile.*`, `presets.user`, `hiddenDevices` and every global except the master switch |
+| The Settings pane | `enabled` only (one scalar) |
+| SpringBoard (the tweak) | `seen.*` only |
+
+The app reads `enabled` and `seen.*` but never writes them. Details are in
+[STORE.md](STORE.md).
+
+### Layers
+
+```
+ SwiftUI views (App/Sources)       UI only, no logic
+        |
+ AppModel and friends (TimbreKit)  state, edits, curve math, import, advice
+        |   protocols: SettingsStoring, Publishing, OutputProviding
+ EngineBridge / Live (TimbreKit)   the only Swift that touches the C engine and TMBStore
+        |
+ GEQCore (C) + TimbreStoreObjC     the same files the tweak builds, from Shared/
+```
+
+The views hold no business logic. The model talks to the store, the publisher
+and the output watcher through protocols, so the unit tests use fakes and run
+with `swift test` on a Mac or a CI runner, without a device.
+
+### TimbreKit and the SwiftPM targets
+
+The engine and the store stay in `Shared/`, the single source of truth that
+Theos and the Makefiles also build. `Package.swift` has three targets:
+
+* `GEQCore` (C) and `TimbreStoreObjC` (Objective-C) are directories of
+  checked-in symlinks into `Shared/`, because SwiftPM wants a target's sources
+  and public headers under one directory. Each has an `include/` with an
+  umbrella header and a module map.
+* `TimbreKit` (Swift) holds the app logic and imports the two targets.
+
+So the host tests and the app compile the same engine code as the daemons.
+
+### The app build
+
+Theos has no SwiftPM package support for apps, so `App/Makefile` uses
+`application.mk` and compiles everything into one module:
+
+* the Swift files are `App/Sources/**` plus every file in
+  `TimbreKit/Sources/TimbreKit`;
+* the C and Objective-C file lists are taken from the two symlink directories
+  with `wildcard` (the SwiftPM targets are the source of truth);
+* `App/Timbre-Bridging-Header.h` (found by name) imports the C and store
+  headers. `scripts/check_bridging_header.py`, run by `scripts/lint.sh`, fails
+  if the header and the umbrella headers name different headers, and
+  `scripts/gen_app_icon.py --check` fails if the icon drifts from its script;
+* the app is built against Xcode's iOS SDK, not the patched 16.5 SDK that the
+  tweak and the pane use. Swift 6 cannot rebuild SwiftUI's interface from the
+  older SDK. The deployment target is still iOS 15.0;
+* it is signed with `App/entitlements.plist` (platform-application, no
+  container, no sandbox), so it can reach `/var/mobile` preferences and the
+  notifyd names.
+
+### The ABI allow-list for the arm64-only app
+
+The app is **arm64 only**. arm64e is needed only by code injected into arm64e
+system processes (the tweak dylib and the pane bundle). An arm64 main
+executable runs natively on an arm64e phone. An arm64e app would also mix
+images: swiftc does not sign `class_ro` pointers and clang does, so the
+linker turns signing off for the image while the Objective-C classes keep
+signed fixups.
+
+`scripts/check_arm64e_abi.py` keeps the rule exact. Every arm64e slice in any
+Mach-O must use the ptrauth ABI. A Mach-O with no arm64e slice passes only if
+it is on `--allow-arm64-only` (the app binary alone), and it must then have an
+arm64 slice. An allow-list entry that matches no file is an error. CI runs it
+over every Mach-O in the extracted `.deb` (`--tree`, at least 3 files).
+
+### Live editing: coalesced publishing
+
+Dragging a point must change the sound without clicks and without flooding
+the publish lock. The app does not publish from the gesture. It saves the
+profile, then asks `TMBPublisher` to `publishForCurrentOutputAsync:`. That
+call runs on the publisher's own queue, never on main, and coalesces to the
+latest state. On top of that, `PublishThrottle` limits live drags to 30
+publishes per second, with a trailing publish so the last value always goes
+out. When the finger lifts, the final state is published, so the sound is
+exactly the curve that is shown. If the output changes mid-drag, the model
+cancels the gesture first, so an edit never lands on the new device.
+
+Edits made while a call route is current are saved but not published ("Changes
+apply after the call.").
+
+### Status without alerts
+
+Every screen shows problems as non-modal status text (a status line in the
+header card, and the same in Outputs and Settings). A modal alert during a
+drag would cancel the gesture, so the app never raises one for a publish
+failure. A typed status enum (`AppStatus`) carries the message.
+
+### The curve
+
+The graph draws the **shape** of the response: the filters' summed response
+with the daemon gain cap applied (as `geq_config_limit_gain` would), but
+without the preamp level. The preamp moves the whole curve up or down and
+would hide the shape a person is editing. The correction layer is drawn
+dashed. The response is computed off the main thread and coalesced to one
+computation per frame, because the cap's search can cost milliseconds.
+
+### Check my setup in the app
+
+The app asks the daemons the same question as the pane, through
+`TMBStatusProbe` (see "The status reply" below): it zeroes the two reply
+words, posts the request and waits up to 300 ms. A `flock` check lock
+(`com.timbreeq.check.lock`, tried once) stops the pane and the app from
+clearing each other's replies. `DiagnosticsAdvice` in TimbreKit turns the
+words into advice, and it trusts the daemon over the store:
+
+* the daemon's report is the truth, and the store only explains it;
+* "applied" is decided by comparing the wire header's generation and enabled
+  bit with the generation the daemon reports, so a failed switch-off publish
+  is not mistaken for a working EQ;
+* the CPU line is Timbre's wall time in the hook as a share of one core. It
+  is an upper bound on its CPU cost.
+
+### Failure modes of the app
+
+| Failure | Behaviour |
+|---|---|
+| Publish fails mid-drag | non-modal status text; the gesture goes on; the profile is already saved |
+| Output changes mid-drag | the gesture is cancelled, nothing is written to the new device |
+| A Sound that would make more than 24 filters | refused, with a message; nothing is saved |
+| Another check is running (pane or app) | "Another check is running"; the words are not touched |
+| A daemon does not reply within 300 ms | shown as "not responding", never as its old answer |
 
 ## Wire format v2 and the seqlock read
 

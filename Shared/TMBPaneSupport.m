@@ -12,6 +12,23 @@ static const int kSliderMax = 12;
 	return [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"iPhone Speaker"];
 }
 
++ (TMBOutput *)editableOutputForCurrent:(TMBOutput *)output
+{
+	if (output && [output.portType isEqualToString:@"Receiver"])
+		return [self outputOrSpeaker:nil];
+	return [self outputOrSpeaker:output];
+}
+
++ (BOOL)isCallRouteOutput:(TMBOutput *)output
+{
+	return output.isCallRoute;
+}
+
++ (NSString *)callFooterForOutput:(TMBOutput *)output
+{
+	return [self isCallRouteOutput:output] ? @"Changes apply after the call." : nil;
+}
+
 + (NSString *)genericNameForKind:(geq_device_kind)kind
 {
 	switch (kind) {

@@ -17,6 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) geq_device_kind kind;
 /* The port's name; the port type when the name is empty. */
 @property(nonatomic, readonly, copy) NSString *displayName;
+/* The AVAudioSession port type ("Speaker", "Receiver", ...) and the port's raw
+ * UID as reported (before any normalisation; may be empty). Private data. */
+@property(nonatomic, readonly, copy) NSString *portType;
+@property(nonatomic, readonly, copy) NSString *rawUid;
 /* Call-only ports (BluetoothHFP, Receiver): the route watcher ignores them. */
 @property(nonatomic, readonly) BOOL isCallRoute;
 

@@ -16,6 +16,19 @@ NS_ASSUME_NONNULL_BEGIN
  * when there is no route. Never nil. */
 + (TMBOutput *)outputOrSpeaker:(nullable TMBOutput *)output;
 
+/* The output the pane edits: the speaker profile when the current output is
+ * the call earpiece ("Receiver" port: during a call the speaker profile is
+ * what the user would hear on loudspeaker), else `output` (nil -> speaker). */
++ (TMBOutput *)editableOutputForCurrent:(nullable TMBOutput *)output;
+
+/* YES when the current output is a call route (BluetoothHFP or Receiver):
+ * edits are stored but only take effect after the call. */
++ (BOOL)isCallRouteOutput:(nullable TMBOutput *)output;
+
+/* The footer of the "now playing" group: @"Changes apply after the call." for
+ * a call route, else nil (keep the plist's footer). */
++ (nullable NSString *)callFooterForOutput:(nullable TMBOutput *)output;
+
 /* The output's name, or the kind's generic name when it is empty/blank:
  * "iPhone Speaker", "Bluetooth", "Headphones", "USB Audio", "Other". */
 + (NSString *)displayNameForOutput:(TMBOutput *)output;

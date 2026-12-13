@@ -21,6 +21,36 @@ static void testSpeakerFallback(void)
 	CHECK([TMBPaneSupport outputOrSpeaker:bt] == bt);
 }
 
+static void testCallRoutes(void)
+{
+	TMBOutput *receiver = [TMBOutput outputWithPortType:@"Receiver" uid:@"" name:@"Receiver"];
+	TMBOutput *edited = [TMBPaneSupport editableOutputForCurrent:receiver];
+	CHECK([edited.deviceId isEqualToString:@"speaker"]);
+	CHECK(edited.kind == GEQ_DEVICE_SPEAKER);
+	CHECK([TMBPaneSupport isCallRouteOutput:receiver]);
+	CHECK([[TMBPaneSupport callFooterForOutput:receiver]
+	        isEqualToString:@"Changes apply after the call."]);
+
+	/* HFP keeps editing the headset's own profile, but is a call route. */
+	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP"
+	                                           uid:@"AA:BB-tsco"
+	                                          name:@"Buds"];
+	CHECK([TMBPaneSupport editableOutputForCurrent:hfp] == hfp);
+	CHECK([TMBPaneSupport isCallRouteOutput:hfp]);
+	CHECK([TMBPaneSupport callFooterForOutput:hfp] != nil);
+
+	/* Normal outputs and no route: no footer, no remap. */
+	TMBOutput *a2dp = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
+	                                            uid:@"AA:BB-tacl"
+	                                           name:@"Buds"];
+	CHECK([TMBPaneSupport editableOutputForCurrent:a2dp] == a2dp);
+	CHECK(![TMBPaneSupport isCallRouteOutput:a2dp]);
+	CHECK([TMBPaneSupport callFooterForOutput:a2dp] == nil);
+	CHECK(![TMBPaneSupport isCallRouteOutput:nil]);
+	CHECK([TMBPaneSupport callFooterForOutput:nil] == nil);
+	CHECK([[TMBPaneSupport editableOutputForCurrent:nil].deviceId isEqualToString:@"speaker"]);
+}
+
 static void testDisplayNames(void)
 {
 	TMBOutput *named = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
@@ -98,6 +128,7 @@ int main(void)
 {
 	@autoreleasepool {
 		RUN(testSpeakerFallback);
+		RUN(testCallRoutes);
 		RUN(testDisplayNames);
 		RUN(testSliderGains);
 	}

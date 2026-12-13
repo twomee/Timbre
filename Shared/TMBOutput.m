@@ -29,12 +29,16 @@ static NSString *TMBStringFromDeviceId(const char *cId)
                             kind:(geq_device_kind)kind
                      displayName:(NSString *)displayName
                      isCallRoute:(BOOL)isCallRoute
+                        portType:(NSString *)portType
+                          rawUid:(NSString *)rawUid
 {
 	if ((self = [super init])) {
 		_deviceId = [deviceId copy];
 		_kind = kind;
 		_displayName = [displayName copy];
 		_isCallRoute = isCallRoute;
+		_portType = [portType copy];
+		_rawUid = [rawUid copy];
 	}
 	return self;
 }
@@ -55,7 +59,9 @@ static NSString *TMBStringFromDeviceId(const char *cId)
 	return [[self alloc] initWithDeviceId:TMBStringFromDeviceId(cId)
 	                                 kind:kind
 	                          displayName:display
-	                          isCallRoute:geq_device_is_call_route(cType) != 0];
+	                          isCallRoute:geq_device_is_call_route(cType) != 0
+	                             portType:type
+	                               rawUid:uid ?: @""];
 }
 
 /* Contains device identifiers (Bluetooth UID, the user's device name): log it

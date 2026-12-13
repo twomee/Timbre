@@ -38,6 +38,8 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 	BOOL _failureAlertShown;
 	/* The output being edited (never nil once read; no route = the speaker). */
 	TMBOutput *_output;
+	/* "Changes apply after the call." while the output is a call route. */
+	NSString *_callFooter;
 	/* What the ten band sliders show, in whole dB. The slider handler writes
 	 * these back, so a change never re-reads the specifiers. */
 	int _gains[GEQ_NUM_BANDS];
@@ -54,6 +56,7 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 	if (!_specifiers) {
 		[self refreshOutput];
 		_specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+		[self applyCallFooter];
 	}
 	return _specifiers;
 }
@@ -62,7 +65,10 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
  * cheap property read of the audio session, so it runs on the main queue. */
 - (void)refreshOutput
 {
-	_output = [TMBPaneSupport outputOrSpeaker:[TMBOutputs currentOutput]];
+	TMBOutput *current = [TMBOutputs currentOutput];
+	/* During a call on the earpiece the speaker profile is edited. */
+	_output = [TMBPaneSupport editableOutputForCurrent:current];
+	_callFooter = [TMBPaneSupport callFooterForOutput:current];
 	TMBProfile *profile = [TMBStore.shared profileForDeviceId:_output.deviceId
 	                                                     kind:_output.kind];
 	[TMBPaneSupport sliderGains:_gains forPresetId:profile.soundPresetId store:TMBStore.shared];
@@ -96,7 +102,16 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 - (void)reloadForCurrentOutput
 {
 	[self refreshOutput];
-	[self reloadSpecifiers];
+	[self reloadSpecifiers]; /* re-runs -specifiers, which applies the footer */
+}
+
+/* The current-output group (id "currentOutputGroup") keeps the plist's
+ * explanatory footer, except during a call. */
+- (void)applyCallFooter
+{
+	if (!_callFooter) return;
+	PSSpecifier *group = [self specifierForID:@"currentOutputGroup"];
+	[group setProperty:_callFooter forKey:@"footerText"];
 }
 
 - (id)currentOutputName:(PSSpecifier *)specifier

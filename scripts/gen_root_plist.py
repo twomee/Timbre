@@ -27,8 +27,10 @@ GAIN_MIN, GAIN_MAX = -12, 12
 PREAMP_MIN, PREAMP_MAX = -24, 6
 
 
-def group(label="", footer=None):
+def group(label="", footer=None, id=None):
     g = {"cell": "PSGroupCell", "label": label}
+    if id:
+        g["id"] = id
     if footer:
         g["footerText"] = footer
     return g
@@ -67,6 +69,7 @@ items = [
         "",
         "The band sliders and presets below edit the EQ of the output that is "
         "playing right now. Changes apply live, no respring needed.",
+        id="currentOutputGroup",
     ),
     {
         "cell": "PSTitleValueCell",

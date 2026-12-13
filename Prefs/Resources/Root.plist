@@ -9,6 +9,8 @@
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>The band sliders and presets below edit the EQ of the output that is playing right now. Changes apply live, no respring needed.</string>
+			<key>id</key>
+			<string>currentOutputGroup</string>
 			<key>label</key>
 			<string></string>
 		</dict>

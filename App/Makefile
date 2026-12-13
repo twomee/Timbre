@@ -5,6 +5,22 @@
 # the Objective-C store are the same files as the GEQCore and TimbreStoreObjC
 # SwiftPM targets, reached through Timbre-Bridging-Header.h (Theos picks up
 # <instance>-Bridging-Header.h by name).
+
+# SDK: the active Xcode's iOS SDK, not the TARGET/SYSROOT the package build
+# passes down (Theos' patched 16.5 SDK in CI). That SDK's Swift interfaces were
+# built by Swift 5.8, and a newer compiler cannot rebuild SwiftUI's interface
+# from it ("this SDK is not supported by the compiler"). The patched SDK is only
+# needed for the Prefs bundle's private Preferences.framework; the app uses public
+# frameworks only. The deployment target stays iOS 15.0.
+APP_SDK_PATH := $(shell xcrun --sdk iphoneos --show-sdk-path 2>/dev/null)
+APP_SDK_VERSION := $(shell xcrun --sdk iphoneos --show-sdk-version 2>/dev/null)
+ifeq ($(APP_SDK_PATH),)
+$(error The app needs Xcode's iOS SDK (xcrun --sdk iphoneos found none))
+endif
+override TARGET := iphone:clang:$(APP_SDK_VERSION):15.0
+override SYSROOT := $(APP_SDK_PATH)
+override ISYSROOT := $(APP_SDK_PATH)
+
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = Timbre

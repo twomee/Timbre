@@ -21,8 +21,10 @@ struct ImportPreview: View {
             Text(summary)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Theme.secondaryAccent)
-            field("Model name (optional)", text: $modelName)
-            field("Source", text: $source)
+            field(
+                "Model name (optional)",
+                text: $modelName.limited(to: TextLimits.correctionText))
+            field("Source", text: $source.limited(to: TextLimits.correctionText))
             Button(action: apply) {
                 Text(applyTitle)
                     .font(.system(size: 15, weight: .semibold))

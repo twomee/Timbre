@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// One remembered output: its switch, its two layers and "Forget".
+/// One remembered output: its switch, its two layers, "Remove correction"
+/// (when it has one) and "Forget".
 struct OutputDetailView: View {
     @ObservedObject var model: AppModel
     let deviceId: String
@@ -57,6 +58,17 @@ struct OutputDetailView: View {
                 LayerCard(
                     title: EQText.correctionName(state.correction),
                     detail: correctionDetail(state.correction))
+                if state.correction != nil {
+                    Button(role: .destructive) {
+                        model.clearCorrection(deviceId: deviceId)
+                    } label: {
+                        Label("Remove correction", systemImage: "trash")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundColor(Theme.warning)
+                    .buttonStyle(.plain)
+                    .padding(.leading, 4)
+                }
                 SectionLabel("Sound")
                 LayerCard(title: state.soundPresetName, detail: nil)
                 Text("Connect this output to edit its layers on the EQ tab.")

@@ -34,10 +34,7 @@ struct HeaderCard: View {
                     .padding(.bottom, 6)
             }
 
-            LayerRow(
-                tag: "CORRECTION", name: EQText.correctionName(model.correction),
-                detail: correctionDetail, isSelected: model.selectedLayer == .correction
-            ) { model.selectedLayer = .correction }
+            correctionRow
             LayerRow(
                 tag: "+ SOUND", name: model.soundPresetName,
                 detail: EQText.filterCount(FilterBudget.cost(model.soundFilters)) + " ›",
@@ -46,6 +43,27 @@ struct HeaderCard: View {
         }
         .padding(12)
         .timbreCard()
+    }
+
+    /// Selects the correction layer; a stored correction also has a
+    /// long-press menu with "Remove correction" (a failure shows on the status line).
+    @ViewBuilder
+    private var correctionRow: some View {
+        let row = LayerRow(
+            tag: "CORRECTION", name: EQText.correctionName(model.correction),
+            detail: correctionDetail, isSelected: model.selectedLayer == .correction
+        ) { model.selectedLayer = .correction }
+        if model.correction != nil {
+            row.contextMenu {
+                Button(role: .destructive) {
+                    model.clearCorrection()
+                } label: {
+                    Label("Remove correction", systemImage: "trash")
+                }
+            }
+        } else {
+            row
+        }
     }
 
     private var enabledBinding: Binding<Bool> {

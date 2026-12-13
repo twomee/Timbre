@@ -15,6 +15,10 @@ struct FindView: View {
     @State private var applied: String?
     /// Import problems, kept on this screen (the model's status is shared by every tab).
     @State private var importStatus: AppStatus?
+    /// Bumped by every import, so a slow file read that finishes after a newer
+    /// pick or paste is dropped.
+    @State private var readGeneration = 0
+    private static let fileReader = DispatchWorkExecutor()
 
     var body: some View {
         ZStack {
@@ -88,14 +92,17 @@ struct FindView: View {
         case .failure:
             reject(CorrectionImport.ReadError.unreadable)
         case .success(let url):
-            // Security-scoped: access must be balanced by a stop, whatever happens.
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try CorrectionImport.readFile(at: url)
-                show(try ParametricEQParser.parse(data), name: url.lastPathComponent)
-            } catch {
-                reject(error)
+            // Off the main thread and coordinated (an iCloud file may need a
+            // download first); the security-scoped access is balanced there.
+            readGeneration += 1
+            let generation = readGeneration
+            CorrectionImport.readPicked(at: url, executor: Self.fileReader) { result in
+                guard generation == readGeneration else { return }  // a newer pick won
+                do {
+                    show(try ParametricEQParser.parse(result.get()), name: url.lastPathComponent)
+                } catch {
+                    reject(error)
+                }
             }
         }
     }
@@ -103,6 +110,7 @@ struct FindView: View {
     /// Returns nil on success, or the message to show in the sheet.
     private func loadPasted(_ text: String) -> String? {
         beginImport()
+        readGeneration += 1
         do {
             show(try CorrectionImport.parse(pasted: text), name: "")
             return nil

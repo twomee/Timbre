@@ -62,6 +62,43 @@ final class CorrectionImportTests: XCTestCase {
         XCTAssertEqual(CorrectionImport.ReadError.unreadable.message, "Couldn't read that file")
     }
 
+    // MARK: - A picked file, read off the main thread (review M5)
+
+    func testPickedFileIsReadInTheBackgroundAndDeliveredOnMain() throws {
+        let url = try tempFile(bytes: 100)
+        let executor = ManualExecutor()
+        var delivered: Result<Data, Error>?
+
+        CorrectionImport.readPicked(at: url, executor: executor) { delivered = $0 }
+        XCTAssertNil(delivered, "nothing is read on the calling thread")
+        XCTAssertEqual(executor.background.count, 1)
+        executor.runNextBackground()
+        XCTAssertNil(delivered, "the result waits for the main queue")
+        executor.drainMain()
+
+        XCTAssertEqual(try delivered?.get().count, 100)
+    }
+
+    func testPickedFileKeepsTheSizeLimit() throws {
+        let url = try tempFile(bytes: ParametricEQParser.maxBytes + 1)
+        let executor = ManualExecutor()
+        var delivered: Result<Data, Error>?
+        CorrectionImport.readPicked(at: url, executor: executor) { delivered = $0 }
+        executor.runAll()
+        XCTAssertThrowsError(try delivered?.get()) { XCTAssertEqual($0 as? ParseError, .tooLarge) }
+    }
+
+    func testMissingPickedFileIsUnreadable() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID())")
+        let executor = ManualExecutor()
+        var delivered: Result<Data, Error>?
+        CorrectionImport.readPicked(at: url, executor: executor) { delivered = $0 }
+        executor.runAll()
+        XCTAssertThrowsError(try delivered?.get()) {
+            XCTAssertEqual($0 as? CorrectionImport.ReadError, .unreadable)
+        }
+    }
+
     func testPastedTextOverLimitIsRejectedBeforeParsing() {
         let big = String(repeating: "a", count: ParametricEQParser.maxBytes + 1)
         XCTAssertThrowsError(try CorrectionImport.parse(pasted: big)) {

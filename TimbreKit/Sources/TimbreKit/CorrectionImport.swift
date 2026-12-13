@@ -107,6 +107,36 @@ public enum CorrectionImport {
         }
     }
 
+    /// Reads a file from the document picker off the main thread and delivers
+    /// the result on main. The read is coordinated (`NSFileCoordinator`), so a
+    /// file in iCloud Drive that is not downloaded yet is fetched first,
+    /// blocking only the background queue. The security-scoped access is
+    /// opened and closed around the read, whatever happens; the size limit of
+    /// `readFile` applies.
+    public static func readPicked(
+        at url: URL, executor: WorkExecutor,
+        completion: @escaping (Result<Data, Error>) -> Void
+    ) {
+        executor.runInBackground {
+            let result = Result { try readCoordinated(at: url) }
+            executor.runOnMain { completion(result) }
+        }
+    }
+
+    private static func readCoordinated(at url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var result: Result<Data, Error> = .failure(ReadError.unreadable)
+        NSFileCoordinator(filePresenter: nil).coordinate(
+            readingItemAt: url, options: [], error: &coordinationError
+        ) { readURL in
+            result = Result { try readFile(at: readURL) }
+        }
+        if coordinationError != nil { throw ReadError.unreadable }
+        return try result.get()
+    }
+
     public static func parse(pasted text: String) throws -> ParsedCorrection {
         // Check the byte count before building a Data copy of a huge string.
         guard text.utf8.count <= ParametricEQParser.maxBytes else { throw ParseError.tooLarge }

@@ -421,10 +421,8 @@ static void test_limit_gain_caps_ultrasonic(void)
 	for (int i = 0; i < 12; i++)
 		push(&c.eq, mk(GEQ_FILTER_HIGH_SHELF, 20000, 24, 0.7));
 	c.eq.preamp_db = 25.5;
-	geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB);
-	CHECK(dense_peak_db(&c, 44100.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
-	CHECK(dense_peak_db(&c, 48000.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
-	CHECK(dense_peak_db(&c, 96000.0, 6000) <= GEQ_MAX_PEAK_GAIN_DB + 0.01);
+	CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+	check_dense_cap(&c);
 }
 
 static uint32_t lcg_state = 12345u;
@@ -434,23 +432,65 @@ static double lcg_unit(void)
 	return (double)(lcg_state >> 8) / 16777216.0;
 }
 
-static void test_limit_gain_random_configs(void)
+static void test_limit_gain_clustered_random_configs(void)
 {
-	lcg_state = 12345u;
-	for (int n = 0; n < 200; n++) {
+	lcg_state = 987654u;
+	int scaled = 0, disabled = 0;
+	for (int n = 0; n < 60; n++) {
 		geq_config c;
 		geq_config_default(&c);
-		const int count = 1 + (int)(lcg_unit() * 24.0);
+		const int centres = 1 + (int)(lcg_unit() * 3.0);
+		double centre[3];
+		for (int k = 0; k < centres; k++)
+			centre[k] = 100.0 * pow(150.0, lcg_unit());
+		const int count = 4 + (int)(lcg_unit() * 21.0);
 		for (int i = 0; i < count && c.eq.count < 24; i++) {
-			const geq_filter_type t = (geq_filter_type)(int)(lcg_unit() * 5.0);
-			const double f = 20.0 * pow(1000.0, lcg_unit());
-			const double g = -24.0 + 48.0 * lcg_unit();
-			const double q = 0.1 * pow(100.0, lcg_unit());
-			push(&c.eq, mk(t, f, g, q));
+			const double f =
+			        centre[i % centres] * pow(2.0, (lcg_unit() - 0.5) * (2.0 / 3.0));
+			geq_filter_type t = GEQ_FILTER_PEAK;
+			if (lcg_unit() < 0.1) t = (geq_filter_type)(3 + (int)(lcg_unit() * 2.0));
+			push(&c.eq, mk(t, f, 6.0 + 18.0 * lcg_unit(), 4.0 + 6.0 * lcg_unit()));
 		}
 		c.eq.preamp_db = 25.5;
+		geq_config before = c;
 		geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB);
-		CHECK(c.enabled == 0 || dense_cap_holds(&c, 1500));
+		if (!c.enabled) {
+			disabled++;
+			continue;
+		}
+		for (int i = 0; i < c.eq.count; i++)
+			if (c.eq.filters[i].gain_db < before.eq.filters[i].gain_db) {
+				scaled++;
+				break;
+			}
+		CHECK(dense_cap_holds(&c, 20000));
+	}
+	CHECK(scaled > 0);
+	CHECK(disabled > 0);
+}
+
+static void test_limit_gain_caps_clustered_narrow_peaks(void)
+{
+	/* 10-15 high-Q peaks (Q 6-10) within +-5% of 17.6 kHz, some cuts. Seeds
+	 * 87, 262 and 386 exceeded the cap (by up to 0.1 dB over 12) when the
+	 * limiter only sampled a grid and the filter centres, because the summed
+	 * peak sits between every sample. */
+	const unsigned seeds[] = {87u, 262u, 386u};
+	for (int k = 0; k < 3; k++) {
+		lcg_state = seeds[k];
+		geq_config c;
+		geq_config_default(&c);
+		const int count = 10 + (int)(lcg_unit() * 6.0);
+		for (int i = 0; i < count; i++) {
+			const double fr = lcg_unit(), sg = lcg_unit(), ga = lcg_unit(),
+			             q = lcg_unit();
+			push(&c.eq, mk(GEQ_FILTER_PEAK, 17600.0 * (1.0 + 0.1 * (fr - 0.5)),
+			               (sg < 0.2 ? -1.0 : 1.0) * (4.0 + 20.0 * ga), 6.0 + 4.0 * q));
+		}
+		c.eq.preamp_db = 25.5;
+		CHECK(geq_config_limit_gain(&c, GEQ_MAX_PEAK_GAIN_DB) == 1);
+		CHECK(c.enabled == 1);
+		CHECK(dense_cap_holds(&c, 20000));
 	}
 }
 
@@ -642,7 +682,8 @@ void run_publish_tests(void)
 	RUN(test_limit_gain_caps_low_edge);
 	RUN(test_limit_gain_caps_low_rate);
 	RUN(test_limit_gain_caps_ultrasonic);
-	RUN(test_limit_gain_random_configs);
+	RUN(test_limit_gain_clustered_random_configs);
+	RUN(test_limit_gain_caps_clustered_narrow_peaks);
 	RUN(test_limit_gain_nan_preamp_disables);
 	RUN(test_publish_lock_is_exclusive);
 	RUN(test_publish_write_increments_generation);

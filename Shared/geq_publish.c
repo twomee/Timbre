@@ -97,7 +97,8 @@ double geq_peak_gain_db(const geq_filter_set *set)
 static const double limit_rates[] = {8000.0,  11025.0, 16000.0, 22050.0, 24000.0,  32000.0,
                                      44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
 #define LIMIT_RATE_COUNT   ((int)(sizeof(limit_rates) / sizeof(limit_rates[0])))
-#define LIMIT_GRID_POINTS  256
+#define LIMIT_GRID_POINTS  512
+#define LIMIT_REFINE_STEPS 30
 #define LIMIT_F_MIN        10.0
 #define LIMIT_NYQUIST_FRAC 0.499
 
@@ -118,11 +119,48 @@ static void limit_probe(const geq_chain *ch, double f, double *peak)
 	if (r > *peak) *peak = r;
 }
 
+static double limit_grid_freq(double top, int i)
+{
+	if (i == 0) return LIMIT_F_MIN;
+	if (i == LIMIT_GRID_POINTS - 1) return top;
+	return LIMIT_F_MIN * pow(top / LIMIT_F_MIN, (double)i / (LIMIT_GRID_POINTS - 1));
+}
+
+/* Golden-section search for the maximum of the response on [f_lo, f_hi],
+ * searching in log f; the bracket is the two neighbours of a sampled local
+ * maximum, where the response is unimodal for any realistic chain. */
+static void limit_refine(const geq_chain *ch, double f_lo, double f_hi, double *peak)
+{
+	static const double inv_phi = 0.6180339887498949;
+	double a = log(f_lo), b = log(f_hi);
+	double x1 = b - inv_phi * (b - a), x2 = a + inv_phi * (b - a);
+	double y1 = geq_chain_response_db(ch, exp(x1)), y2 = geq_chain_response_db(ch, exp(x2));
+	for (int i = 0; i < LIMIT_REFINE_STEPS; i++) {
+		if (y1 < y2) {
+			a = x1;
+			x1 = x2;
+			y1 = y2;
+			x2 = a + inv_phi * (b - a);
+			y2 = geq_chain_response_db(ch, exp(x2));
+		} else {
+			b = x2;
+			x2 = x1;
+			y2 = y1;
+			x1 = b - inv_phi * (b - a);
+			y1 = geq_chain_response_db(ch, exp(x1));
+		}
+		if (y1 > *peak) *peak = y1;
+		if (y2 > *peak) *peak = y2;
+	}
+}
+
 /* Filters-only peak as the daemon's chain would render it, at every standard
  * device rate (the chain's own Nyquist guard and minimum-gain drops differ per
- * rate). Per rate: a log grid 10 Hz..0.499 fs with both endpoints exact, plus
- * per filter f0 and f0*(1 +- 0.5/Q) so a narrow peak between grid points is not
- * missed. Stack only. */
+ * rate). Per rate: a log grid 10 Hz..0.499 fs with both endpoints exact; every
+ * sampled local maximum is then refined by golden-section search between its
+ * neighbours, and each filter's f0 and f0*(1 +- 0.5/Q) are probed, so a narrow
+ * peak between grid points is found. A numerical bound checked by dense scans
+ * in the tests, not an analytic guarantee. Stack only. */
 static double limiter_peak_db(const geq_filter_set *set)
 {
 	geq_filter_set flat = *set;
@@ -131,22 +169,20 @@ static double limiter_peak_db(const geq_filter_set *set)
 	flat.count = n;
 
 	double peak = -INFINITY;
+	double resp[LIMIT_GRID_POINTS];
 	geq_chain ch;
 	geq_chain_reset(&ch);
 	for (int r = 0; r < LIMIT_RATE_COUNT; r++) {
 		geq_chain_configure(&ch, &flat, limit_rates[r]);
 		const double top = limit_rates[r] * LIMIT_NYQUIST_FRAC;
-		const double ratio = top / LIMIT_F_MIN;
 		for (int i = 0; i < LIMIT_GRID_POINTS; i++) {
-			double f;
-			if (i == 0)
-				f = LIMIT_F_MIN;
-			else if (i == LIMIT_GRID_POINTS - 1)
-				f = top;
-			else
-				f = LIMIT_F_MIN * pow(ratio, (double)i / (LIMIT_GRID_POINTS - 1));
-			limit_probe(&ch, f, &peak);
+			resp[i] = geq_chain_response_db(&ch, limit_grid_freq(top, i));
+			if (resp[i] > peak) peak = resp[i];
 		}
+		for (int i = 1; i < LIMIT_GRID_POINTS - 1; i++)
+			if (resp[i] >= resp[i - 1] && resp[i] >= resp[i + 1])
+				limit_refine(&ch, limit_grid_freq(top, i - 1),
+				             limit_grid_freq(top, i + 1), &peak);
 		for (int i = 0; i < n; i++) {
 			const double f0 = clampd(flat.filters[i].freq_hz, 20.0, 20000.0);
 			const double q = clampd(flat.filters[i].q, 0.1, 10.0);

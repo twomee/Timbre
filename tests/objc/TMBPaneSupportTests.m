@@ -94,6 +94,19 @@ static void testSoundNames(void)
 	CHECK([[TMBPaneSupport soundNameForPresetId:pid
 	                                      store:store] isEqualToString:@"Late night"]);
 
+	/* A hand-made preset without a name is not flat. */
+	[defaults setObject:@[ @{
+			  @"id" : @"user.noname",
+			  @"name" : @"",
+			  @"filters" :
+			          @[ @{@"type" : @"PK",
+				       @"freq" : @100,
+				       @"gain" : @3} ]
+		  } ]
+	             forKey:@"presets.user"];
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.noname"
+	                                      store:store] isEqualToString:@"Untitled"]);
+
 	/* nil and unknown ids sound flat, so they read as Flat. */
 	CHECK([[TMBPaneSupport soundNameForPresetId:nil store:store] isEqualToString:@"Flat"]);
 	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.nope"

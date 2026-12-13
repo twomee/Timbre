@@ -620,6 +620,96 @@ static void testFilterDictsForBuiltinAndUser(void)
 	tearDownSuite();
 }
 
+static void testRenameDeleteMissingPresetWriteNothing(void)
+{
+	setUpSuite();
+	/* Absent list. */
+	[gStore setSoundPresetId:@"user.ghost" forDeviceId:@"dev" kind:GEQ_DEVICE_WIRED];
+	CHECK(![gStore renameUserPreset:@"user.ghost" to:@"x"]);
+	CHECK(![gStore deleteUserPreset:@"user.ghost"]);
+	CHECK([gDefaults objectForKey:@"presets.user"] == nil);
+	CHECK([[gDefaults dictionaryForKey:@"profile.dev"][@"soundPresetId"]
+	        isEqualToString:@"user.ghost"]);
+
+	/* Corrupt list: left exactly as it is. */
+	[gDefaults setObject:@"junk" forKey:@"presets.user"];
+	CHECK(![gStore renameUserPreset:@"user.ghost" to:@"x"]);
+	CHECK(![gStore deleteUserPreset:@"user.ghost"]);
+	CHECK([[gDefaults objectForKey:@"presets.user"] isEqual:@"junk"]);
+
+	/* A well-formed list without the id is untouched, and duplicates all go. */
+	NSDictionary *a = @{@"id" : @"user.a", @"name" : @"A", @"filters" : @[ pk(100, 1) ]};
+	[gDefaults setObject:@[ a, a ] forKey:@"presets.user"];
+	CHECK(![gStore deleteUserPreset:@"user.b"]);
+	CHECK([[gDefaults arrayForKey:@"presets.user"] count] == 2);
+	CHECK([gStore deleteUserPreset:@"user.a"]);
+	CHECK([[gDefaults arrayForKey:@"presets.user"] count] == 0);
+	tearDownSuite();
+}
+
+static void testAppReadsAreSanitized(void)
+{
+	setUpSuite();
+	NSDictionary *off = @{@"type" : @"PK", @"freq" : @100, @"enabled" : @NO};
+	NSMutableArray *many = [NSMutableArray arrayWithObjects:@"junk", @7, off, pk(100, 99), nil];
+	for (int i = 0; i < 30; i++)
+		[many addObject:pk(200 + i, 1)];
+	[gDefaults setObject:@[
+		@"notadict",
+		@{@"id" : @"user.a", @"name" : @"A", @"filters" : many},
+		@{@"id" : @"user.nofilters", @"name" : @"N"},
+		@{@"id" : @"builtin.x",
+		  @"name" : @"B",
+		  @"filters" : @[ pk(100, 1) ]},
+	]
+	              forKey:@"presets.user"];
+	NSArray *list = [gStore userPresets];
+	CHECK(list.count == 1);
+	NSArray *filters = list[0][@"filters"];
+	CHECK(filters.count == GEQ_MAX_FILTERS);
+	for (id f in filters)
+		CHECK([f isKindOfClass:[NSDictionary class]]);
+	CHECK_NEAR([filters[0][@"gain"] doubleValue], GEQ_GAIN_LIMIT_DB, 1e-9);
+	NSArray *dicts = [gStore filterDictsForPresetId:@"user.a"];
+	CHECK(dicts.count == GEQ_MAX_FILTERS);
+	for (id f in dicts)
+		CHECK([f isKindOfClass:[NSDictionary class]]);
+
+	/* Correction: bad filters dropped, preamp clamped; unusable = nil. */
+	[gDefaults setObject:@{
+		@"correction" : @{
+			@"model" : @"M",
+			@"preampDb" : @(-40),
+			@"filters" : @[ @"junk", pk(100, 3) ]
+		}
+	}
+	              forKey:@"profile.c"];
+	NSDictionary *c = [gStore correctionDictForDeviceId:@"c"];
+	CHECK([c[@"filters"] count] == 1);
+	CHECK([c[@"filters"][0] isKindOfClass:[NSDictionary class]]);
+	CHECK_NEAR([c[@"preampDb"] doubleValue], -GEQ_PREAMP_LIMIT_DB, 1e-9);
+	CHECK([c[@"model"] isEqualToString:@"M"]);
+
+	/* A seen entry with an out-of-range kind is not passed through. */
+	[gDefaults setObject:@{
+		@"kind" : @99,
+		@"displayName" : @"X",
+		@"lastSeen" : [NSDate date]
+	}
+	              forKey:@"seen.X"];
+	NSArray *seen = [gStore seenDevices];
+	CHECK(seen.count == 1);
+	CHECK([seen[0][@"kind"] intValue] == GEQ_DEVICE_OTHER);
+
+	/* The new-device default must name a preset that exists. */
+	[gStore setNewDeviceDefaultPresetId:@"builtin.nope"];
+	[gStore setNewDeviceDefaultPresetId:@"user.gone"];
+	CHECK([gDefaults objectForKey:@"newDeviceDefaultPresetId"] == nil);
+	[gStore setNewDeviceDefaultPresetId:@" user.a "];
+	CHECK([[gDefaults stringForKey:@"newDeviceDefaultPresetId"] isEqualToString:@"user.a"]);
+	tearDownSuite();
+}
+
 /* The pane is read-only except for the master switch: a source-level guard so
  * the single-writer rule of docs/STORE.md cannot regress. */
 static void testPaneWritesOnlyEnabled(void)
@@ -669,6 +759,8 @@ int main(void)
 		RUN(testSeenDevicesNewestFirstAndForget);
 		RUN(testGlobalSettersClamp);
 		RUN(testFilterDictsForBuiltinAndUser);
+		RUN(testRenameDeleteMissingPresetWriteNothing);
+		RUN(testAppReadsAreSanitized);
 		RUN(testPaneWritesOnlyEnabled);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);

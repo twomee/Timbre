@@ -29,6 +29,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface TMBStore : NSObject
 
+/* Thread safety: none. Updates are unlocked read-modify-writes, so the single
+ * writer must call the store from one queue (the app: one actor or the main
+ * queue). Writers decode like readers, so out-of-range or malformed filters
+ * are clamped or dropped without telling the caller; read the stored dicts
+ * back (userPresets, correctionDictForDeviceId:) to see what was kept. */
+
 /* The id of a built-in preset from its geq_presets name ("Bass Boost" ->
  * "builtin.bass-boost"). The single place the slug rule lives. */
 + (NSString *)builtinPresetIdForName:(const char *)name;
@@ -66,7 +72,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* The decoded entries of presets.user, in stored order: {id, name, filters}.
  * Entries with a malformed id or without a filters array are left out.
- * `filters` are the stored filter dicts. */
+ * `filters` are normalized from the decoded filters (what the engine applies):
+ * bad ones dropped, values clamped, at most 24. */
 - (NSArray<NSDictionary *> *)userPresets;
 
 /* Adds a preset and returns its new id ("user.<uuid>"). nil, and nothing
@@ -82,7 +89,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)deleteUserPreset:(NSString *)presetId;
 
 /* The filter dicts of a built-in (ten PK dicts at the ISO bands) or a user
- * preset (its stored dicts). nil for a nil or unknown id. */
+ * preset (its decoded filters, normalized as above). nil for a nil or unknown id. */
 - (nullable NSArray<NSDictionary *> *)filterDictsForPresetId:(nullable NSString *)presetId;
 
 #pragma mark - Corrections (app)
@@ -94,7 +101,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setCorrection:(nullable NSDictionary *)correction
           forDeviceId:(NSString *)deviceId
                  kind:(geq_device_kind)kind;
-/* The stored correction dict, or nil when the profile has no usable one. */
+/* The correction as the engine reads it (typed fields, normalized filters,
+ * clamped preampDb), or nil when the profile has no usable one. */
 - (nullable NSDictionary *)correctionDictForDeviceId:(NSString *)deviceId;
 
 #pragma mark - Remembered outputs (app)

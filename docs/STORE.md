@@ -24,8 +24,8 @@ Filter dict         {type: "PK"|"LSC"|"HSC"|"LP"|"HP", freq, gain, q, enabled}
                     A disabled filter is skipped when decoded.
 ```
 
-Plan-1 global band keys (`band0`..`band9`) are ignored: bands now live in a
-device's `user.custom.<deviceId>` preset (see below) and are never migrated.
+Plan-1 global band keys (`band0`..`band9`) are ignored: bands are now ordinary
+user presets (see below) and are never migrated.
 
 ## Who writes what
 
@@ -97,8 +97,8 @@ A preset is a "ten-band" preset (shown by the app as a graphic EQ) only if it
 is exactly 10 PK filters at the ISO band frequencies (32, 64, 125, 250, 500,
 1k, 2k, 4k, 8k, 16k Hz; frequency within 0.5 Hz) with Q 1.41 (within 0.01);
 otherwise the app shows it as a parametric preset. The Plan-2 pane's
-`user.custom.<deviceId>` presets are ordinary entries now. Entries with a malformed id or without a `filters` array are
-skipped. Built-in IDs may not appear here.
+`user.custom.<deviceId>` presets are ordinary entries now. Entries with a
+malformed id or without a `filters` array are skipped. Built-in IDs may not appear here.
 
 ## Built-in preset IDs
 

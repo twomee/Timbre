@@ -60,7 +60,7 @@
 			return @(geq_presets[i].name);
 	for (NSDictionary *preset in [store userPresets])
 		if ([preset[@"id"] isEqualToString:presetId])
-			return [preset[@"name"] length] ? preset[@"name"] : kFlat;
+			return [preset[@"name"] length] ? preset[@"name"] : @"Untitled";
 	return kFlat;
 }
 

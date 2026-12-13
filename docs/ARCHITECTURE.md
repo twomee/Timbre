@@ -222,24 +222,32 @@ over every Mach-O in the extracted `.deb` (`--tree`, at least 3 files).
 ### Live editing: coalesced publishing
 
 Dragging a point must change the sound without clicks and without flooding
-the publish lock. The app does not publish from the gesture. It saves the
-profile, then asks `TMBPublisher` to `publishForCurrentOutputAsync:`. That
+the publish lock. The app does not publish from the gesture. Each touch event
+updates the model in memory (the curve follows it); the edited layer is
+written to the store only right before a publish and at the release, so a
+120 Hz drag costs about 30 cfprefsd writes a second, not 120. An event that
+changes nothing writes nothing. After writing, the app asks `TMBPublisher` to
+`publishForCurrentOutputAsync:`. That
 call runs on the publisher's own queue, never on main, and coalesces to the
 latest state. On top of that, `PublishThrottle` limits live drags to 30
 publishes per second, with a trailing publish so the last value always goes
 out. When the finger lifts, the final state is published, so the sound is
 exactly the curve that is shown. If the output changes mid-drag, the model
-cancels the gesture first, so an edit never lands on the new device.
+writes what the gesture changed to the old device, then cancels the gesture,
+so an edit never lands on the new device.
 
 Edits made while a call route is current are saved but not published ("Changes
 apply after the call.").
 
 ### Status without alerts
 
-Every screen shows problems as non-modal status text (a status line in the
-header card, and the same in Outputs and Settings). A modal alert during a
+Every screen shows problems as non-modal status text (on the EQ tab, a status
+line in the values card under the curve; the same in Find, Outputs and
+Settings). A modal alert during a
 drag would cancel the gesture, so the app never raises one for a publish
-failure. A typed status enum (`AppStatus`) carries the message.
+failure. A typed status enum (`AppStatus`) carries the message. The one
+exception is deleting a user preset, which asks for confirmation first,
+because it cannot be undone and no gesture is live then.
 
 ### The curve
 
@@ -247,8 +255,11 @@ The graph draws the **shape** of the response: the filters' summed response
 with the daemon gain cap applied (as `geq_config_limit_gain` would), but
 without the preamp level. The preamp moves the whole curve up or down and
 would hide the shape a person is editing. The correction layer is drawn
-dashed. The response is computed off the main thread and coalesced to one
-computation per frame, because the cap's search can cost milliseconds.
+dashed. The response is computed off the main thread, because the cap's
+search can cost milliseconds (tens of them for stacked big boosts). One
+computation runs at a time and only the latest waiting request is kept, so
+requests that arrive while one runs are dropped, never queued; this is not
+tied to the display's frames.
 
 ### Check my setup in the app
 

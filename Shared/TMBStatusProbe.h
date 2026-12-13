@@ -30,8 +30,10 @@ NS_ASSUME_NONNULL_BEGIN
  * applied generation, and its enabled bit (master && the output's profile).
  * hasWireGeneration is NO when the header is unreadable: never published
  * since boot, not a valid header, or a publish in progress (WRITING). A
- * publish landing during the check can only make the daemons look behind
- * (the safe direction), for that one check. */
+ * publish landing during the check can make the daemons look behind for
+ * that one check, whichever of the header read and the replies it lands
+ * between: the advice may then say a change was not applied, and the next
+ * check is right. */
 @property(nonatomic, readonly) BOOL hasWireGeneration;
 @property(nonatomic, readonly) uint16_t wireGeneration;
 @property(nonatomic, readonly) BOOL wireEnabled;

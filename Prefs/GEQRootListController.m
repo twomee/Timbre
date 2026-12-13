@@ -3,6 +3,7 @@
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 #import <notify.h>
+#import <time.h>
 #import <os/log.h>
 
 #import "../Shared/TMBDiagnostics.h"
@@ -138,11 +139,19 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	notify_post(GEQ_NOTIFY_STATUS_REQUEST);
 	const dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, kCheckReplyWaitNs);
 	for (NSUInteger i = 0; i < DAEMON_COUNT; i++)
-		if (sStatusReady[i]) dispatch_semaphore_wait(sems[i], deadline);
+		if (sStatusReady[i]) {
+			/* A wake from a late reply of an earlier round leaves the word
+			 * at 0: keep waiting until it is set or the deadline passes. */
+			while (dispatch_semaphore_wait(sems[i], deadline) == 0 &&
+			       ReadState(sStatusTokens[i], sStatusReady[i]) == 0) {
+			}
+		}
 
 	NSMutableArray<TMBDaemonSample *> *samples = [NSMutableArray array];
 	NSArray<NSString *> *names = DaemonNames();
-	const NSTimeInterval uptime = NSProcessInfo.processInfo.systemUptime;
+	/* CLOCK_MONOTONIC on Darwin keeps counting while the device sleeps
+	 * (unlike systemUptime), so an idle gap is measured in full. */
+	const NSTimeInterval uptime = (NSTimeInterval)clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1e9;
 	for (NSUInteger i = 0; i < names.count; i++) {
 		[samples addObject:[[TMBDaemonSample alloc]
 		                           initWithName:names[i]

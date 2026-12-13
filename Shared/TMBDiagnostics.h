@@ -16,7 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, copy) NSString *name;
 @property(nonatomic, readonly) uint64_t statusWord;
 @property(nonatomic, readonly) uint64_t cpuWord;
-/* When the words were read (NSProcessInfo systemUptime, seconds). */
+/* When the words were read (seconds on a clock that keeps running during sleep: CLOCK_MONOTONIC).
+ */
 @property(nonatomic, readonly) NSTimeInterval uptime;
 - (instancetype)initWithName:(NSString *)name
                   statusWord:(uint64_t)statusWord

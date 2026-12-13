@@ -340,6 +340,7 @@ tests), Theos `application.mk`, ObjC/C shared code, `swift format`, GitHub Actio
     - double-tap adds a PK filter there;
     - long-press opens a menu with Type (5 types) and Delete.
   - Recompute the response on a 256-point log grid at most once per frame while dragging.
+  - `EngineBridge.responseDb` costs a few ms, because it applies the gain cap. Run it off the main thread, coalesced: the latest request wins, and a stale result is dropped. The main thread only draws.
 - **Below the curve:**
   - the selected filter's values ("Peak · 6.57 kHz +3.6 dB Q 0.38");
   - the Sound chips (None = Flat, the built-ins, user presets, "＋ Save as…" with a name prompt);

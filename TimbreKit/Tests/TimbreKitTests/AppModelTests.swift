@@ -591,6 +591,8 @@ final class AppModelTests: XCTestCase {
         outputs.routeChanged(to: .airPods)
         // The cancelled drag's .ended never arrives; a new gesture begins.
         model.movePoint(0, freq: 40, gain: 5, phase: .began)
+        XCTAssertEqual(model.soundFilters[0].gain, 5)
+        clock.advance(by: PublishThrottle.interval)  // stored when the throttle publishes
         XCTAssertEqual(soundFilters("bt.AA-BB")?[0].gain, 5)
     }
 

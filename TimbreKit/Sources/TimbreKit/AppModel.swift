@@ -9,9 +9,13 @@ public typealias PresetInfo = Preset
 /// The app's state and actions: the profile of the output that is playing,
 /// its two filter layers, the preset list and the remembered outputs.
 ///
-/// Every edit is written to the store first and read back (the store clamps),
-/// then published through `PublishThrottle`. An edit that would take
-/// Correction + Sound past 24 filters is refused with `status` and writes nothing.
+/// Every edit is written to the store and read back (the store clamps), then
+/// published through `PublishThrottle`. During a live gesture the edit is
+/// kept in memory and written only right before the throttle publishes, and
+/// at the release: a 120 Hz drag costs about 30 store writes a second, not
+/// one per touch event. An edit that would take Correction + Sound past 24
+/// filters is refused with `status` and writes nothing; one that changes
+/// nothing writes and publishes nothing.
 ///
 /// `status` is non-modal: every screen shows it as a line, never a dialog,
 /// so it can never interrupt a gesture. The next successful action
@@ -64,8 +68,12 @@ public final class AppModel: ObservableObject {
     private let clock: ThrottleClock
     private let scheduler: ThrottleScheduler
     private var gesture = GestureGate()
+    /// Layers edited in memory by a live gesture and not yet written.
+    private var unwrittenLayers: Set<Layer> = []
     private lazy var throttle = PublishThrottle(clock: clock, scheduler: scheduler) {
-        [weak self] in self?.publishNow()
+        [weak self] in
+        self?.writeUnwritten()
+        self?.publishNow()
     }
 
     public init(
@@ -94,6 +102,7 @@ public final class AppModel: ObservableObject {
     /// the new route on the old device's config (it is coalesced, and harmless
     /// if SpringBoard already published).
     public func reload() {
+        writeUnwritten()  // to the device it was made on, before the output moves
         let current = outputs.current()
         let deviceChanged = current.deviceId != output.deviceId
         let routeChanged = deviceChanged || current.isCallRoute != output.isCallRoute
@@ -122,12 +131,17 @@ public final class AppModel: ObservableObject {
     private static let customPrefix = "user.custom."
     private var customPresetId: String { Self.customPrefix + output.deviceId }
 
+    /// The Sound's filters come from `presets` when it is listed (already
+    /// decoded by `refreshPresets`, which runs after every preset write), so a
+    /// stored change decodes `presets.user` once, not twice.
     private func refreshProfile() {
         let profile = store.profile(deviceId: output.deviceId, kind: output.kind)
         enabled = profile.enabled
         soundPresetId = profile.soundPresetId
         soundPresetName = presetName(profile.soundPresetId)
-        soundFilters = store.filters(presetId: profile.soundPresetId) ?? []
+        soundFilters =
+            presets.first { $0.id == profile.soundPresetId }?.filters
+            ?? store.filters(presetId: profile.soundPresetId) ?? []
         correction = store.correction(deviceId: output.deviceId)
         if let index = selectedFilterIndex, !filters(of: selectedLayer).indices.contains(index) {
             selectedFilterIndex = nil
@@ -170,12 +184,14 @@ public final class AppModel: ObservableObject {
     // MARK: - Profile
 
     public func toggleEnabled() {
+        writeUnwritten()
         store.setProfileEnabled(!enabled, deviceId: output.deviceId, kind: output.kind)
         refreshProfile()
         succeeded(.ended)
     }
 
     public func selectSound(_ id: String) {
+        writeUnwritten()
         guard let filters = store.filters(presetId: id) else {
             status = .refusal(Message.unknownPreset)
             return
@@ -195,6 +211,7 @@ public final class AppModel: ObservableObject {
     /// True when the preset was saved; otherwise `status` says why.
     @discardableResult
     public func saveSoundAs(name: String) -> Bool {
+        writeUnwritten()
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status = .refusal(Message.presetNameNeeded)
             return false
@@ -286,9 +303,15 @@ public final class AppModel: ObservableObject {
     @discardableResult
     private func edit(_ phase: GesturePhase, _ change: (inout [EQFilter]) -> Void) -> Bool {
         let layer = selectedLayer
-        var updated = filters(of: layer)
+        let current = filters(of: layer)
+        var updated = current
         let countBefore = updated.count
         change(&updated)
+        guard updated != current else {
+            // Nothing to write (a gesture's start, a pinch back to where it
+            // began). A release still stores what its gesture left in memory.
+            return phase == .ended && !unwrittenLayers.isEmpty ? commitUnwritten() : true
+        }
         let correctionFilters = layer == .correction ? updated : correction?.filters ?? []
         let sound = layer == .sound ? updated : soundFilters
         if updated.count > FilterBudget.limit, updated.count > countBefore {
@@ -302,14 +325,54 @@ public final class AppModel: ObservableObject {
             return false
         }
 
-        let written = layer == .correction ? writeCorrection(updated) : writeSound(updated)
-        guard written else {
-            status = .failure(Message.saveFailed)
-            return false
+        setInMemory(updated, layer: layer)
+        unwrittenLayers.insert(layer)
+        guard phase == .ended else {
+            throttle.request(phase)  // writes the layer right before it publishes
+            return true
         }
-        refreshProfile()
-        succeeded(phase)
+        return commitUnwritten()
+    }
+
+    private func setInMemory(_ filters: [EQFilter], layer: Layer) {
+        switch layer {
+        case .sound:
+            soundFilters = filters
+        case .correction:
+            if filters.isEmpty {
+                correction = nil
+            } else {
+                var updated = correction ?? Correction(filters: [])
+                updated.filters = filters
+                correction = updated
+            }
+        }
+    }
+
+    /// Writes now and publishes at once: the end of an edit.
+    private func commitUnwritten() -> Bool {
+        guard writeUnwritten() else { return false }
+        succeeded(.ended)
         return true
+    }
+
+    /// Writes the layers a gesture changed in memory, then reads the profile
+    /// back. False (with `status`) when the store refused; the model then shows
+    /// what is stored. Runs before every publish and every other action, so the
+    /// store is never behind what a publish or another write reads.
+    @discardableResult
+    private func writeUnwritten() -> Bool {
+        guard !unwrittenLayers.isEmpty else { return true }
+        let layers = unwrittenLayers
+        unwrittenLayers = []
+        var written = true
+        if layers.contains(.correction) {
+            written = writeCorrection(correction?.filters ?? []) && written
+        }
+        if layers.contains(.sound) { written = writeSound(soundFilters) && written }
+        if !written { status = .failure(Message.saveFailed) }
+        refreshProfile()
+        return written
     }
 
     /// A named user preset is shared: it is edited in place, everywhere it is
@@ -370,6 +433,7 @@ public final class AppModel: ObservableObject {
     public func applyCorrection(_ parsed: ParsedCorrection, source: String, model: String)
         -> ApplyOutcome
     {
+        writeUnwritten()
         guard parsed.filters.contains(where: \.enabled) else {
             return refuseCorrection(Message.correctionUnusable)
         }
@@ -407,6 +471,7 @@ public final class AppModel: ObservableObject {
 
     /// Removes the device's profile and hides it until it is seen again.
     public func forget(deviceId: String) {
+        writeUnwritten()
         store.forget(deviceId: deviceId)
         refreshRemembered()
         refreshProfile()
@@ -415,6 +480,7 @@ public final class AppModel: ObservableObject {
 
     /// A remembered output's own switch. An id that is not remembered is ignored.
     public func setRememberedEnabled(_ enabled: Bool, deviceId: String) {
+        writeUnwritten()
         guard let device = rememberedOutputs.first(where: { $0.deviceId == deviceId }) else {
             return
         }
@@ -478,6 +544,7 @@ public final class AppModel: ObservableObject {
 
     /// The Sound a device without a profile starts with.
     public func setNewDeviceDefault(_ presetId: String) {
+        writeUnwritten()
         guard store.setNewDeviceDefaultPresetId(presetId) else {
             status = .refusal(Message.unknownPreset)
             return
@@ -508,6 +575,7 @@ public final class AppModel: ObservableObject {
 
     /// Writes a global, reads all of them back (the store clamps) and publishes.
     private func writeGlobal(_ phase: GesturePhase, _ write: (SettingsStoring) -> Void) {
+        writeUnwritten()
         write(store)
         globals = store.globals()
         succeeded(phase)

@@ -37,6 +37,13 @@ final class FakeStore: SettingsStoring {
     var hidden: Set<String> = []
     private var nextId = 0
 
+    /// Writes of a filter layer (a Sound preset's filters or a correction),
+    /// the costly cfprefsd writes a drag makes.
+    private(set) var layerWrites = 0
+    /// Decodes of `presets.user`, as the real store makes them: every
+    /// `userPresets()` and every filter lookup of a user preset.
+    private(set) var userPresetDecodes = 0
+
     var snapshot: Snapshot { Snapshot(profiles: profiles, userPresets: users, hidden: hidden) }
 
     func profile(deviceId: String, kind: OutputKind) -> ProfileState {
@@ -68,6 +75,7 @@ final class FakeStore: SettingsStoring {
     var refusesCorrections = false
 
     func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) -> Bool {
+        layerWrites += 1
         guard let correction else {
             if profiles[deviceId] != nil { profiles[deviceId]?.correction = nil }
             return true
@@ -81,10 +89,15 @@ final class FakeStore: SettingsStoring {
     }
 
     func builtinPresets() -> [Preset] { builtins }
-    func userPresets() -> [Preset] { users }
+    func userPresets() -> [Preset] {
+        userPresetDecodes += 1
+        return users
+    }
 
     func filters(presetId: String) -> [EQFilter]? {
-        (builtins + users).first { $0.id == presetId }?.filters
+        if let builtin = builtins.first(where: { $0.id == presetId }) { return builtin.filters }
+        userPresetDecodes += 1
+        return users.first { $0.id == presetId }?.filters
     }
 
     func addUserPreset(name: String, filters: [EQFilter]) -> String? {
@@ -97,6 +110,7 @@ final class FakeStore: SettingsStoring {
     }
 
     func setUserPresetFilters(_ filters: [EQFilter], presetId: String, nameIfNew: String) -> Bool {
+        layerWrites += 1
         guard presetId.hasPrefix("user."), presetId.count > "user.".count else { return false }
         if let index = users.firstIndex(where: { $0.id == presetId }) {
             users[index].filters = filters

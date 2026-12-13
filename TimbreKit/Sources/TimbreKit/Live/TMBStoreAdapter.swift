@@ -1,0 +1,96 @@
+import Foundation
+import TimbreStoreObjC
+
+/// `SettingsStoring` over the Objective-C TMBStore.
+///
+/// Thin glue, untested by design: it only converts types. The store's
+/// semantics are tested in tests/objc/TMBStoreTests.m and the app's use of
+/// them against FakeStore. Call it from the main queue (TMBStore has a single writer).
+public final class TMBStoreAdapter: SettingsStoring {
+    private let store: TMBStore
+
+    public init(store: TMBStore = TMBStore.shared()) {
+        self.store = store
+    }
+
+    public func profile(deviceId: String, kind: OutputKind) -> ProfileState {
+        let profile = store.profile(forDeviceId: deviceId, kind: kind.deviceKind)
+        return ProfileState(
+            enabled: profile.enabled, soundPresetId: profile.soundPresetId ?? "builtin.flat")
+    }
+
+    public func setProfileEnabled(_ enabled: Bool, deviceId: String, kind: OutputKind) {
+        store.setProfileEnabled(enabled, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
+    public func setSoundPresetId(_ presetId: String, deviceId: String, kind: OutputKind) {
+        store.setSoundPresetId(presetId, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
+    public func correction(deviceId: String) -> Correction? {
+        store.correctionDict(forDeviceId: deviceId).flatMap {
+            Correction(dict: Self.stringKeyed($0))
+        }
+    }
+
+    public func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) {
+        store.setCorrection(correction?.dict, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
+    public func builtinPresets() -> [Preset] {
+        store.builtinPresets().compactMap { Preset(dict: Self.stringKeyed($0)) }
+    }
+
+    public func userPresets() -> [Preset] {
+        store.userPresets().compactMap { Preset(dict: Self.stringKeyed($0)) }
+    }
+
+    public func filters(presetId: String) -> [EQFilter]? {
+        store.filterDicts(forPresetId: presetId)?.compactMap(Self.filter)
+    }
+
+    public func addUserPreset(name: String, filters: [EQFilter]) -> String? {
+        store.addUserPresetNamed(name, filters: filters.map(Self.dict))
+    }
+
+    public func setUserPresetFilters(_ filters: [EQFilter], presetId: String, nameIfNew: String)
+        -> Bool
+    {
+        store.setUserPresetFilters(
+            filters.map(Self.dict), forPresetId: presetId, nameIfNew: nameIfNew)
+    }
+
+    public func renameUserPreset(_ presetId: String, to name: String) -> Bool {
+        store.renameUserPreset(presetId, to: name)
+    }
+
+    public func deleteUserPreset(_ presetId: String) -> Bool {
+        store.deleteUserPreset(presetId)
+    }
+
+    public func rememberedOutputs() -> [RememberedOutput] {
+        store.seenDevices().compactMap { entry in
+            guard let deviceId = entry["deviceId"] as? String,
+                let kind = (entry["kind"] as? NSNumber)?.intValue,
+                let lastSeen = entry["lastSeen"] as? Date
+            else { return nil }
+            return RememberedOutput(
+                deviceId: deviceId, kind: OutputKind(rawValue: kind) ?? .other,
+                displayName: entry["displayName"] as? String ?? "", lastSeen: lastSeen)
+        }
+    }
+
+    public func forget(deviceId: String) {
+        store.forgetDeviceId(deviceId)
+    }
+
+    private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {
+        EQFilter(dict: stringKeyed(dict))
+    }
+
+    private static func stringKeyed(_ dict: [AnyHashable: Any]) -> [String: Any] {
+        dict as? [String: Any] ?? [:]
+    }
+
+    private static func dict(_ filter: EQFilter) -> [AnyHashable: Any] { filter.dict }
+}

@@ -1,0 +1,448 @@
+import TimbreStoreObjC
+import XCTest
+
+@testable import TimbreKit
+
+@MainActor
+final class AppModelTests: XCTestCase {
+    private var store: FakeStore!
+    private var publisher: RecordingPublisher!
+    private var outputs: FakeOutputs!
+    private var clock: ManualClock!
+
+    override func setUp() {
+        super.setUp()
+        store = FakeStore()
+        publisher = RecordingPublisher()
+        outputs = FakeOutputs(.speaker)
+        clock = ManualClock()
+    }
+
+    private func makeModel() -> AppModel {
+        AppModel(
+            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock)
+    }
+
+    private func peaks(_ count: Int, gain: Double = 3) -> [EQFilter] {
+        (0..<count).map { EQFilter(type: .peak, freq: 100 + Double($0) * 10, gain: gain, q: 1) }
+    }
+
+    private func soundId(_ deviceId: String) -> String? { store.profiles[deviceId]?.soundPresetId }
+
+    private func soundFilters(_ deviceId: String) -> [EQFilter]? {
+        soundId(deviceId).flatMap { store.filters(presetId: $0) }
+    }
+
+    // MARK: - Review focus
+
+    func testThrottleAlwaysPublishesFinalValue() {
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "builtin.bass-boost")
+        outputs.output = .airPods
+        let model = makeModel()
+        var publishedGains: [Double] = []
+        publisher.onPublish = { [unowned self] _ in
+            publishedGains.append(self.soundFilters("bt.AA-BB")?[0].gain ?? .nan)
+        }
+
+        for step in 1...10 {
+            model.movePoint(0, freq: 32, gain: Double(step), phase: .changed)
+            clock.advance(by: 0.010)
+        }
+        model.movePoint(0, freq: 32, gain: 11, phase: .ended)
+        XCTAssertEqual(publishedGains.last, 11, "the release is published at once")
+        clock.advance(by: 1)
+
+        XCTAssertLessThanOrEqual(publishedGains.count, 5)
+        XCTAssertEqual(publishedGains.last, 11)
+        XCTAssertEqual(soundFilters("bt.AA-BB")?[0].gain, 11)
+        XCTAssertEqual(model.soundFilters[0].gain, 11)
+    }
+
+    func testRouteChangeRetargetsEditing() {
+        let model = makeModel()
+        XCTAssertEqual(model.output.deviceId, "speaker")
+        model.addPoint(at: 1000, gain: 4)
+        let speakerSound = soundFilters("speaker")
+        XCTAssertNotNil(speakerSound)
+
+        // AirPods connect mid-edit.
+        outputs.routeChanged(to: .airPods)
+        XCTAssertEqual(model.output, .airPods)
+        XCTAssertEqual(soundFilters("speaker"), speakerSound, "the speaker's edit stays saved")
+        XCTAssertEqual(model.soundPresetId, "builtin.flat")
+
+        publisher.published.removeAll()
+        model.addPoint(at: 2000, gain: -3)
+        XCTAssertEqual(soundId("bt.AA-BB"), "user.custom.bt.AA-BB")
+        XCTAssertEqual(soundFilters("speaker"), speakerSound)
+        XCTAssertEqual(publisher.published, [.airPods])
+
+        // A call on the earpiece: the speaker profile is what gets edited.
+        let receiver = TMBOutput(portType: "Receiver", uid: "", name: "Receiver")
+        outputs.routeChanged(to: OutputInfo(editableFor: receiver))
+        XCTAssertEqual(model.output.deviceId, "speaker")
+        XCTAssertTrue(model.output.isCallRoute)
+        publisher.published.removeAll()
+        model.addPoint(at: 5000, gain: 2)
+        XCTAssertEqual(soundFilters("speaker")?.count, (speakerSound?.count ?? 0) + 1)
+        XCTAssertEqual(publisher.published, [], "a call route is never published")
+    }
+
+    func testAddPointRefusedAtBudget() {
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(20)))
+        store.users = [Preset(id: "user.four", name: "Four", filters: peaks(4))]
+        store.profiles["bt.AA-BB"]?.soundPresetId = "user.four"
+        outputs.output = .airPods
+        let model = makeModel()
+        let before = store.snapshot
+
+        model.addPoint(at: 3000, gain: 5)
+
+        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(store.snapshot, before)
+        XCTAssertEqual(publisher.published, [])
+        XCTAssertEqual(model.soundFilters.count, 4)
+    }
+
+    func testSelectSoundOverBudgetRefused() {
+        // Bass Boost costs 4 filters (its 0 dB bands are free): 21 + 4 overflows.
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(21)))
+        outputs.output = .airPods
+        let model = makeModel()
+        let before = store.snapshot
+
+        model.selectSound("builtin.bass-boost")
+
+        XCTAssertEqual(model.alert, "Correction (21) + Sound (4) is more than 24 filters")
+        XCTAssertEqual(store.snapshot, before)
+        XCTAssertEqual(model.soundPresetId, "builtin.flat")
+        XCTAssertEqual(publisher.published, [])
+    }
+
+    func testEditingBuiltinCreatesCustom() {
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "builtin.bass-boost")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.movePoint(1, freq: 64, gain: -2, phase: .ended)
+
+        let customId = "user.custom.bt.AA-BB"
+        XCTAssertEqual(soundId("bt.AA-BB"), customId)
+        XCTAssertEqual(store.users.first { $0.id == customId }?.name, "Custom")
+        XCTAssertEqual(soundFilters("bt.AA-BB")?[1].gain, -2)
+        XCTAssertEqual(soundFilters("bt.AA-BB")?[0].gain, 6, "starts from the built-in")
+        XCTAssertEqual(model.soundPresetId, customId)
+        XCTAssertTrue(model.presets.contains { $0.id == customId })
+        XCTAssertEqual(publisher.published.count, 1)
+    }
+
+    func testDeletePresetFallsBack() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.mine")
+        outputs.output = .airPods
+        let model = makeModel()
+        XCTAssertEqual(model.soundPresetId, "user.mine")
+
+        model.deletePreset("user.mine")
+
+        XCTAssertEqual(model.soundPresetId, "builtin.flat")
+        XCTAssertFalse(model.presets.contains { $0.id == "user.mine" })
+        XCTAssertEqual(publisher.published, [.airPods])
+    }
+
+    func testApplyCorrectionStoresAndPublishes() {
+        outputs.output = .airPods
+        let model = makeModel()
+        let parsed = ParsedCorrection(preampDb: -6.5, filters: peaks(5))
+
+        model.applyCorrection(parsed, source: "AutoEq", model: "AirPods Pro")
+
+        let stored = store.correction(deviceId: "bt.AA-BB")
+        XCTAssertEqual(stored?.source, "AutoEq")
+        XCTAssertEqual(stored?.model, "AirPods Pro")
+        XCTAssertEqual(stored?.preampDb, -6.5)
+        XCTAssertEqual(stored?.filters, parsed.filters)
+        XCTAssertNotNil(stored?.fetchedAt)
+        XCTAssertEqual(model.correction, stored)
+        XCTAssertEqual(publisher.published, [.airPods])
+    }
+
+    func testNoRouteShowsSpeaker() {
+        outputs.output = OutputInfo(editableFor: nil)
+        let model = makeModel()
+
+        XCTAssertEqual(model.output.deviceId, "speaker")
+        XCTAssertEqual(model.output.displayName, "iPhone Speaker")
+        XCTAssertEqual(model.output.kind, .speaker)
+        XCTAssertFalse(model.enabled, "the speaker profile starts disabled")
+
+        model.toggleEnabled()
+        XCTAssertEqual(store.profiles["speaker"]?.enabled, true)
+        XCTAssertTrue(model.enabled)
+        XCTAssertEqual(publisher.published.map(\.deviceId), ["speaker"])
+    }
+
+    // MARK: - Sound layer
+
+    func testSelectSoundStoresAndPublishes() {
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedFilterIndex = 3
+
+        model.selectSound("builtin.bass-boost")
+
+        XCTAssertEqual(soundId("bt.AA-BB"), "builtin.bass-boost")
+        XCTAssertEqual(model.soundPresetId, "builtin.bass-boost")
+        XCTAssertEqual(model.soundFilters, store.builtins[1].filters)
+        XCTAssertNil(model.selectedFilterIndex)
+        XCTAssertEqual(publisher.published, [.airPods])
+    }
+
+    func testSelectUnknownSoundRefused() {
+        let model = makeModel()
+        let before = store.snapshot
+        model.selectSound("user.gone")
+        XCTAssertNotNil(model.alert)
+        XCTAssertEqual(store.snapshot, before)
+    }
+
+    func testEditingUserPresetEditsItInPlace() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.mine")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.setQ(0, q: 4, phase: .ended)
+        model.setType(1, type: .highShelf)
+
+        XCTAssertEqual(soundId("bt.AA-BB"), "user.mine")
+        XCTAssertEqual(store.users.count, 1)
+        XCTAssertEqual(store.users[0].filters[0].q, 4)
+        XCTAssertEqual(store.users[0].filters[1].type, .highShelf)
+        XCTAssertEqual(publisher.published.count, 2)
+    }
+
+    func testAddPointSelectsItAndClamps() {
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.addPoint(at: 50000, gain: 99)
+
+        let added = model.soundFilters.last
+        XCTAssertEqual(added?.freq, 20000)
+        XCTAssertEqual(added?.gain, 24)
+        XCTAssertEqual(added?.type, .peak)
+        XCTAssertEqual(model.selectedFilterIndex, model.soundFilters.count - 1)
+    }
+
+    func testDeletePointRemovesItAndClearsSelection() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(3))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.mine")
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedFilterIndex = 1
+
+        model.deletePoint(1)
+
+        XCTAssertEqual(store.users[0].filters, [peaks(3)[0], peaks(3)[2]])
+        XCTAssertNil(model.selectedFilterIndex)
+        XCTAssertEqual(publisher.published.count, 1)
+    }
+
+    func testInvalidIndexIsIgnored() {
+        let model = makeModel()
+        let before = store.snapshot
+        model.movePoint(42, freq: 100, gain: 1, phase: .ended)
+        model.setQ(-1, q: 1, phase: .ended)
+        model.setType(99, type: .lowPass)
+        model.deletePoint(99)
+        XCTAssertEqual(store.snapshot, before)
+        XCTAssertEqual(publisher.published, [])
+    }
+
+    func testDragOverBudgetIsRefused() {
+        // A 0 dB peak is free; raising it would make the 25th filter.
+        var sound = peaks(4)
+        sound.append(EQFilter(type: .peak, freq: 9000, gain: 0, q: 1))
+        store.users = [Preset(id: "user.five", name: "Five", filters: sound)]
+        store.profiles["bt.AA-BB"] = .init(
+            soundPresetId: "user.five", correction: Correction(filters: peaks(20)))
+        outputs.output = .airPods
+        let model = makeModel()
+        let before = store.snapshot
+
+        model.movePoint(4, freq: 9000, gain: 3, phase: .changed)
+
+        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(store.snapshot, before)
+    }
+
+    func testSaveRenameAndDeleteUserPreset() {
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "builtin.bass-boost")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.saveSoundAs(name: "  Warm ")
+        let id = model.soundPresetId
+        XCTAssertTrue(id.hasPrefix("user."))
+        XCTAssertEqual(model.presets.last?.name, "Warm")
+        XCTAssertEqual(model.presets.last?.filters, store.builtins[1].filters)
+        XCTAssertEqual(model.presets.prefix(2).map(\.id), ["builtin.flat", "builtin.bass-boost"])
+
+        model.renamePreset(id, to: "Warmer")
+        XCTAssertEqual(model.presets.last?.name, "Warmer")
+
+        model.saveSoundAs(name: "   ")
+        XCTAssertNotNil(model.alert)
+        model.alert = nil
+
+        model.renamePreset("user.gone", to: "X")
+        XCTAssertNotNil(model.alert)
+        model.alert = nil
+
+        model.deletePreset("user.gone")
+        XCTAssertNotNil(model.alert)
+        XCTAssertEqual(publisher.published.count, 2, "save and rename publish; refusals do not")
+    }
+
+    // MARK: - Correction layer
+
+    func testEditingCorrectionEditsItInPlace() {
+        let correction = Correction(source: "AutoEq", model: "X", preampDb: -3, filters: peaks(3))
+        store.profiles["bt.AA-BB"] = .init(correction: correction)
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedLayer = .correction
+
+        model.movePoint(0, freq: 150, gain: -4, phase: .ended)
+        model.addPoint(at: 8000, gain: 1)
+
+        let stored = store.correction(deviceId: "bt.AA-BB")
+        XCTAssertEqual(stored?.source, "AutoEq")
+        XCTAssertEqual(stored?.preampDb, -3)
+        XCTAssertEqual(stored?.filters.count, 4)
+        XCTAssertEqual(stored?.filters[0].freq, 150)
+        XCTAssertEqual(stored?.filters[0].gain, -4)
+        XCTAssertEqual(soundId("bt.AA-BB"), nil, "the sound layer is untouched")
+        XCTAssertEqual(model.correction, stored)
+        XCTAssertEqual(publisher.published.count, 2)
+    }
+
+    func testAddingToEmptyCorrectionLayerCreatesOne() {
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.addPoint(at: 500, gain: 2)
+        XCTAssertEqual(store.correction(deviceId: "bt.AA-BB")?.filters.count, 1)
+    }
+
+    func testDeletingLastCorrectionPointClearsIt() {
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(1)))
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedLayer = .correction
+
+        model.deletePoint(0)
+
+        XCTAssertNil(store.correction(deviceId: "bt.AA-BB"))
+        XCTAssertNil(model.correction)
+        XCTAssertEqual(publisher.published.count, 1)
+    }
+
+    func testApplyCorrectionOverBudgetRefused() {
+        store.users = [Preset(id: "user.six", name: "Six", filters: peaks(6))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.six")
+        outputs.output = .airPods
+        let model = makeModel()
+        let before = store.snapshot
+
+        model.applyCorrection(
+            ParsedCorrection(preampDb: 0, filters: peaks(20)), source: "AutoEq", model: "M")
+
+        XCTAssertEqual(model.alert, "Correction (20) + Sound (6) is more than 24 filters")
+        XCTAssertEqual(store.snapshot, before)
+    }
+
+    func testApplyCorrectionRefusedByStoreAlerts() {
+        outputs.output = .airPods
+        let model = makeModel()
+        let off = [EQFilter(type: .peak, freq: 100, gain: 3, q: 1, enabled: false)]
+        model.applyCorrection(ParsedCorrection(preampDb: 0, filters: off), source: "S", model: "M")
+        XCTAssertNotNil(model.alert)
+        XCTAssertNil(model.correction)
+        XCTAssertEqual(publisher.published, [])
+    }
+
+    func testClearCorrection() {
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(2)))
+        outputs.output = .airPods
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.selectedFilterIndex = 0
+
+        model.clearCorrection()
+
+        XCTAssertNil(store.correction(deviceId: "bt.AA-BB"))
+        XCTAssertNil(model.correction)
+        XCTAssertNil(model.selectedFilterIndex)
+        XCTAssertEqual(publisher.published, [.airPods])
+    }
+
+    // MARK: - Outputs and state
+
+    func testForgetRemovesRememberedOutput() {
+        let date = Date(timeIntervalSince1970: 1000)
+        store.seen = [
+            RememberedOutput(
+                deviceId: "bt.AA-BB", kind: .bluetooth, displayName: "AirPods", lastSeen: date),
+            RememberedOutput(
+                deviceId: "wired", kind: .wired, displayName: "Headphones", lastSeen: date),
+        ]
+        store.profiles["wired"] = .init(enabled: false)
+        let model = makeModel()
+        XCTAssertEqual(model.rememberedOutputs.count, 2)
+
+        model.forget(deviceId: "wired")
+
+        XCTAssertEqual(model.rememberedOutputs.map(\.deviceId), ["bt.AA-BB"])
+        XCTAssertNil(store.profiles["wired"])
+    }
+
+    func testForgetCurrentOutputResetsItsState() {
+        store.profiles["bt.AA-BB"] = .init(enabled: false, soundPresetId: "builtin.bass-boost")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.forget(deviceId: "bt.AA-BB")
+
+        XCTAssertTrue(model.enabled)
+        XCTAssertEqual(model.soundPresetId, "builtin.flat")
+        XCTAssertEqual(publisher.published, [.airPods])
+    }
+
+    func testChangingLayerClearsSelection() {
+        let model = makeModel()
+        model.selectedFilterIndex = 2
+        model.selectedLayer = .correction
+        XCTAssertNil(model.selectedFilterIndex)
+    }
+
+    func testPublishFailureShowsAlert() {
+        publisher.result = false
+        outputs.output = .airPods
+        let model = makeModel()
+        model.toggleEnabled()
+        XCTAssertEqual(
+            model.alert, "Couldn't apply the change. Try \"Check my setup\" in Settings.")
+    }
+
+    func testReloadReadsTheStore() {
+        outputs.output = .airPods
+        let model = makeModel()
+        store.profiles["bt.AA-BB"] = .init(enabled: false, soundPresetId: "builtin.bass-boost")
+        model.reload()
+        XCTAssertFalse(model.enabled)
+        XCTAssertEqual(model.soundPresetId, "builtin.bass-boost")
+        XCTAssertEqual(model.soundFilters, store.builtins[1].filters)
+    }
+}

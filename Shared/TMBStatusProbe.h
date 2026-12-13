@@ -21,14 +21,20 @@ NS_ASSUME_NONNULL_BEGIN
  * posted or read). */
 @interface TMBCheckResult : NSObject
 @property(nonatomic, readonly) BOOL busy;
-/* Empty when busy. */
+/* Empty when busy. Busy too when the lock was released early
+ * (+releaseCheckLock) during this check: another asker may have cleared the
+ * replies, so its result is void. */
 @property(nonatomic, readonly, copy) NSArray<TMBDaemonSample *> *samples;
-/* The generation of the config last published (the wire header in notifyd,
- * read right after the replies), to compare with each daemon's applied
- * generation. NO when the header is unreadable: never published since boot,
- * not a valid header, or a publish in progress (WRITING). */
+/* The config last published (the wire header in notifyd, read just before
+ * the request is posted): its generation, to compare with each daemon's
+ * applied generation, and its enabled bit (master && the output's profile).
+ * hasWireGeneration is NO when the header is unreadable: never published
+ * since boot, not a valid header, or a publish in progress (WRITING). A
+ * publish landing during the check can only make the daemons look behind
+ * (the safe direction), for that one check. */
 @property(nonatomic, readonly) BOOL hasWireGeneration;
 @property(nonatomic, readonly) uint16_t wireGeneration;
+@property(nonatomic, readonly) BOOL wireEnabled;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -52,9 +58,12 @@ NS_ASSUME_NONNULL_BEGIN
  * suspended mid-check: the other asker must not stay locked out. Any thread. */
 + (void)releaseCheckLock;
 
-/* The published wire generation from a header word (geq_wire_unpack_header).
- * NO for an invalid header or one with WRITING set. */
-+ (BOOL)wireGeneration:(uint16_t *)generation fromHeaderWord:(uint64_t)word;
+/* The published generation and enabled bit from a header word
+ * (geq_wire_unpack_header). NO for an invalid header or one with WRITING set.
+ * Either out pointer may be NULL. */
++ (BOOL)wireGeneration:(nullable uint16_t *)generation
+               enabled:(nullable BOOL *)enabled
+        fromHeaderWord:(uint64_t)word;
 
 @end
 

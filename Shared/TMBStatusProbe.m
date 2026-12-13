@@ -27,6 +27,7 @@ static os_log_t ProbeLog(void)
 - (instancetype)initWithBusy:(BOOL)busy samples:(NSArray<TMBDaemonSample *> *)samples;
 @property(nonatomic, readwrite) BOOL hasWireGeneration;
 @property(nonatomic, readwrite) uint16_t wireGeneration;
+@property(nonatomic, readwrite) BOOL wireEnabled;
 @end
 
 @implementation TMBCheckResult
@@ -163,16 +164,31 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
  * it from another thread. Guarded by sHeldLock. */
 static os_unfair_lock sHeldLock = OS_UNFAIR_LOCK_INIT;
 static int sHeldFd = -1;
+/* +releaseCheckLock released the check in flight: its result is void. */
+static BOOL sReleasedEarly;
 
 static void SetHeldFd(int fd)
 {
 	os_unfair_lock_lock(&sHeldLock);
 	sHeldFd = fd;
+	sReleasedEarly = NO;
 	os_unfair_lock_unlock(&sHeldLock);
 }
 
-/* The wire header as the publisher left it, read once (one atomic word). */
-static void ReadWireGeneration(TMBCheckResult *result)
+/* Clears the held fd; YES if +releaseCheckLock released it meanwhile. */
+static BOOL TakeBackHeldFd(void)
+{
+	os_unfair_lock_lock(&sHeldLock);
+	const BOOL released = sReleasedEarly;
+	sHeldFd = -1;
+	sReleasedEarly = NO;
+	os_unfair_lock_unlock(&sHeldLock);
+	return released;
+}
+
+/* The wire header as the publisher left it (one atomic word). Read before
+ * the request is posted. */
+static uint64_t ReadWireHeader(void)
 {
 	static int token;
 	static BOOL ready;
@@ -180,11 +196,7 @@ static void ReadWireGeneration(TMBCheckResult *result)
 	dispatch_once(&once, ^{
 		ready = notify_register_check(GEQ_NOTIFY_V2_HDR, &token) == NOTIFY_STATUS_OK;
 	});
-	uint16_t generation = 0;
-	if ([TMBStatusProbe wireGeneration:&generation fromHeaderWord:ReadState(token, ready)]) {
-		result.hasWireGeneration = YES;
-		result.wireGeneration = generation;
-	}
+	return ReadState(token, ready);
 }
 
 @implementation TMBStatusProbe
@@ -211,34 +223,46 @@ static void ReadWireGeneration(TMBCheckResult *result)
 	if (fd >= 0) SetHeldFd(fd);
 	TMBCheckResult *result = [self collectedResult];
 	if (fd >= 0) {
-		SetHeldFd(-1);
+		const BOOL released = TakeBackHeldFd();
 		flock(fd, LOCK_UN);
 		close(fd);
+		if (released) return [[TMBCheckResult alloc] initWithBusy:YES samples:@[]];
 	}
 	return result;
 }
 
 + (TMBCheckResult *)collectedResult
 {
+	const uint64_t header = ReadWireHeader();
 	TMBCheckResult *result = [[TMBCheckResult alloc] initWithBusy:NO samples:CollectSamples()];
-	ReadWireGeneration(result);
+	uint16_t generation = 0;
+	BOOL enabled = NO;
+	if ([self wireGeneration:&generation enabled:&enabled fromHeaderWord:header]) {
+		result.hasWireGeneration = YES;
+		result.wireGeneration = generation;
+		result.wireEnabled = enabled;
+	}
 	return result;
 }
 
 + (void)releaseCheckLock
 {
 	os_unfair_lock_lock(&sHeldLock);
-	if (sHeldFd >= 0) flock(sHeldFd, LOCK_UN);
+	if (sHeldFd >= 0) {
+		flock(sHeldFd, LOCK_UN);
+		sReleasedEarly = YES;
+	}
 	os_unfair_lock_unlock(&sHeldLock);
 }
 
-+ (BOOL)wireGeneration:(uint16_t *)generation fromHeaderWord:(uint64_t)word
++ (BOOL)wireGeneration:(uint16_t *)generation enabled:(BOOL *)enabled fromHeaderWord:(uint64_t)word
 {
 	geq_config config;
 	uint16_t value = 0;
 	if (!geq_wire_unpack_header(word, &config, &value)) return NO;
 	if (word & GEQ_WIRE_HDR_WRITING) return NO; /* a publish is in progress */
 	if (generation) *generation = value;
+	if (enabled) *enabled = config.enabled != 0;
 	return YES;
 }
 

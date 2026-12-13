@@ -32,16 +32,20 @@ public struct DiagnosticsContext: Equatable {
     /// The generation of the config last published (the wire header), read
     /// by the check; nil when it could not be read.
     public var wireGeneration: UInt16?
+    /// The enabled bit of that published config (master && the output's
+    /// profile); nil with `wireGeneration`.
+    public var wireEnabled: Bool?
 
     public init(
         masterOn: Bool = true, outputOn: Bool = true, outputName: String = "this output",
-        daemonsOff: Set<String> = [], wireGeneration: UInt16? = nil
+        daemonsOff: Set<String> = [], wireGeneration: UInt16? = nil, wireEnabled: Bool? = nil
     ) {
         self.masterOn = masterOn
         self.outputOn = outputOn
         self.outputName = outputName
         self.daemonsOff = daemonsOff
         self.wireGeneration = wireGeneration
+        self.wireEnabled = wireEnabled
     }
 
     var eqOn: Bool { masterOn && outputOn }
@@ -123,6 +127,12 @@ public enum DiagnosticsAdvice {
             // Exact: the daemon's applied generation against the one published
             // (uint16, wraps; only equality matters).
             if status.generation != published { return stillPrevious }
+            // Applied, but is it what the store says? A publish that failed
+            // before writing (lock timeout, unreadable header) leaves the
+            // previous config, generation and all, on the wire.
+            if let publishedOn = context.wireEnabled, publishedOn != context.eqOn {
+                return stillPrevious
+            }
             if !context.eqOn {
                 // Applied, and off on purpose: a recent render is the fade-out.
                 return AdviceLine(symbol: .info, text: "\(notProcessing): \(switchOff)")

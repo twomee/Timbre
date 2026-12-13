@@ -56,12 +56,22 @@ static void testWireGenerationFromHeader(void)
 	geq_config c;
 	geq_config_default(&c);
 	uint16_t g = 0;
-	CHECK([TMBStatusProbe wireGeneration:&g fromHeaderWord:geq_wire_pack_header(&c, 65535)]);
-	CHECK(g == 65535);
-	CHECK([TMBStatusProbe wireGeneration:&g fromHeaderWord:geq_wire_pack_header(&c, 0)]);
-	CHECK(g == 0);                                               /* wrapped */
-	CHECK(![TMBStatusProbe wireGeneration:&g fromHeaderWord:0]); /* never published */
+	BOOL on = NO;
+	c.enabled = 1;
+	CHECK([TMBStatusProbe wireGeneration:&g
+	                             enabled:&on
+	                      fromHeaderWord:geq_wire_pack_header(&c, 65535)]);
+	CHECK(g == 65535 && on);
+	c.enabled = 0;
+	CHECK([TMBStatusProbe wireGeneration:&g
+	                             enabled:&on
+	                      fromHeaderWord:geq_wire_pack_header(&c, 0)]);
+	CHECK(g == 0 && !on); /* wrapped, off */
 	CHECK(![TMBStatusProbe wireGeneration:&g
+	                              enabled:NULL
+	                       fromHeaderWord:0]); /* never published */
+	CHECK(![TMBStatusProbe wireGeneration:NULL
+	                              enabled:NULL
 	                       fromHeaderWord:geq_wire_pack_header(&c, 7) | GEQ_WIRE_HDR_WRITING]);
 }
 
@@ -75,9 +85,10 @@ static void testCheckReadsWireGeneration(void)
 	const uint64_t saved = GetState(GEQ_NOTIFY_V2_HDR);
 	geq_config c;
 	geq_config_default(&c);
+	c.enabled = 1;
 	SetState(GEQ_NOTIFY_V2_HDR, geq_wire_pack_header(&c, 4242));
 	TMBCheckResult *result = [TMBStatusProbe runCheckWithLockPath:LockPath()];
-	CHECK(result.hasWireGeneration && result.wireGeneration == 4242);
+	CHECK(result.hasWireGeneration && result.wireGeneration == 4242 && result.wireEnabled);
 	SetState(GEQ_NOTIFY_V2_HDR, 0);
 	CHECK(![TMBStatusProbe runCheckWithLockPath:LockPath()].hasWireGeneration);
 	SetState(GEQ_NOTIFY_V2_HDR, saved);
@@ -89,8 +100,10 @@ static void testReleaseCheckLockMidCheck(void)
 {
 	NSString *path = LockPath();
 	__block BOOL done = NO;
+	__block BOOL voided = NO;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-		[TMBStatusProbe runCheckWithLockPath:path]; /* ~300 ms: nobody answers */
+		/* ~300 ms: nobody answers */
+		voided = [TMBStatusProbe runCheckWithLockPath:path].busy;
 		done = YES;
 	});
 	usleep(100 * 1000);
@@ -104,7 +117,9 @@ static void testReleaseCheckLockMidCheck(void)
 	}
 	while (!done)
 		usleep(10 * 1000);
+	CHECK(voided);                     /* released early: its replies may have been cleared */
 	[TMBStatusProbe releaseCheckLock]; /* nothing in flight: no-op */
+	CHECK(![TMBStatusProbe runCheckWithLockPath:path].busy); /* the next check is not void */
 }
 
 static void testDaemonNames(void)

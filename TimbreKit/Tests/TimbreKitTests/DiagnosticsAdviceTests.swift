@@ -209,7 +209,7 @@ final class DiagnosticsAdviceTests: XCTestCase {
 
     private func line(
         daemon: UInt16, wire: UInt16?, age: geq_age = GEQ_AGE_UNDER_1S, masterOn: Bool = true,
-        outputOn: Bool = true
+        outputOn: Bool = true, wireOn: Bool? = nil
     ) -> AdviceLine? {
         DiagnosticsAdvice.lines(
             reports: [
@@ -219,8 +219,28 @@ final class DiagnosticsAdviceTests: XCTestCase {
             ], previous: nil, elapsed: nil,
             context: DiagnosticsContext(
                 masterOn: masterOn, outputOn: outputOn, outputName: "AirPods",
-                wireGeneration: wire)
+                // The published header agrees with the store unless a test says otherwise.
+                wireGeneration: wire,
+                wireEnabled: wire == nil ? nil : (wireOn ?? (masterOn && outputOn)))
         ).first
+    }
+
+    // MARK: - Fix round 3: the published enabled bit against the store
+
+    func testStoredOffButPublishedOnIsNotApplied() {
+        // The "off" never reached the wire (e.g. the publish lock timed out).
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, outputOn: false, wireOn: true),
+            AdviceLine(symbol: .warn, text: stillProcessing))
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, age: GEQ_AGE_OLDER, masterOn: false, wireOn: true),
+            AdviceLine(symbol: .warn, text: stillProcessing))
+    }
+
+    func testStoredOnButPublishedOffIsNotApplied() {
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, wireOn: false),
+            AdviceLine(symbol: .warn, text: stillProcessing))
     }
 
     func testGenerationBehindIsNotApplied() {

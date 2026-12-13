@@ -30,6 +30,7 @@ public final class StatusClient: StatusChecking {
         }
         return .reports(
             reports, time: result.samples.first?.uptime ?? 0,
-            wireGeneration: result.hasWireGeneration ? result.wireGeneration : nil)
+            wireGeneration: result.hasWireGeneration ? result.wireGeneration : nil,
+            wireEnabled: result.hasWireGeneration ? result.wireEnabled : nil)
     }
 }

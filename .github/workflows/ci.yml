@@ -39,6 +39,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Pinned: swift-format output changes between toolchains, so an unpinned
+      # runner default could flip `--strict` lint. The same format output was verified on 26.6 (CI) and local Xcode 27.
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          swift --version
       - name: Format check
         run: swift format lint --strict --recursive Package.swift TimbreKit
       - name: Tests
@@ -61,7 +67,7 @@ jobs:
   # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux
   # toolchains produce an old-ABI arm64e slice that the daemons refuse to load.
   build:
-    needs: [lint, test]
+    needs: [lint, test, swift]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -14,22 +14,26 @@ public struct CurveMath {
 
     /// x position of `freq` in a view `width` wide; out-of-range frequencies clamp to the edges.
     public static func x(forFreq freq: Double, width: Double) -> Double {
+        guard freq.isFinite, width.isFinite else { return 0 }
         let clamped = min(max(freq, minFreq), maxFreq)
         return log(clamped / minFreq) / octaveSpan * width
     }
 
     public static func freq(forX x: Double, width: Double) -> Double {
+        guard x.isFinite, width.isFinite, width > 0 else { return minFreq }
         let fraction = min(max(x / width, 0), 1)
         return minFreq * exp(fraction * octaveSpan)
     }
 
     /// y position of `db` (+range at the top, -range at the bottom); clamps to the edges.
     public static func y(forDb db: Double, height: Double, range: Double = defaultRange) -> Double {
+        guard db.isFinite, height.isFinite else { return height.isFinite ? height / 2 : 0 }
         let clamped = min(max(db, -range), range)
         return (range - clamped) / (2 * range) * height
     }
 
     public static func db(forY y: Double, height: Double, range: Double = defaultRange) -> Double {
+        guard y.isFinite, height.isFinite, height > 0 else { return 0 }
         let fraction = min(max(y / height, 0), 1)
         return range - fraction * 2 * range
     }
@@ -40,7 +44,7 @@ public struct CurveMath {
     {
         var best: (index: Int, distance: Double)?
         for (index, point) in points.enumerated() {
-            let distance = hypot(point.x - target.x, point.y - target.y)
+            let distance = Double(hypot(point.x - target.x, point.y - target.y))
             if distance <= maxDistance, distance < (best?.distance ?? .infinity) {
                 best = (index, distance)
             }

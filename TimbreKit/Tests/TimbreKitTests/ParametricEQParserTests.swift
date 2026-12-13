@@ -143,4 +143,16 @@ final class ParametricEQParserTests: XCTestCase {
         XCTAssertEqual(parsed.filters[1].gain, -24)
         XCTAssertEqual(parsed.filters[1].q, 0.1)
     }
+
+    func testUnreadableGainOrQSkipsTheLine() throws {
+        let parsed = try parse(
+            """
+            Filter 1: ON PK Fc 105 Hz Gain -2,5 dB Q 0,70
+            Filter 2: ON PK Fc 106 Hz Gain abc dB Q 1
+            Filter 3: ON PK Fc 107 Hz Gain 2 dB Q 0,7
+            Filter 4: ON PK Fc 108 Hz Gain
+            Filter 5: ON PK Fc 109 Hz Gain 1 dB Q 1
+            """)
+        XCTAssertEqual(parsed.filters.map(\.freq), [109])
+    }
 }

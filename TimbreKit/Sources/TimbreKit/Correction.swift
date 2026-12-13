@@ -21,12 +21,12 @@ public struct Correction: Equatable {
         self.filters = filters
     }
 
-    /// Nil when there is no `filters` array or none of its entries decodes: such a
-    /// correction is ignored by the engine too.
+    /// Nil when there is no `filters` array or none of its entries decodes to an
+    /// enabled filter: such a correction is ignored by the engine too, preamp included.
     public init?(dict: [String: Any]) {
         guard let rawFilters = dict["filters"] as? [[String: Any]] else { return nil }
         let filters = rawFilters.compactMap(EQFilter.init(dict:))
-        guard !filters.isEmpty else { return nil }
+        guard filters.contains(where: \.enabled) else { return nil }
         let preamp = (dict["preampDb"] as? NSNumber)?.doubleValue ?? 0
         self.init(
             source: dict["source"] as? String,

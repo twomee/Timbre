@@ -47,4 +47,13 @@ final class CurveMathTests: XCTestCase {
         XCTAssertEqual(CurveMath.gridFrequencies, [100, 1000, 5000, 10000])
         XCTAssertEqual(CurveMath.gridLabels, ["100", "1k", "5k", "10k"])
     }
+
+    func testZeroSizeAndNonFiniteInputsStayFinite() {
+        XCTAssertEqual(CurveMath.freq(forX: 5, width: 0), 20)
+        XCTAssertEqual(CurveMath.db(forY: 5, height: 0), 0)
+        XCTAssertEqual(CurveMath.x(forFreq: .nan, width: 100), 0)
+        XCTAssertEqual(CurveMath.x(forFreq: 1000, width: 0), 0)
+        XCTAssertEqual(CurveMath.y(forDb: .nan, height: 100), 50)
+        XCTAssertEqual(CurveMath.y(forDb: 3, height: 0), 0)
+    }
 }

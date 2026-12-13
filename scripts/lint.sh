@@ -17,16 +17,18 @@ fi
 
 pre-commit run --all-files
 
-# Swift format/lint. Needs the Swift toolchain (macOS); the Ubuntu lint job has
-# none, so there it is skipped and the macOS `swift` CI job runs the same check.
-if command -v swift >/dev/null; then
+# Swift format/lint. The Ubuntu CI job sets SKIP=swift-format (the macOS `swift`
+# CI job, which pins Xcode, runs the check instead); the Ubuntu image's own
+# toolchain would otherwise run a different swift-format version. Anywhere else
+# it runs, and a missing toolchain is an error.
+if [[ ",${SKIP:-}," == *",swift-format,"* ]]; then
+	echo "swift format: skipped (SKIP=swift-format)" >&2
+elif ! command -v swift >/dev/null; then
+	echo "swift not found: install the Swift toolchain to lint Swift (or set SKIP=swift-format)" >&2
+	exit 1
+else
 	if [[ "${1:-}" == "--fix" ]]; then
 		swift format --in-place --recursive Package.swift TimbreKit
 	fi
 	swift format lint --strict --recursive Package.swift TimbreKit
-elif [[ -n "${CI:-}" ]]; then
-	echo "swift not found: skipping swift format (the swift CI job runs it)" >&2
-else
-	echo "swift not found: install the Swift toolchain to lint Swift" >&2
-	exit 1
 fi

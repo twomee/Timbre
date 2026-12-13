@@ -12,7 +12,9 @@ public enum EngineBridge {
         correction: [EQFilter], correctionPreamp: Double, sound: [EQFilter], autoPreamp: Bool,
         manualPreamp: Double, at freqs: [Double]
     ) -> [Double] {
+        // An empty or all-disabled correction is ignored with its preamp (docs/STORE.md).
         var correctionSet = filterSet(correction)
+        let hasCorrection = correctionSet.count > 0
         correctionSet.preamp_db = correctionPreamp
         let soundSet = filterSet(sound)
 
@@ -27,11 +29,16 @@ public enum EngineBridge {
                 input.target = GEQ_TARGET_AUTO
                 input.process_audiomxd = 1
                 input.process_mediaserverd = 1
-                input.correction = correctionPointer
+                input.correction = hasCorrection ? correctionPointer : nil
                 input.sound = soundPointer
                 _ = geq_profile_resolve(&input, &config)
             }
         }
+
+        // The daemons cap the merged peak + preamp on what they receive; do the same so
+        // what is drawn is what plays. A config that cannot be capped is disabled.
+        _ = geq_config_limit_gain(&config, GEQ_MAX_PEAK_GAIN_DB)
+        guard config.enabled != 0 else { return freqs.map { _ in 0 } }
 
         var chain = geq_chain()
         geq_chain_reset(&chain)

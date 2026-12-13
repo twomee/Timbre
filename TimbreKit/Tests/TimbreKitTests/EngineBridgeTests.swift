@@ -36,17 +36,18 @@ final class EngineBridgeTests: XCTestCase {
     }
 
     func testLayersStack() {
+        let peak3 = EQFilter(type: .peak, freq: 1000, gain: 3, q: 1, enabled: true)
         let both = EngineBridge.responseDb(
-            correction: [peak6], correctionPreamp: 0, sound: [peak6], autoPreamp: false,
+            correction: [peak3], correctionPreamp: 0, sound: [peak3], autoPreamp: false,
             manualPreamp: 0, at: [1000])
-        XCTAssertEqual(both[0], 12.0, accuracy: 0.05)
+        XCTAssertEqual(both[0], 6.0, accuracy: 0.05)
     }
 
     func testManualAndCorrectionPreampAdd() {
         let db = EngineBridge.responseDb(
-            correction: [], correctionPreamp: -2, sound: [], autoPreamp: false, manualPreamp: -3,
-            at: [1000])
-        XCTAssertEqual(db[0], -5.0, accuracy: 0.01)
+            correction: [peak6], correctionPreamp: -2, sound: [], autoPreamp: false,
+            manualPreamp: -3, at: [1000])
+        XCTAssertEqual(db[0], 6.0 - 5.0, accuracy: 0.01)
     }
 
     func testDisabledFiltersIgnored() {
@@ -66,5 +67,27 @@ final class EngineBridgeTests: XCTestCase {
             correction: correction, correctionPreamp: 0, sound: [peak6], autoPreamp: false,
             manualPreamp: 0, at: [1000])
         XCTAssertLessThan(db[0], 6)
+    }
+
+    func testDaemonGainCapAppliesInManualMode() {
+        let big = EQFilter(type: .peak, freq: 1000, gain: 18, q: 1, enabled: true)
+        let db = EngineBridge.responseDb(
+            correction: [], correctionPreamp: 0, sound: [big], autoPreamp: false, manualPreamp: 0,
+            at: [1000])
+        XCTAssertLessThanOrEqual(db[0], 12.0)
+        XCTAssertGreaterThan(db[0], 10.0)
+    }
+
+    func testIneffectiveCorrectionPreampIsIgnored() {
+        var off = peak6
+        off.enabled = false
+        let allDisabled = EngineBridge.responseDb(
+            correction: [off], correctionPreamp: -6, sound: [], autoPreamp: false, manualPreamp: 0,
+            at: [1000])
+        XCTAssertEqual(allDisabled[0], 0, accuracy: 1e-9)
+        let empty = EngineBridge.responseDb(
+            correction: [], correctionPreamp: -6, sound: [], autoPreamp: false, manualPreamp: 0,
+            at: [1000])
+        XCTAssertEqual(empty[0], 0, accuracy: 1e-9)
     }
 }

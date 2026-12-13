@@ -66,6 +66,30 @@ public struct EQFilter: Equatable, Codable {
             enabled: enabled)
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case type, freq, gain, q, enabled
+    }
+
+    /// Decodes like `init?(dict:)`: values are clamped and non-finite numbers are rejected.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let values = try [
+            container.decode(Double.self, forKey: .freq),
+            container.decode(Double.self, forKey: .gain),
+            container.decode(Double.self, forKey: .q),
+        ]
+        guard values.allSatisfy(\.isFinite) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "non-finite filter value"))
+        }
+        self.init(
+            type: try container.decode(FilterType.self, forKey: .type),
+            freq: FilterLimits.clamp(values[0], to: FilterLimits.freq),
+            gain: FilterLimits.clamp(values[1], to: FilterLimits.gain),
+            q: FilterLimits.clamp(values[2], to: FilterLimits.q),
+            enabled: try container.decode(Bool.self, forKey: .enabled))
+    }
+
     public var dict: [String: Any] {
         ["type": type.rawValue, "freq": freq, "gain": gain, "q": q, "enabled": enabled]
     }

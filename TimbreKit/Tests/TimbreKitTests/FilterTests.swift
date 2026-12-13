@@ -71,4 +71,21 @@ final class FilterTests: XCTestCase {
         XCTAssertEqual(minimal.preampDb, 0)
         XCTAssertNil(minimal.fetchedAt)
     }
+
+    func testCorrectionWithNoEnabledFilterIsIgnored() {
+        var off = EQFilter(type: .peak, freq: 1000, gain: 1, q: 1, enabled: true)
+        off.enabled = false
+        XCTAssertNil(Correction(dict: ["preampDb": -6, "filters": [off.dict]]))
+        XCTAssertNil(Correction(dict: ["preampDb": -6, "filters": []]))
+    }
+
+    func testCodableClampsAndRejectsNonFinite() throws {
+        let json = Data(#"{"type":"PK","freq":99999,"gain":50,"q":0.0,"enabled":true}"#.utf8)
+        let f = try JSONDecoder().decode(EQFilter.self, from: json)
+        XCTAssertEqual(f.freq, 20000)
+        XCTAssertEqual(f.gain, 24)
+        XCTAssertEqual(f.q, 0.1)
+        let bad = Data(#"{"type":"PK","freq":"x","gain":0,"q":1,"enabled":true}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(EQFilter.self, from: bad))
+    }
 }

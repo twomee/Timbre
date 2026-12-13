@@ -3,6 +3,11 @@ import Foundation
 public struct ParsedCorrection: Equatable {
     public var preampDb: Double
     public var filters: [EQFilter]
+
+    public init(preampDb: Double, filters: [EQFilter]) {
+        self.preampDb = preampDb
+        self.filters = filters
+    }
 }
 
 public enum ParseError: Error, Equatable {
@@ -60,16 +65,19 @@ public enum ParametricEQParser {
         var freq: Double?
         var gain = 0.0
         var q = FilterLimits.neutralQ
-        var index = stateIndex + 2
-        while index + 1 < tokens.count {
-            let value = Double(tokens[index + 1])
-            switch tokens[index].lowercased() {
-            case "fc": freq = value ?? freq
-            case "gain": gain = value ?? gain
-            case "q": q = value ?? q
-            default: break
+        // A key whose value is missing or unreadable (for example "Gain -2,5") rejects the
+        // line: importing it with a default would silently give a wrong correction.
+        for index in (stateIndex + 2)..<tokens.count {
+            let key = tokens[index].lowercased()
+            guard ["fc", "gain", "q"].contains(key) else { continue }
+            guard index + 1 < tokens.count, let value = Double(tokens[index + 1]) else {
+                return nil
             }
-            index += 1
+            switch key {
+            case "fc": freq = value
+            case "gain": gain = value
+            default: q = value
+            }
         }
         guard let freq, freq.isFinite, gain.isFinite, q.isFinite else { return nil }
         return EQFilter(

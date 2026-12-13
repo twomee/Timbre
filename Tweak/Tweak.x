@@ -4,8 +4,8 @@
  * Injected into (see Timbre.plist):
  *   audiomxd      iOS 17 audio server (owns playback mixing on most builds)
  *   mediaserverd  pre-iOS 17 audio server; on iOS 17 some paths still live here
- *   SpringBoard   republishes saved settings at boot (the daemons are
- *                 sandboxed and cannot read the preferences file themselves)
+ *   SpringBoard   republishes saved settings at boot and on route changes (the
+ *                 daemons are sandboxed and cannot read the prefs file)
  *
  * The hook sits on AudioUnitRender. After the original call returns, ioData
  * holds the rendered PCM for that unit; we filter it in place before the
@@ -37,6 +37,7 @@
 #import "../Shared/geq_stream.h"
 #import "../Shared/geq_wire.h"
 #import "../Shared/TMBPublisher.h"
+#import "TMBRouteWatcher.h"
 
 /* The render path casts AudioBufferList buffers to our mirror type. */
 _Static_assert(sizeof(geq_audio_buffer) == sizeof(AudioBuffer), "AudioBuffer layout");
@@ -498,16 +499,11 @@ static void daemon_init(void)
 		if (gIsAudioDaemon) {
 			daemon_init();
 		} else if ([name isEqualToString:@"SpringBoard"]) {
-			/* notifyd state does not survive a reboot. Off the main
-			 * thread: publishing may wait up to ~2 s for the publish
-			 * lock, and the constructor runs before SpringBoard's UI.
-			 * Early in boot the route may still be empty: that publishes
-			 * the speaker profile until the route watcher (Task 6)
-			 * republishes for the real output. */
-			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-				if (![TMBPublisher publishFromPreferences])
-					os_log_error(gLog, "[SpringBoard] failed to publish settings");
-			});
+			/* notifyd state does not survive a reboot. The watcher
+			 * publishes once at start (off the main thread, unconditionally:
+			 * an empty route publishes the speaker profile) and again on every
+			 * route change. */
+			[TMBRouteWatcher start];
 		}
 	}
 }

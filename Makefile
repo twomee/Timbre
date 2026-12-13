@@ -15,7 +15,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Timbre
 
-Timbre_FILES = Tweak/Tweak.x \
+Timbre_FILES = Tweak/Tweak.x Tweak/TMBRouteWatcher.m \
 	Shared/geq_dsp.c Shared/geq_settings.c Shared/geq_policy.c Shared/geq_stream.c \
 	Shared/geq_chain.c Shared/geq_xfade.c Shared/geq_wire.c Shared/geq_publish.c Shared/geq_config_slot.c Shared/geq_status.c Shared/geq_device.c Shared/geq_profile.c \
 	Shared/TMBPublisher.m Shared/TMBStore.m Shared/TMBOutput.m Shared/TMBOutputs.m

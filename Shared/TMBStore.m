@@ -153,7 +153,7 @@ static void TMBDecodeFilters(NSArray *entries, geq_filter_set *out, NSString *wh
 	}
 	if (bad || truncated)
 		os_log_error(TMBStoreLog(),
-		             "%{public}@: skipped %lu malformed filter(s), dropped %lu over the "
+		             "%{private}@: skipped %lu malformed filter(s), dropped %lu over the "
 		             "%d-filter limit",
 		             what, (unsigned long)bad, (unsigned long)truncated, GEQ_MAX_FILTERS);
 }
@@ -260,7 +260,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	NSDictionary *d = TMBDict(raw);
 	if (raw && !d)
 		os_log_error(TMBStoreLog(),
-		             "profile.%{public}@ is not a dictionary; using defaults", deviceId);
+		             "profile.%{private}@ is not a dictionary; using defaults", deviceId);
 	return d;
 }
 
@@ -299,7 +299,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 			hasCorrection = YES;
 		}
 	} else if (stored[@"correction"]) {
-		os_log_error(TMBStoreLog(), "profile.%{public}@: correction is malformed; ignored",
+		os_log_error(TMBStoreLog(), "profile.%{private}@: correction is malformed; ignored",
 		             deviceId);
 	}
 
@@ -366,7 +366,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 		NSArray *filters = TMBArray(d[@"filters"]);
 		if (!filters) {
 			os_log_error(TMBStoreLog(),
-			             "user preset %{public}@ has no filters list; skipped",
+			             "user preset %{private}@ has no filters list; skipped",
 			             presetId);
 			return NO;
 		}

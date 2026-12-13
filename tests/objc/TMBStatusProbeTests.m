@@ -9,6 +9,7 @@
 
 #include "TMBStatusProbe.h"
 #include "check.h"
+#include "geq_wire.h"
 
 int g_failures, g_checks;
 
@@ -49,6 +50,62 @@ static uint64_t GetState(const char *name)
 
 #define STATUS_MX GEQ_NOTIFY_STATUS_PREFIX "audiomxd"
 #define CPU_MX    GEQ_NOTIFY_CPU_PREFIX "audiomxd"
+
+static void testWireGenerationFromHeader(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	uint16_t g = 0;
+	CHECK([TMBStatusProbe wireGeneration:&g fromHeaderWord:geq_wire_pack_header(&c, 65535)]);
+	CHECK(g == 65535);
+	CHECK([TMBStatusProbe wireGeneration:&g fromHeaderWord:geq_wire_pack_header(&c, 0)]);
+	CHECK(g == 0);                                               /* wrapped */
+	CHECK(![TMBStatusProbe wireGeneration:&g fromHeaderWord:0]); /* never published */
+	CHECK(![TMBStatusProbe wireGeneration:&g
+	                       fromHeaderWord:geq_wire_pack_header(&c, 7) | GEQ_WIRE_HDR_WRITING]);
+}
+
+/* The check reads the header the publisher left in notifyd. */
+static void testCheckReadsWireGeneration(void)
+{
+	/* notifyd forgets a name's state when its last token goes, so hold one
+	 * open as the publisher and the daemons do on a device. */
+	int holder;
+	notify_register_check(GEQ_NOTIFY_V2_HDR, &holder);
+	const uint64_t saved = GetState(GEQ_NOTIFY_V2_HDR);
+	geq_config c;
+	geq_config_default(&c);
+	SetState(GEQ_NOTIFY_V2_HDR, geq_wire_pack_header(&c, 4242));
+	TMBCheckResult *result = [TMBStatusProbe runCheckWithLockPath:LockPath()];
+	CHECK(result.hasWireGeneration && result.wireGeneration == 4242);
+	SetState(GEQ_NOTIFY_V2_HDR, 0);
+	CHECK(![TMBStatusProbe runCheckWithLockPath:LockPath()].hasWireGeneration);
+	SetState(GEQ_NOTIFY_V2_HDR, saved);
+	notify_cancel(holder);
+}
+
+/* +releaseCheckLock frees the lock of a check still in flight. */
+static void testReleaseCheckLockMidCheck(void)
+{
+	NSString *path = LockPath();
+	__block BOOL done = NO;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		[TMBStatusProbe runCheckWithLockPath:path]; /* ~300 ms: nobody answers */
+		done = YES;
+	});
+	usleep(100 * 1000);
+	const int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0); /* held by the check */
+	[TMBStatusProbe releaseCheckLock];
+	CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0); /* released early */
+	if (fd >= 0) {
+		flock(fd, LOCK_UN);
+		close(fd);
+	}
+	while (!done)
+		usleep(10 * 1000);
+	[TMBStatusProbe releaseCheckLock]; /* nothing in flight: no-op */
+}
 
 static void testDaemonNames(void)
 {
@@ -143,6 +200,9 @@ int main(void)
 {
 	@autoreleasepool {
 		RUN(testDaemonNames);
+		RUN(testWireGenerationFromHeader);
+		RUN(testCheckReadsWireGeneration);
+		RUN(testReleaseCheckLockMidCheck);
 		RUN(testSilentDaemonsReadZero);
 		RUN(testReplyIsRead);
 		RUN(testBusyWhileAnotherCheckRuns);

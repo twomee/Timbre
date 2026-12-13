@@ -81,6 +81,15 @@ final class CheckSetupModelTests: XCTestCase {
         XCTAssertEqual(lines.first?.symbol, .warn, "stored off while the daemon processes")
     }
 
+    func testWireGenerationReachesTheAdvice() async {
+        let client = FakeStatusClient()
+        client.results = [.reports([report(nil)], time: 1, wireGeneration: 5)]
+        let model = CheckSetupModel(client: client)
+        await model.run(context: DiagnosticsContext())
+        guard case .done(let lines) = model.state else { return XCTFail("\(model.state)") }
+        XCTAssertEqual(lines.first?.symbol, .warn, "the daemon applied 0, 5 was published")
+    }
+
     func testRunWhileRunningIsIgnored() async {
         let client = FakeStatusClient()
         client.holds = true

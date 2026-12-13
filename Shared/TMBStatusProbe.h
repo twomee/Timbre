@@ -23,6 +23,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL busy;
 /* Empty when busy. */
 @property(nonatomic, readonly, copy) NSArray<TMBDaemonSample *> *samples;
+/* The generation of the config last published (the wire header in notifyd,
+ * read right after the replies), to compare with each daemon's applied
+ * generation. NO when the header is unreadable: never published since boot,
+ * not a valid header, or a publish in progress (WRITING). */
+@property(nonatomic, readonly) BOOL hasWireGeneration;
+@property(nonatomic, readonly) uint16_t wireGeneration;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -40,6 +46,15 @@ NS_ASSUME_NONNULL_BEGIN
  * unguarded (logged): a missing guard must not hide the daemons' answer.
  * Never call it on the main thread. */
 + (TMBCheckResult *)runCheckWithLockPath:(NSString *)lockPath;
+
+/* Releases the check lock of a check in flight in this process, if any (the
+ * check still finishes and closes its file). For an app about to be
+ * suspended mid-check: the other asker must not stay locked out. Any thread. */
++ (void)releaseCheckLock;
+
+/* The published wire generation from a header word (geq_wire_unpack_header).
+ * NO for an invalid header or one with WRITING set. */
++ (BOOL)wireGeneration:(uint16_t *)generation fromHeaderWord:(uint64_t)word;
 
 @end
 

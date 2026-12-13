@@ -6,8 +6,9 @@ public enum StatusCheckResult {
     /// flight: nothing was asked, so its replies were left alone.
     case busy
     /// One report per daemon, read at `time` (seconds on a clock that keeps
-    /// running while the device sleeps).
-    case reports([DaemonReport], time: TimeInterval)
+    /// running while the device sleeps), and the generation of the config
+    /// last published (nil: the wire header could not be read).
+    case reports([DaemonReport], time: TimeInterval, wireGeneration: UInt16? = nil)
 }
 
 /// Asks the audio daemons for their status. The live one is `StatusClient`.
@@ -47,7 +48,9 @@ public final class CheckSetupModel: ObservableObject {
         switch await client.check() {
         case .busy:
             state = .busy
-        case .reports(let reports, let time):
+        case .reports(let reports, let time, let wireGeneration):
+            var context = context
+            context.wireGeneration = wireGeneration
             let baselines = history.record(reports, at: time)
             state = .done(
                 DiagnosticsAdvice.lines(reports: reports, baselines: baselines, context: context))

@@ -28,6 +28,8 @@ public final class StatusClient: StatusChecking {
         let reports = result.samples.map {
             DaemonReport(name: $0.name, statusWord: $0.statusWord, cpuWord: $0.cpuWord)
         }
-        return .reports(reports, time: result.samples.first?.uptime ?? 0)
+        return .reports(
+            reports, time: result.samples.first?.uptime ?? 0,
+            wireGeneration: result.hasWireGeneration ? result.wireGeneration : nil)
     }
 }

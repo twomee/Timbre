@@ -3,6 +3,7 @@
 #import <errno.h>
 #import <fcntl.h>
 #import <notify.h>
+#import <os/lock.h>
 #import <os/log.h>
 #import <sys/file.h>
 #import <time.h>
@@ -10,6 +11,7 @@
 
 #include "geq_cpu.h"
 #include "geq_status.h"
+#include "geq_wire.h"
 
 static os_log_t ProbeLog(void)
 {
@@ -23,6 +25,8 @@ static os_log_t ProbeLog(void)
 
 @interface TMBCheckResult ()
 - (instancetype)initWithBusy:(BOOL)busy samples:(NSArray<TMBDaemonSample *> *)samples;
+@property(nonatomic, readwrite) BOOL hasWireGeneration;
+@property(nonatomic, readwrite) uint16_t wireGeneration;
 @end
 
 @implementation TMBCheckResult
@@ -155,6 +159,34 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	return samples;
 }
 
+/* The fd of the check in flight (-1: none), so +releaseCheckLock can unlock
+ * it from another thread. Guarded by sHeldLock. */
+static os_unfair_lock sHeldLock = OS_UNFAIR_LOCK_INIT;
+static int sHeldFd = -1;
+
+static void SetHeldFd(int fd)
+{
+	os_unfair_lock_lock(&sHeldLock);
+	sHeldFd = fd;
+	os_unfair_lock_unlock(&sHeldLock);
+}
+
+/* The wire header as the publisher left it, read once (one atomic word). */
+static void ReadWireGeneration(TMBCheckResult *result)
+{
+	static int token;
+	static BOOL ready;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		ready = notify_register_check(GEQ_NOTIFY_V2_HDR, &token) == NOTIFY_STATUS_OK;
+	});
+	uint16_t generation = 0;
+	if ([TMBStatusProbe wireGeneration:&generation fromHeaderWord:ReadState(token, ready)]) {
+		result.hasWireGeneration = YES;
+		result.wireGeneration = generation;
+	}
+}
+
 @implementation TMBStatusProbe
 
 + (NSArray<NSString *> *)daemonNames
@@ -174,15 +206,40 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 		if (err == EWOULDBLOCK)
 			return [[TMBCheckResult alloc] initWithBusy:YES samples:@[]];
 		os_log_error(ProbeLog(), "check: flock failed (errno %d); checking unguarded", err);
-		NSArray<TMBDaemonSample *> *samples = CollectSamples();
-		return [[TMBCheckResult alloc] initWithBusy:NO samples:samples];
+		return [self collectedResult];
 	}
-	NSArray<TMBDaemonSample *> *samples = CollectSamples();
+	if (fd >= 0) SetHeldFd(fd);
+	TMBCheckResult *result = [self collectedResult];
 	if (fd >= 0) {
+		SetHeldFd(-1);
 		flock(fd, LOCK_UN);
 		close(fd);
 	}
-	return [[TMBCheckResult alloc] initWithBusy:NO samples:samples];
+	return result;
+}
+
++ (TMBCheckResult *)collectedResult
+{
+	TMBCheckResult *result = [[TMBCheckResult alloc] initWithBusy:NO samples:CollectSamples()];
+	ReadWireGeneration(result);
+	return result;
+}
+
++ (void)releaseCheckLock
+{
+	os_unfair_lock_lock(&sHeldLock);
+	if (sHeldFd >= 0) flock(sHeldFd, LOCK_UN);
+	os_unfair_lock_unlock(&sHeldLock);
+}
+
++ (BOOL)wireGeneration:(uint16_t *)generation fromHeaderWord:(uint64_t)word
+{
+	geq_config config;
+	uint16_t value = 0;
+	if (!geq_wire_unpack_header(word, &config, &value)) return NO;
+	if (word & GEQ_WIRE_HDR_WRITING) return NO; /* a publish is in progress */
+	if (generation) *generation = value;
+	return YES;
 }
 
 + (void)checkWithCompletion:(void (^)(TMBCheckResult *result))completion

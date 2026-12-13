@@ -29,15 +29,19 @@ public struct DiagnosticsContext: Equatable {
     public var outputOn: Bool
     public var outputName: String
     public var daemonsOff: Set<String>
+    /// The generation of the config last published (the wire header), read
+    /// by the check; nil when it could not be read.
+    public var wireGeneration: UInt16?
 
     public init(
         masterOn: Bool = true, outputOn: Bool = true, outputName: String = "this output",
-        daemonsOff: Set<String> = []
+        daemonsOff: Set<String> = [], wireGeneration: UInt16? = nil
     ) {
         self.masterOn = masterOn
         self.outputOn = outputOn
         self.outputName = outputName
         self.daemonsOff = daemonsOff
+        self.wireGeneration = wireGeneration
     }
 
     var eqOn: Bool { masterOn && outputOn }
@@ -108,18 +112,29 @@ public enum DiagnosticsAdvice {
             return AdviceLine(symbol: .warn, text: "\(name) can't read Timbre's settings: respring")
         }
         let processing = status.active != 0 && isRecent(status.last_render)
-        if !context.eqOn {
-            if processing {
-                // Stored off, still equalizing: the change never reached it.
-                return AdviceLine(
-                    symbol: .warn,
-                    text: "\(name) is still processing the previous settings; "
-                        + "your last change wasn't applied")
+        let stillPrevious = AdviceLine(
+            symbol: .warn,
+            text: "\(name) is still processing the previous settings; "
+                + "your last change wasn't applied")
+        let switchOff =
+            context.masterOn
+            ? "the EQ for \(context.outputName) is off" : "the master switch is off"
+        if status.active != 0, let published = context.wireGeneration {
+            // Exact: the daemon's applied generation against the one published
+            // (uint16, wraps; only equality matters).
+            if status.generation != published { return stillPrevious }
+            if !context.eqOn {
+                // Applied, and off on purpose: a recent render is the fade-out.
+                return AdviceLine(symbol: .info, text: "\(notProcessing): \(switchOff)")
             }
-            let which =
-                context.masterOn
-                ? "the EQ for \(context.outputName) is off" : "the master switch is off"
-            return AdviceLine(symbol: .warn, text: "\(notProcessing): \(which)")
+        } else if !context.eqOn {
+            // The header could not be read (never published since boot, or a
+            // publish in progress): fall back to timing. A render in the last
+            // 10 s with the switch stored off means the change didn't land,
+            // though up to 10 s after a successful "off" the fade-out still
+            // counts as recent.
+            if processing { return stillPrevious }
+            return AdviceLine(symbol: .warn, text: "\(notProcessing): \(switchOff)")
         }
         if status.active == 0 {
             return AdviceLine(

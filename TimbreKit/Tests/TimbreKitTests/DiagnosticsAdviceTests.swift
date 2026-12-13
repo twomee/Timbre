@@ -6,7 +6,7 @@ import XCTest
 final class DiagnosticsAdviceTests: XCTestCase {
     private func status(
         active: Bool = true, mixers: Int = 0, outputs: Int = 0, tokensOk: Bool = true,
-        listening: Bool = true, age: geq_age = GEQ_AGE_UNDER_1S
+        listening: Bool = true, age: geq_age = GEQ_AGE_UNDER_1S, generation: UInt16 = 0
     ) -> geq_status {
         var s = geq_status()
         s.loaded = 1
@@ -16,6 +16,7 @@ final class DiagnosticsAdviceTests: XCTestCase {
         s.tokens_ok = tokensOk ? 1 : 0
         s.listening = listening ? 1 : 0
         s.last_render = age
+        s.generation = generation
         return s
     }
 
@@ -58,12 +59,13 @@ final class DiagnosticsAdviceTests: XCTestCase {
     func testInactiveBecauseProfileOff() {
         let lines = DiagnosticsAdvice.lines(
             reports: [DaemonReport(name: "audiomxd", status: status(active: false), cpu: nil)],
-            previous: nil, elapsed: nil, context: DiagnosticsContext(outputOn: false))
+            previous: nil, elapsed: nil,
+            context: DiagnosticsContext(outputOn: false, outputName: "AirPods"))
         XCTAssertEqual(
             lines.first,
             AdviceLine(
                 symbol: .warn,
-                text: "audiomxd answered but isn't processing: the EQ for this output is off"))
+                text: "audiomxd answered but isn't processing: the EQ for AirPods is off"))
     }
 
     func testCpuShareLine() {
@@ -201,6 +203,80 @@ final class DiagnosticsAdviceTests: XCTestCase {
             AdviceLine(
                 symbol: .warn,
                 text: "audiomxd answered but isn't processing: the master switch is off"))
+    }
+
+    // MARK: - Fix round 2: the published generation decides "applied"
+
+    private func line(
+        daemon: UInt16, wire: UInt16?, age: geq_age = GEQ_AGE_UNDER_1S, masterOn: Bool = true,
+        outputOn: Bool = true
+    ) -> AdviceLine? {
+        DiagnosticsAdvice.lines(
+            reports: [
+                DaemonReport(
+                    name: "audiomxd", status: status(mixers: 2, age: age, generation: daemon),
+                    cpu: nil)
+            ], previous: nil, elapsed: nil,
+            context: DiagnosticsContext(
+                masterOn: masterOn, outputOn: outputOn, outputName: "AirPods",
+                wireGeneration: wire)
+        ).first
+    }
+
+    func testGenerationBehindIsNotApplied() {
+        XCTAssertEqual(line(daemon: 6, wire: 7), AdviceLine(symbol: .warn, text: stillProcessing))
+        XCTAssertEqual(
+            line(daemon: 6, wire: 7, age: GEQ_AGE_OLDER, outputOn: false),
+            AdviceLine(symbol: .warn, text: stillProcessing), "whatever last_render says")
+    }
+
+    func testGenerationAppliedAndOffNamesTheSwitch() {
+        // Right after a successful "off": the fade-out still counts as recent.
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, outputOn: false),
+            AdviceLine(
+                symbol: .info,
+                text: "audiomxd answered but isn't processing: the EQ for AirPods is off"))
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, age: GEQ_AGE_UNDER_10S, masterOn: false),
+            AdviceLine(
+                symbol: .info,
+                text: "audiomxd answered but isn't processing: the master switch is off"))
+    }
+
+    func testGenerationAppliedAndOnUsesTheAge() {
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7),
+            AdviceLine(symbol: .ok, text: "audiomxd is processing through 2 mixers ✓"))
+        XCTAssertEqual(
+            line(daemon: 7, wire: 7, age: GEQ_AGE_OLDER), AdviceLine(symbol: .info, text: ready))
+    }
+
+    func testWrappedGeneration() {
+        XCTAssertEqual(
+            line(daemon: 65535, wire: 0), AdviceLine(symbol: .warn, text: stillProcessing))
+        XCTAssertEqual(line(daemon: 65535, wire: 65535, outputOn: false)?.symbol, .info)
+    }
+
+    func testUnreadableHeaderFallsBackToTheAge() {
+        XCTAssertEqual(
+            line(daemon: 3, wire: nil, outputOn: false),
+            AdviceLine(symbol: .warn, text: stillProcessing))
+        XCTAssertEqual(line(daemon: 3, wire: nil)?.symbol, .ok)
+    }
+
+    func testInactiveDaemonIgnoresTheGeneration() {
+        let lines = DiagnosticsAdvice.lines(
+            reports: [
+                DaemonReport(
+                    name: "audiomxd", status: status(active: false, generation: 1), cpu: nil)
+            ], previous: nil, elapsed: nil,
+            context: DiagnosticsContext(outputOn: false, outputName: "AirPods", wireGeneration: 9))
+        XCTAssertEqual(
+            lines.first,
+            AdviceLine(
+                symbol: .warn,
+                text: "audiomxd answered but isn't processing: the EQ for AirPods is off"))
     }
 
     func testMasterOffButDaemonStillProcessing() {

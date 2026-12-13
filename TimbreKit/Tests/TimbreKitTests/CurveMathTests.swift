@@ -119,4 +119,21 @@ final class CurveMathTests: XCTestCase {
         XCTAssertNil(
             CurveMath.filterIndex(at: CGPoint(x: 300, y: 190), filters: filters, in: size))
     }
+
+    func testPassFiltersSitOnTheZeroLineAndDragOnlySideways() {
+        let lowPass = EQFilter(type: .lowPass, freq: 1000, gain: 5, q: 0.7)
+        XCTAssertEqual(CurveMath.drawnGain(of: lowPass), 0)
+        XCTAssertEqual(CurveMath.drawnGain(of: EQFilter(type: .peak, freq: 1, gain: 5, q: 1)), 5)
+        let origin = CurveMath.point(freq: 1000, gain: 0, in: size)
+        let moved = CurveMath.dragged(
+            lowPass, from: origin, by: CGSize(width: 32, height: -50), in: size)
+        XCTAssertEqual(moved.gain, 5, "the stored gain is left alone")
+        XCTAssertEqual(moved.freq, 1000 * pow(1000, 0.1), accuracy: 1e-6)
+        let peak = EQFilter(type: .peak, freq: 1000, gain: 0, q: 1)
+        XCTAssertEqual(
+            CurveMath.dragged(peak, from: origin, by: CGSize(width: 0, height: -25), in: size)
+                .gain, 6, accuracy: 1e-9)
+        let filters = [lowPass]
+        XCTAssertEqual(CurveMath.filterIndex(at: origin, filters: filters, in: size), 0)
+    }
 }

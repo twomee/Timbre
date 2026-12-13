@@ -31,7 +31,27 @@ struct TimbreApp: App {
     private static func makeModel() -> AppModel {
         let timing = MainQueueTiming()
         return AppModel(
-            store: TMBStoreAdapter(), publisher: TMBPublisherAdapter(),
+            store: TMBStoreAdapter(), publisher: makePublisher(),
             outputs: TMBOutputsAdapter(), clock: timing, scheduler: timing)
     }
+
+    private static func makePublisher() -> Publishing {
+        #if TIMBRE_SIM_DEBUG
+            // Simulator builds only (-D TIMBRE_SIM_DEBUG, never set by the Theos
+            // build): the Simulator has no publish lock path, so every publish
+            // fails. -alwaysPublishOK swaps in a publisher that succeeds.
+            if ProcessInfo.processInfo.arguments.contains("-alwaysPublishOK") {
+                return AlwaysSucceedingPublisher()
+            }
+        #endif
+        return TMBPublisherAdapter()
+    }
 }
+
+#if TIMBRE_SIM_DEBUG
+    private final class AlwaysSucceedingPublisher: Publishing {
+        func publishCurrentOutput(completion: @escaping (Bool) -> Void) {
+            DispatchQueue.main.async { completion(true) }
+        }
+    }
+#endif

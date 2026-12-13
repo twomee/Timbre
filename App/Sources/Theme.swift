@@ -6,6 +6,8 @@ enum Theme {
     static let secondaryAccent = Color(rgb: 0xB9B0FF)
     static let backgroundCenter = Color(rgb: 0x1D1B3A)
     static let backgroundEdge = Color(rgb: 0x0B0B14)
+    /// Failures (a save or publish that didn't work), as opposed to refusals in the accent.
+    static let warning = Color(rgb: 0xFFB454)
 
     static let cardFill = Color.white.opacity(0.06)
     static let cardCornerRadius: CGFloat = 16

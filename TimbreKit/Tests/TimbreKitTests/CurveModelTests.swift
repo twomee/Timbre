@@ -66,7 +66,20 @@ final class LatestWinsCoalescerTests: XCTestCase {
         XCTAssertEqual(executor.background.count, 1, "one computation at a time")
         executor.runAll()
         XCTAssertEqual(computed, [1, 3], "2 was replaced by 3 before it started")
-        XCTAssertEqual(delivered, [30], "1 finished after 3 was asked for: stale, dropped")
+        XCTAssertEqual(delivered, [10, 30], "every finished result is shown, in order")
+    }
+
+    func testComputeSlowerThanRequestsStillUpdatesEveryRound() {
+        // A request arrives during every computation, as in a drag on a slow phone.
+        coalescer.submit(0)
+        for round in 1...5 {
+            coalescer.submit(round)
+            executor.runNextBackground()
+            executor.drainMain()
+            XCTAssertEqual(delivered.count, round, "the curve moves on every computation")
+        }
+        executor.runAll()
+        XCTAssertEqual(delivered.last, 50, "and ends on the latest request")
     }
 
     func testIdleRequestsEachDeliver() {
@@ -83,7 +96,7 @@ final class LatestWinsCoalescerTests: XCTestCase {
         coalescer.submit(2)  // arrives before the delivery runs
         executor.runAll()
         XCTAssertEqual(computed, [1, 2])
-        XCTAssertEqual(delivered, [20])
+        XCTAssertEqual(delivered, [10, 20])
     }
 }
 
@@ -159,5 +172,21 @@ final class CurveModelTests: XCTestCase {
         executor.runAll()
         XCTAssertEqual(shapes.count, 4)
         XCTAssertNil(model.correctionOnly, "no correction, no curve to compute")
+    }
+
+    func testCorrectionCurveFollowsTheLatestCorrectionWhileComputing() {
+        let executor = ManualExecutor()
+        let model = CurveModel(executor: executor)
+        let c1 = [EQFilter(type: .peak, freq: 1000, gain: -3, q: 1)]
+        let c2 = [EQFilter(type: .peak, freq: 1000, gain: 6, q: 1)]
+        model.update(correction: c1, sound: [])
+        executor.runAll()
+        let c1Curve = model.correctionOnly
+
+        model.update(correction: c2, sound: [])  // runs
+        model.update(correction: c1, sound: [peak6])  // waits, back to the shown correction
+        executor.runAll()
+
+        XCTAssertEqual(model.correctionOnly, c1Curve)
     }
 }

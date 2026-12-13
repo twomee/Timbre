@@ -96,11 +96,36 @@ public struct CurveMath {
         return old > 0 ? new <= 0 : new >= 0
     }
 
+    /// The gain a filter's dot is drawn at. Low- and high-pass filters have no
+    /// gain (the engine ignores it), so their dots sit on the 0 dB line.
+    public static func drawnGain(of filter: EQFilter) -> Double {
+        isPass(filter.type) ? 0 : filter.gain
+    }
+
+    private static func isPass(_ type: FilterType) -> Bool {
+        type == .lowPass || type == .highPass
+    }
+
+    /// Where `filter`'s dot is drawn.
+    public static func point(of filter: EQFilter, in size: CGSize) -> CGPoint {
+        point(freq: filter.freq, gain: drawnGain(of: filter), in: size)
+    }
+
+    /// A drag of `filter` whose dot was at `origin`. A pass filter moves only
+    /// sideways: its stored gain is kept.
+    public static func dragged(
+        _ filter: EQFilter, from origin: CGPoint, by translation: CGSize, in size: CGSize
+    ) -> CurveValue {
+        var value = dragged(from: origin, by: translation, in: size)
+        if isPass(filter.type) { value.gain = filter.gain }
+        return value
+    }
+
     /// The filter whose dot is nearest to `location`, within `hitRadius`.
     public static func filterIndex(at location: CGPoint, filters: [EQFilter], in size: CGSize)
         -> Int?
     {
-        let points = filters.map { point(freq: $0.freq, gain: $0.gain, in: size) }
+        let points = filters.map { point(of: $0, in: size) }
         return nearestPoint(to: location, points: points, maxDistance: hitRadius)
     }
 }

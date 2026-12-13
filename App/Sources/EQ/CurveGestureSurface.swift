@@ -7,7 +7,8 @@ import UIKit
 /// UIKit pan can decline to start off a point, leaving the touch to others.
 ///
 /// - Drag a point: ↕ gain, ↔ frequency (`.began`, `.changed`..., `.ended`).
-/// - Pinch: the selected point's Q (`.began`, `.changed`..., `.ended`).
+/// - Pinch anywhere on the curve: the selected point's Q (`.began`,
+///   `.changed`..., `.ended`); nothing without a selected point.
 /// - Tap: select the point under the finger, or clear the selection.
 /// - Double-tap off a point: add a PK filter there.
 /// - Long-press a point: select it and open its menu (`showMenu`).
@@ -42,11 +43,9 @@ struct CurveGestureSurface: UIViewRepresentable {
         private let haptics = UISelectionFeedbackGenerator()
         private let pan = UIPanGestureRecognizer()
         private let pinch = UIPinchGestureRecognizer()
-        /// Where the current touch went down: what a pan grabs.
-        private var touchDown: CGPoint = .zero
-
-        /// The point being dragged: its index, where its dot was, and the last value sent.
-        private var drag: (index: Int, origin: CGPoint, last: CurveValue)?
+        /// The point being dragged: its index, the filter and its dot at the
+        /// start, and the last value sent.
+        private var drag: (index: Int, filter: EQFilter, origin: CGPoint, last: CurveValue)?
         /// The point being pinched: its index, its Q at the start and the last Q sent.
         private var pinchState: (index: Int, startQ: Double, last: Double)?
 
@@ -84,15 +83,26 @@ struct CurveGestureSurface: UIViewRepresentable {
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch)
             -> Bool
         {
-            if recognizer === pan { touchDown = touch.location(in: recognizer.view) }
+            if recognizer === pan { haptics.prepare() }  // the grab tick is then on time
             return true
         }
 
-        /// A pan starts only on a point; a pinch only with a point selected.
+        /// A pan starts only with one finger, on a point (two fingers are a
+        /// pinch); a pinch only with a point selected.
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            if recognizer === pan { return hitIndex(at: touchDown) != nil }
+            if recognizer === pan {
+                return pan.numberOfTouches <= 1 && hitIndex(at: panStart()) != nil
+            }
             if recognizer === pinch { return model?.selectedFilter != nil }
             return true
+        }
+
+        /// Where the pan's finger went down: its location less its translation.
+        /// Derived from the pan alone, so another finger can't move it.
+        private func panStart() -> CGPoint {
+            let location = pan.location(in: pan.view)
+            let translation = pan.translation(in: pan.view)
+            return CGPoint(x: location.x - translation.x, y: location.y - translation.y)
         }
 
         // MARK: Actions
@@ -101,20 +111,18 @@ struct CurveGestureSurface: UIViewRepresentable {
             guard let model else { return }
             switch recognizer.state {
             case .began:
-                guard let index = hitIndex(at: touchDown) else { return }
+                guard let index = hitIndex(at: panStart()) else { return }
                 let filter = model.selectedLayerFilters[index]
                 select(index)
                 let start = CurveValue(freq: filter.freq, gain: filter.gain)
-                drag = (
-                    index, CurveMath.point(freq: filter.freq, gain: filter.gain, in: size), start
-                )
+                drag = (index, filter, CurveMath.point(of: filter, in: size), start)
                 model.movePoint(index, freq: start.freq, gain: start.gain, phase: .began)
             case .changed:
                 guard let current = drag else { return }
-                let location = recognizer.location(in: recognizer.view)
-                let translation = CGSize(
-                    width: location.x - touchDown.x, height: location.y - touchDown.y)
-                let value = CurveMath.dragged(from: current.origin, by: translation, in: size)
+                let moved = recognizer.translation(in: recognizer.view)
+                let value = CurveMath.dragged(
+                    current.filter, from: current.origin,
+                    by: CGSize(width: moved.x, height: moved.y), in: size)
                 if CurveMath.crossesZero(from: current.last.gain, to: value.gain) {
                     haptics.selectionChanged()
                 }

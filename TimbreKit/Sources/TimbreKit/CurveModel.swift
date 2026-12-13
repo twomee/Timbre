@@ -24,20 +24,23 @@ public final class CurveModel: ObservableObject {
     private struct Request: Equatable {
         var correction: [EQFilter]
         var sound: [EQFilter]
-        /// False when `correctionOnly` already shows this correction.
-        var needsCorrectionCurve: Bool
     }
 
     private struct Curves {
         var combined: [Double]
-        /// Nil when not recomputed: the shown one stays.
         var correction: [Double]?
-        var correctionInput: [EQFilter]
     }
 
-    private var lastLayers: (correction: [EQFilter], sound: [EQFilter])?
-    /// The correction `correctionOnly` was drawn from.
-    private var shownCorrection: [EQFilter] = []
+    /// The last correction curve computed, reused while the correction is
+    /// unchanged (a Sound drag then costs one curve, not two). Touched only by
+    /// the compute closure, which the coalescer never runs twice at once, and
+    /// each run starts after the previous one was handed back on main.
+    private final class CorrectionCache: @unchecked Sendable {
+        var input: [EQFilter]?
+        var curve: [Double]?
+    }
+
+    private var lastRequest: Request?
     private var coalescer: LatestWinsCoalescer<Request, Curves>!
 
     public init(
@@ -46,39 +49,31 @@ public final class CurveModel: ObservableObject {
     ) {
         combined = Array(repeating: 0, count: Self.pointCount)
         let freqs = self.freqs
+        let cache = CorrectionCache()
         coalescer = LatestWinsCoalescer(
             executor: executor,
             compute: { @Sendable request in
                 let combined = shape(request.correction, request.sound, freqs)
-                let correction =
-                    request.needsCorrectionCurve ? shape(request.correction, [], freqs) : nil
-                return Curves(
-                    combined: combined, correction: correction,
-                    correctionInput: request.correction)
+                guard request.correction.contains(where: \.enabled) else {
+                    return Curves(combined: combined, correction: nil)
+                }
+                if cache.input != request.correction {
+                    cache.curve = shape(request.correction, [], freqs)
+                    cache.input = request.correction
+                }
+                return Curves(combined: combined, correction: cache.curve)
             },
-            deliver: { [weak self] curves in self?.show(curves) })
+            deliver: { [weak self] curves in
+                self?.combined = curves.combined
+                self?.correctionOnly = curves.correction
+            })
     }
 
     /// Asks for both curves of these layers. The same layers as the last call are not recomputed.
     public func update(correction: [EQFilter], sound: [EQFilter]) {
-        if let last = lastLayers, last.correction == correction, last.sound == sound { return }
-        lastLayers = (correction, sound)
-        let hasCorrection = correction.contains(where: \.enabled)
-        coalescer.submit(
-            Request(
-                correction: correction, sound: sound,
-                needsCorrectionCurve: hasCorrection && correction != shownCorrection))
-    }
-
-    /// Only the latest request is delivered, so nothing else changed what is
-    /// shown since it was submitted: a correction curve it skipped is current.
-    private func show(_ curves: Curves) {
-        combined = curves.combined
-        if !curves.correctionInput.contains(where: \.enabled) {
-            correctionOnly = nil
-        } else if let correction = curves.correction {
-            correctionOnly = correction
-        }
-        shownCorrection = curves.correctionInput
+        let request = Request(correction: correction, sound: sound)
+        guard request != lastRequest else { return }
+        lastRequest = request
+        coalescer.submit(request)
     }
 }

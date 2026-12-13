@@ -24,7 +24,7 @@ struct SoundChipsRow: View {
             }
         }
         .sheet(isPresented: $naming) {
-            PresetNameSheet { name in model.saveSoundAs(name: name) }
+            PresetNameSheet(model: model)
         }
     }
 
@@ -56,18 +56,26 @@ private struct Chip: View {
     }
 }
 
-/// Asks for the new preset's name. A sheet, because a text field in an alert is iOS 16+.
+/// Asks for the new preset's name. A sheet, because a text field in an alert
+/// is iOS 16+. A refusal is shown in the sheet, which stays open.
 private struct PresetNameSheet: View {
-    let save: (String) -> Void
+    @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var error: String?
 
     var body: some View {
         NavigationView {
             Form {
-                TextField("Name", text: $name)
-                    .submitLabel(.done)
-                    .onSubmit(commit)
+                Section {
+                    TextField("Name", text: $name)
+                        .submitLabel(.done)
+                        .onSubmit(commit)
+                } footer: {
+                    if let error {
+                        Text(error).foregroundColor(Theme.warning)
+                    }
+                }
             }
             .navigationTitle("Save Sound as")
             .navigationBarTitleDisplayMode(.inline)
@@ -76,16 +84,23 @@ private struct PresetNameSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: commit)
+                    Button("Save", action: commit).disabled(isBlank)
                 }
             }
         }
         .preferredColorScheme(.dark)
     }
 
-    /// The model checks the name and says why it refused one.
+    private var isBlank: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The model checks the name and the Sound; its reason stays in the sheet.
     private func commit() {
-        dismiss()
-        save(name)
+        guard !isBlank else { return }
+        if model.saveSoundAs(name: name) {
+            dismiss()
+        } else {
+            error = model.alert
+            model.alert = nil  // shown here, not also behind the sheet
+        }
     }
 }

@@ -12,6 +12,10 @@ public typealias PresetInfo = Preset
 /// Every edit is written to the store first and read back (the store clamps),
 /// then published through `PublishThrottle`. An edit that would take
 /// Correction + Sound past 24 filters is refused with `alert` and writes nothing.
+///
+/// `alert` is a non-modal status: the EQ screen shows it as a line, never a
+/// dialog, so it can never interrupt a gesture. The next successful action
+/// clears it (during a live gesture, at its end, so the line doesn't flicker).
 @MainActor
 public final class AppModel: ObservableObject {
     public static let customPresetName = "Custom"
@@ -28,6 +32,9 @@ public final class AppModel: ObservableObject {
         static let deleteFailed = "Couldn't delete the preset."
         static let correctionUnusable = "The correction has no usable filters."
         static let publishFailed = "Couldn't apply the change. Try \"Check my setup\" in Settings."
+        static let failures: Set<String> = [
+            saveFailed, presetSaveFailed, renameFailed, deleteFailed, publishFailed,
+        ]
     }
 
     @Published public private(set) var output: OutputInfo
@@ -47,7 +54,21 @@ public final class AppModel: ObservableObject {
     /// Built-ins, then user presets in stored order.
     @Published public private(set) var presets: [PresetInfo] = []
     @Published public private(set) var rememberedOutputs: [RememberedOutput] = []
+    /// What went wrong last; nil once an action succeeds or the user dismisses it.
     @Published public var alert: String?
+
+    /// How `alert` is shown: a refusal (the budget, a missing name) or a failure.
+    public enum AlertKind: Equatable {
+        /// The change was not allowed; nothing is broken.
+        case refusal
+        /// Saving or applying failed.
+        case failure
+    }
+
+    public var alertKind: AlertKind? {
+        guard let alert else { return nil }
+        return Message.failures.contains(alert) ? .failure : .refusal
+    }
 
     private let store: SettingsStoring
     private let publisher: Publishing
@@ -128,11 +149,11 @@ public final class AppModel: ObservableObject {
 
     /// A Custom preset that is gone is still "Custom" (it is re-created on the
     /// next edit); any other unknown id plays flat and says so.
+    /// Looks in `presets` first (already read), and reads the stored presets
+    /// only for one hidden from the list, so a drag frame does no extra reads.
     private func presetName(_ id: String) -> String {
-        if let preset = (store.builtinPresets() + store.userPresets()).first(where: { $0.id == id })
-        {
-            return preset.name
-        }
+        if let preset = presets.first(where: { $0.id == id }) { return preset.name }
+        if let preset = store.userPresets().first(where: { $0.id == id }) { return preset.name }
         return id.hasPrefix(Self.customPrefix) ? Self.customPresetName : Self.missingPresetName
     }
 
@@ -162,7 +183,7 @@ public final class AppModel: ObservableObject {
     public func toggleEnabled() {
         store.setProfileEnabled(!enabled, deviceId: output.deviceId, kind: output.kind)
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     public func selectSound(_ id: String) {
@@ -177,28 +198,31 @@ public final class AppModel: ObservableObject {
         store.setSoundPresetId(id, deviceId: output.deviceId, kind: output.kind)
         if selectedLayer == .sound { selectedFilterIndex = nil }
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     // MARK: - Presets
 
-    public func saveSoundAs(name: String) {
+    /// True when the preset was saved; otherwise `alert` says why.
+    @discardableResult
+    public func saveSoundAs(name: String) -> Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             alert = Message.presetNameNeeded
-            return
+            return false
         }
         guard !soundFilters.isEmpty else {
             alert = Message.presetEmpty
-            return
+            return false
         }
         guard let id = store.addUserPreset(name: name, filters: soundFilters) else {
             alert = Message.presetSaveFailed
-            return
+            return false
         }
         store.setSoundPresetId(id, deviceId: output.deviceId, kind: output.kind)
         refreshPresets()
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
+        return true
     }
 
     public func renamePreset(_ id: String, to name: String) {
@@ -208,7 +232,7 @@ public final class AppModel: ObservableObject {
         }
         refreshPresets()
         refreshProfile()  // the current Sound's name
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     /// Profiles that used the preset fall back to the new-device default.
@@ -219,7 +243,7 @@ public final class AppModel: ObservableObject {
         }
         refreshPresets()
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     // MARK: - Points (the selected layer)
@@ -295,7 +319,7 @@ public final class AppModel: ObservableObject {
             return false
         }
         refreshProfile()
-        throttle.request(phase)
+        succeeded(phase)
         return true
     }
 
@@ -363,7 +387,7 @@ public final class AppModel: ObservableObject {
         }
         if selectedLayer == .correction { selectedFilterIndex = nil }
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     public func clearCorrection() {
@@ -373,7 +397,7 @@ public final class AppModel: ObservableObject {
         }
         if selectedLayer == .correction { selectedFilterIndex = nil }
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     // MARK: - Outputs
@@ -383,10 +407,17 @@ public final class AppModel: ObservableObject {
         store.forget(deviceId: deviceId)
         rememberedOutputs = store.rememberedOutputs()
         refreshProfile()
-        throttle.request(.ended)
+        succeeded(.ended)
     }
 
     // MARK: - Publishing
+
+    /// After a successful write: clears the status (at a gesture's end, not
+    /// mid-gesture, so a repeated publish failure doesn't flicker) and publishes.
+    private func succeeded(_ phase: GesturePhase) {
+        if phase == .ended { alert = nil }
+        throttle.request(phase)
+    }
 
     /// Asks for the current route's profile to be published. The publisher
     /// reads the route and the store when it runs, so the latest stored value

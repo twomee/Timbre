@@ -12,8 +12,12 @@ public protocol WorkExecutor {
 ///
 /// - one computation runs at a time, so work never piles up behind a slow one;
 /// - a request made while one runs waits, and a newer request replaces it;
-/// - a result whose request is no longer the latest is dropped, so an old
-///   curve never replaces a newer one; the latest request runs next.
+/// - every finished result is delivered, even when a newer request is
+///   waiting, so a computation slower than the requests can never freeze
+///   what is shown; the latest request runs next, so the last delivery is
+///   always the latest request's;
+/// - a result older than one already delivered is dropped (it cannot happen
+///   with one computation at a time; it guards the ordering).
 ///
 /// Call `submit` on the main thread; `deliver` is called there too. All state
 /// is touched only on the main thread, so no lock is needed.
@@ -22,6 +26,7 @@ public final class LatestWinsCoalescer<Request, Result> {
     private let compute: @Sendable (Request) -> Result
     private let deliver: (Result) -> Void
     private var latest = 0
+    private var lastDelivered = 0
     private var isRunning = false
     private var waiting: (request: Request, number: Int)?
 
@@ -54,7 +59,10 @@ public final class LatestWinsCoalescer<Request, Result> {
 
     private func finish(_ result: Result, number: Int) {
         isRunning = false
-        if number == latest { deliver(result) }
+        if number > lastDelivered {
+            lastDelivered = number
+            deliver(result)
+        }
         if let next = waiting {
             waiting = nil
             start(next.request, number: next.number)

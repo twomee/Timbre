@@ -746,4 +746,56 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selectedLayerFilters.count, 4)
         XCTAssertEqual(model.budgetTotal, 5, "a 0 dB peak is free")
     }
+
+    // MARK: - Fix round 1: the non-modal status line
+
+    func testStatusKindSeparatesRefusalsFromFailures() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(20)))
+        let model = makeModel()
+        XCTAssertNil(model.alertKind)
+
+        model.selectSound("builtin.bass-boost")  // 20 + 4 boosted bands... still fits
+        model.addPoint(at: 5000, gain: 6)
+        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(model.alertKind, .refusal)
+
+        publisher.result = false
+        model.selectSound("builtin.flat")
+        XCTAssertEqual(model.alertKind, .failure)
+    }
+
+    func testSuccessfulActionClearsTheStatus() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(22)))
+        let model = makeModel()
+        model.selectSound("builtin.bass-boost")
+        XCTAssertNotNil(model.alert, "22 + 4 is refused")
+
+        model.selectSound("builtin.flat")
+        XCTAssertNil(model.alert, "the next successful action clears it")
+    }
+
+    func testLiveGestureKeepsTheStatusUntilItEnds() {
+        publisher.result = false
+        let model = makeModel()
+        model.addPoint(at: 1000, gain: 3)
+        XCTAssertEqual(model.alertKind, .failure)
+
+        publisher.result = true
+        model.movePoint(0, freq: 1000, gain: 4, phase: .began)
+        clock.advance(by: 0.001)
+        model.movePoint(0, freq: 1000, gain: 5, phase: .changed)
+        XCTAssertEqual(model.alertKind, .failure, "no flicker while the finger is down")
+        model.movePoint(0, freq: 1000, gain: 6, phase: .ended)
+        XCTAssertNil(model.alert)
+    }
+
+    func testSaveSoundAsReportsWhetherItSaved() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["speaker"] = .init(soundPresetId: "user.mine")
+        let model = makeModel()
+        XCTAssertFalse(model.saveSoundAs(name: "  "))
+        XCTAssertEqual(model.alert, "Enter a name for the preset.")
+        XCTAssertTrue(model.saveSoundAs(name: "Copy"))
+        XCTAssertNil(model.alert)
+    }
 }

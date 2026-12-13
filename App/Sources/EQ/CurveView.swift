@@ -15,6 +15,8 @@ struct CurveView: View {
             let size = proxy.size
             ZStack {
                 Canvas { context, size in draw(in: &context, size: size) }
+                    // Nothing plays while this output's switch is off.
+                    .opacity(model.enabled ? 1 : 0.4)
                 CurveGestureSurface(model: model, size: size) { index in menuIndex = index }
             }
         }
@@ -113,7 +115,7 @@ struct CurveView: View {
 
     private func drawPoints(in context: inout GraphicsContext, size: CGSize) {
         for (index, filter) in model.selectedLayerFilters.enumerated() {
-            let center = CurveMath.point(freq: filter.freq, gain: filter.gain, in: size)
+            let center = CurveMath.point(of: filter, in: size)
             let selected = index == model.selectedFilterIndex
             let radius: CGFloat = selected ? 8 : 6
             let dot = Path(

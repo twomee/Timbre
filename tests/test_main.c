@@ -704,6 +704,7 @@ int main(void)
 	RUN(run_config_slot_tests);
 	RUN(run_status_tests);
 	RUN(run_device_tests);
+	RUN(run_profile_tests);
 
 	fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

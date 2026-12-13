@@ -4,7 +4,8 @@
  * restarts. The daemons cannot read prefs or the route themselves, so this is
  * what makes the EQ follow the output.
  *
- * Never runs on the main queue; no polling, no timers.
+ * The watcher's work runs on its private serial queue; the publish completions
+ * (logging only) arrive on the main queue. No polling, no timers.
  */
 #import <Foundation/Foundation.h>
 
@@ -16,11 +17,17 @@ NS_ASSUME_NONNULL_BEGIN
 @interface TMBRouteWatcher : NSObject
 
 /* Idempotent (dispatch_once). Observes the route-change and media-services-
- * reset notifications on a private serial queue, and publishes once
- * unconditionally for the current output (a nil route publishes the speaker
- * profile; call routes are skipped by the publisher) so the daemons have a
- * config after a reboot even if the route is still empty. */
+ * reset notifications on a private serial queue, records the current output
+ * as seen (unless it is a call route) and publishes once unconditionally for the current output (a
+ * nil route publishes the speaker profile; call routes are skipped by the publisher) so the daemons
+ * have a config after a reboot even if the route is still empty. */
 + (void)start;
+
+/* Records the output in `store` (logs "new device" when it is new). nil
+ * output or a call route: nothing happens. Used by the event handler and by
+ * the boot path, which then publishes unconditionally. Exposed for host
+ * tests. */
++ (void)recordSeenOutput:(nullable TMBOutput *)output store:(TMBStore *)store;
 
 /* The event handler's body. nil output or a call route: nothing happens.
  * Otherwise records the device in `store` (logs "new device" when it is new)

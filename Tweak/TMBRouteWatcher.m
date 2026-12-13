@@ -19,13 +19,24 @@ static os_log_t TMBWatcherLog(void)
 
 @implementation TMBRouteWatcher
 
-+ (void)handleOutput:(TMBOutput *)output store:(TMBStore *)store
++ (void)recordSeenOutput:(TMBOutput *)output store:(TMBStore *)store
 {
-	if (!output || output.isCallRoute) return;
+	if (!output) return;
+	/* Raw and normalised ids side by side: lets a device test confirm that a
+	 * headset's A2DP, HFP and LE UIDs map to one profile id. */
+	os_log_debug(TMBWatcherLog(), "output port=%{public}@ uid=%{private}@ id=%{private}@",
+	             output.portType, output.rawUid, output.deviceId);
+	if (output.isCallRoute) return;
 
 	if ([store recordSeenDeviceId:output.deviceId kind:output.kind name:output.displayName])
 		os_log(TMBWatcherLog(), "new device %{private}@ (kind %d)", output.displayName,
 		       (int)output.kind);
+}
+
++ (void)handleOutput:(TMBOutput *)output store:(TMBStore *)store
+{
+	[self recordSeenOutput:output store:store];
+	if (!output || output.isCallRoute) return;
 
 	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
 		if (!ok)
@@ -69,7 +80,8 @@ static os_log_t TMBWatcherLog(void)
 		dispatch_async(queue, ^{
 			/* Creates AVAudioSession's sharedInstance so notifications are
 			 * delivered at all; the boot publish is unconditional. */
-			(void)[TMBOutputs currentOutput];
+			TMBOutput *current = [TMBOutputs currentOutput];
+			[self recordSeenOutput:current store:TMBStore.shared];
 			[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
 				if (!ok) os_log_error(TMBWatcherLog(), "boot publish failed");
 			}];

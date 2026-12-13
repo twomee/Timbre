@@ -710,6 +710,73 @@ static void testAppReadsAreSanitized(void)
 	tearDownSuite();
 }
 
+static void testSetUserPresetFiltersUpserts(void)
+{
+	setUpSuite();
+	/* Creates the entry, with the given name, at the given id. */
+	CHECK([gStore setUserPresetFilters:@[ pk(100, 3) ]
+	                       forPresetId:@"user.custom.bt.X"
+	                         nameIfNew:@"Custom"]);
+	NSArray *list = [gStore userPresets];
+	CHECK(list.count == 1);
+	CHECK([list[0][@"id"] isEqualToString:@"user.custom.bt.X"]);
+	CHECK([list[0][@"name"] isEqualToString:@"Custom"]);
+	CHECK([list[0][@"filters"] count] == 1);
+
+	/* Updates in place: the name stays, the filters are replaced (clamped). */
+	CHECK([gStore renameUserPreset:@"user.custom.bt.X" to:@"Mine"]);
+	NSArray *two = @[ pk(200, 99), pk(300, 1) ];
+	CHECK([gStore setUserPresetFilters:two
+	                       forPresetId:@"user.custom.bt.X"
+	                         nameIfNew:@"Custom"]);
+	list = [gStore userPresets];
+	CHECK(list.count == 1);
+	CHECK([list[0][@"name"] isEqualToString:@"Mine"]);
+	CHECK([list[0][@"filters"] count] == 2);
+	CHECK_NEAR([list[0][@"filters"][0][@"gain"] doubleValue], GEQ_GAIN_LIMIT_DB, 1e-9);
+
+	/* An empty list is a valid (flat) preset. */
+	CHECK([gStore setUserPresetFilters:@[]
+	                       forPresetId:@"user.custom.bt.X"
+	                         nameIfNew:@"Custom"]);
+	CHECK([[gStore filterDictsForPresetId:@"user.custom.bt.X"] count] == 0);
+
+	/* Refused, nothing written: built-in or malformed id, blank new name,
+	 * filters that are all invalid. */
+	NSArray *before = [gDefaults arrayForKey:@"presets.user"];
+	CHECK(![gStore setUserPresetFilters:@[ pk(100, 1) ]
+	                        forPresetId:@"builtin.flat"
+	                          nameIfNew:@"X"]);
+	CHECK(![gStore setUserPresetFilters:@[ pk(100, 1) ] forPresetId:@"user." nameIfNew:@"X"]);
+	CHECK(![gStore setUserPresetFilters:@[ pk(100, 1) ]
+	                        forPresetId:@"user.new"
+	                          nameIfNew:@" "]);
+	NSArray *junk = @[ @"junk" ];
+	CHECK(![gStore setUserPresetFilters:junk forPresetId:@"user.custom.bt.X" nameIfNew:@"C"]);
+	CHECK([[gDefaults arrayForKey:@"presets.user"] isEqual:before]);
+
+	/* A corrupt list is not overwritten. */
+	[gDefaults setObject:@"junk" forKey:@"presets.user"];
+	CHECK(![gStore setUserPresetFilters:@[ pk(100, 1) ] forPresetId:@"user.a" nameIfNew:@"A"]);
+	CHECK([[gDefaults objectForKey:@"presets.user"] isEqual:@"junk"]);
+	tearDownSuite();
+}
+
+static void testBuiltinPresetsListsEveryBuiltin(void)
+{
+	setUpSuite();
+	NSArray *list = [gStore builtinPresets];
+	CHECK((int)list.count == geq_preset_count);
+	for (int i = 0; i < geq_preset_count && i < (int)list.count; i++) {
+		NSString *pid = [TMBStore builtinPresetIdForName:geq_presets[i].name];
+		CHECK([list[i][@"id"] isEqualToString:pid]);
+		CHECK([list[i][@"name"] isEqualToString:@(geq_presets[i].name)]);
+		CHECK([list[i][@"filters"] isEqual:[gStore filterDictsForPresetId:pid]]);
+	}
+	CHECK([list[0][@"id"] isEqualToString:@"builtin.flat"]);
+	tearDownSuite();
+}
+
 /* The pane is read-only except for the master switch: a source-level guard so
  * the single-writer rule of docs/STORE.md cannot regress. */
 static void testPaneWritesOnlyEnabled(void)
@@ -724,8 +791,8 @@ static void testPaneWritesOnlyEnabled(void)
 	CHECK(src.length > 0);
 	for (NSString *banned in @[
 		     @"setProfileEnabled", @"setSoundPresetId", @"saveCustomBands",
-		     @"addUserPreset", @"setCorrection", @"forgetDeviceId", @"setPreamp",
-		     @"setTarget"
+		     @"addUserPreset", @"setUserPresetFilters", @"setCorrection", @"forgetDeviceId",
+		     @"setPreamp", @"setTarget"
 	     ])
 		CHECK([src rangeOfString:banned].location == NSNotFound);
 
@@ -761,6 +828,8 @@ int main(void)
 		RUN(testFilterDictsForBuiltinAndUser);
 		RUN(testRenameDeleteMissingPresetWriteNothing);
 		RUN(testAppReadsAreSanitized);
+		RUN(testSetUserPresetFiltersUpserts);
+		RUN(testBuiltinPresetsListsEveryBuiltin);
 		RUN(testPaneWritesOnlyEnabled);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);

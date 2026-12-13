@@ -70,6 +70,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark - User presets (app)
 
+/* The built-in presets, in geq_presets order: {id, name, filters} like
+ * userPresets (Swift cannot read the geq_presets C array itself). */
+- (NSArray<NSDictionary *> *)builtinPresets;
+
 /* The decoded entries of presets.user, in stored order: {id, name, filters}.
  * Entries with a malformed id or without a filters array are left out.
  * `filters` are normalized from the decoded filters (what the engine applies):
@@ -83,6 +87,16 @@ NS_ASSUME_NONNULL_BEGIN
                                   filters:(NSArray<NSDictionary *> *)filters;
 /* NO when the id is not a stored user preset or the name is blank. */
 - (BOOL)renameUserPreset:(NSString *)presetId to:(NSString *)name;
+/* Replaces the filters of the user preset `presetId`, or adds it (named
+ * `name`, trimmed) when there is none: how the app saves an edited Sound,
+ * e.g. the device's "user.custom.<deviceId>" preset. An existing entry keeps
+ * its name. An empty `filters` array stores a flat preset. NO, and nothing
+ * written, for a built-in or malformed id, a blank name for a new entry,
+ * non-empty filters that decode to nothing, or a presets.user value that is
+ * not an array. */
+- (BOOL)setUserPresetFilters:(NSArray<NSDictionary *> *)filters
+                 forPresetId:(NSString *)presetId
+                   nameIfNew:(NSString *)name;
 /* Removes the preset. Every profile that used it, and newDeviceDefaultPresetId
  * if it pointed at it, loses that key and so falls back to the new-device
  * default. NO when the id is not a stored user preset. */

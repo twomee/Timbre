@@ -414,6 +414,20 @@ static BOOL TMBIsUserId(NSString *presetId)
 	return [presetId hasPrefix:kUserPrefix] && presetId.length > kUserPrefix.length;
 }
 
+- (NSArray<NSDictionary *> *)builtinPresets
+{
+	NSMutableArray *out = [NSMutableArray arrayWithCapacity:(NSUInteger)geq_preset_count];
+	for (int i = 0; i < geq_preset_count; i++) {
+		NSString *presetId = TMBBuiltinId(geq_presets[i].name);
+		[out addObject:@{
+			@"id" : presetId,
+			@"name" : @(geq_presets[i].name),
+			@"filters" : [self filterDictsForPresetId:presetId] ?: @[],
+		}];
+	}
+	return out;
+}
+
 - (NSArray<NSDictionary *> *)userPresets
 {
 	NSMutableArray *out = [NSMutableArray array];
@@ -485,6 +499,42 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 		entry[@"name"] = trimmed;
 		list[i] = entry;
 	}];
+	[_defaults setObject:list forKey:kUserPresets];
+	return YES;
+}
+
+- (BOOL)setUserPresetFilters:(NSArray<NSDictionary *> *)filters
+                 forPresetId:(NSString *)presetId
+                   nameIfNew:(NSString *)name
+{
+	if (!TMBIsUserId(presetId)) return NO;
+	NSArray *input = TMBArray(filters) ?: @[];
+	NSArray *stored = input.count ? TMBNormalizedFilters(input, presetId) : @[];
+	if (!stored) {
+		os_log_error(TMBStoreLog(), "refusing preset filters that decode to nothing");
+		return NO;
+	}
+	id raw = [_defaults objectForKey:kUserPresets];
+	NSMutableArray *list = [TMBArray(raw) mutableCopy];
+	if (raw && !list) {
+		os_log_error(TMBStoreLog(), "%{public}@ is not an array; not overwritten",
+		             kUserPresets);
+		return NO;
+	}
+	if (!list) list = [NSMutableArray array];
+	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
+	if (found.count == 0) {
+		NSString *trimmed = TMBTrimmed(name);
+		if (trimmed.length == 0) return NO;
+		[list addObject:@{@"id" : presetId, @"name" : trimmed, @"filters" : stored}];
+	} else {
+		[found enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+			(void)stop;
+			NSMutableDictionary *entry = [list[i] mutableCopy];
+			entry[@"filters"] = stored;
+			list[i] = entry;
+		}];
+	}
 	[_defaults setObject:list forKey:kUserPresets];
 	return YES;
 }

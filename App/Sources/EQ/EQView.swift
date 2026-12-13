@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The EQ tab: the header card, the curve, the selected point, the Sound
 /// chips and the filter total. The model decides everything; this view
-/// lays out and keeps the curve in step with the filters. `model.alert` is
+/// lays out and keeps the curve in step with the filters. `model.status` is
 /// shown as a status line in the values card, never as a dialog.
 struct EQView: View {
     @ObservedObject var model: AppModel

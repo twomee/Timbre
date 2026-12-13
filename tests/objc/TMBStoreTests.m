@@ -588,9 +588,13 @@ static void testGlobalSettersClamp(void)
 	CHECK(!in.auto_preamp && !in.process_audiomxd && !in.process_mediaserverd);
 	CHECK(in.verbose && !in.enabled);
 
+	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.flat"]);
 	[gStore setNewDeviceDefaultPresetId:@"builtin.rock"];
+	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.rock"]);
 	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
 	        isEqualToString:@"builtin.rock"]);
+	[gStore setNewDeviceDefaultPresetId:@"user.missing"]; /* refused: unknown */
+	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.rock"]);
 	[gStore setNewDeviceDefaultPresetId:@""]; /* refused */
 	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
 	        isEqualToString:@"builtin.rock"]);

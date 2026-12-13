@@ -29,7 +29,7 @@ final class FakeStore: SettingsStoring {
             id: "builtin.bass-boost", name: "Bass Boost",
             filters: tenBand([6, 5, 4, 2, 0, 0, 0, 0, 0, 0])),
     ]
-    let newDeviceDefaultPresetId = "builtin.flat"
+    var global = GlobalSettings()
 
     var profiles: [String: Profile] = [:]
     var users: [Preset] = []
@@ -43,7 +43,7 @@ final class FakeStore: SettingsStoring {
         let stored = profiles[deviceId]
         return ProfileState(
             enabled: stored?.enabled ?? (kind != .speaker),
-            soundPresetId: stored?.soundPresetId ?? newDeviceDefaultPresetId)
+            soundPresetId: stored?.soundPresetId ?? global.newDeviceDefaultPresetId)
     }
 
     private func update(_ deviceId: String, kind: OutputKind, _ body: (inout Profile) -> Void) {
@@ -123,6 +123,9 @@ final class FakeStore: SettingsStoring {
         for (id, profile) in profiles where profile.soundPresetId == presetId {
             profiles[id]?.soundPresetId = nil
         }
+        if global.newDeviceDefaultPresetId == presetId {
+            global.newDeviceDefaultPresetId = "builtin.flat"
+        }
         return true
     }
 
@@ -134,6 +137,26 @@ final class FakeStore: SettingsStoring {
         guard !deviceId.isEmpty else { return }
         profiles[deviceId] = nil
         hidden.insert(deviceId)
+    }
+
+    func globals() -> GlobalSettings { global }
+    func setAutoPreamp(_ on: Bool) { global.autoPreamp = on }
+
+    func setPreamp(_ db: Double) {
+        guard db.isFinite else { return }
+        global.preamp = min(
+            max(db, GlobalSettings.preampRange.lowerBound), GlobalSettings.preampRange.upperBound)
+    }
+
+    func setTarget(_ target: ProcessingTarget) { global.target = target }
+    func setAudiomxd(_ on: Bool) { global.audiomxd = on }
+    func setMediaserverd(_ on: Bool) { global.mediaserverd = on }
+    func setVerbose(_ on: Bool) { global.verbose = on }
+
+    func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
+        guard filters(presetId: presetId) != nil else { return false }
+        global.newDeviceDefaultPresetId = presetId
+        return true
     }
 }
 

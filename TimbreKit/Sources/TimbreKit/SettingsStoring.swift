@@ -26,6 +26,73 @@ public struct RememberedOutput: Equatable {
     }
 }
 
+/// A remembered output with its profile, for the Outputs list and detail.
+public struct RememberedOutputState: Equatable, Identifiable {
+    public var output: RememberedOutput
+    public var enabled: Bool
+    public var soundPresetName: String
+    public var correction: Correction?
+
+    public var id: String { output.deviceId }
+
+    public init(
+        output: RememberedOutput, enabled: Bool, soundPresetName: String, correction: Correction?
+    ) {
+        self.output = output
+        self.enabled = enabled
+        self.soundPresetName = soundPresetName
+        self.correction = correction
+    }
+}
+
+/// Which audio units the daemons process (`target`, a `geq_target`).
+public enum ProcessingTarget: Int, CaseIterable, Equatable {
+    case auto = 0
+    case mixer = 1
+    case output = 2
+    case all = 3
+
+    public var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .mixer: return "Mixer"
+        case .output: return "Output"
+        case .all: return "All"
+        }
+    }
+}
+
+/// The global keys of docs/STORE.md, defaults applied and clamped.
+public struct GlobalSettings: Equatable {
+    public static let preampRange: ClosedRange<Double> = -24...6
+
+    /// The master switch (the Settings pane writes it; the app only reads it).
+    public var enabled: Bool
+    public var autoPreamp: Bool
+    /// dB, used when `autoPreamp` is off.
+    public var preamp: Double
+    public var target: ProcessingTarget
+    public var audiomxd: Bool
+    public var mediaserverd: Bool
+    public var verbose: Bool
+    public var newDeviceDefaultPresetId: String
+
+    public init(
+        enabled: Bool = true, autoPreamp: Bool = true, preamp: Double = 0,
+        target: ProcessingTarget = .auto, audiomxd: Bool = true, mediaserverd: Bool = true,
+        verbose: Bool = false, newDeviceDefaultPresetId: String = "builtin.flat"
+    ) {
+        self.enabled = enabled
+        self.autoPreamp = autoPreamp
+        self.preamp = preamp
+        self.target = target
+        self.audiomxd = audiomxd
+        self.mediaserverd = mediaserverd
+        self.verbose = verbose
+        self.newDeviceDefaultPresetId = newDeviceDefaultPresetId
+    }
+}
+
 /// The settings store calls the app makes (TMBStore, docs/STORE.md is the
 /// contract). Writers clamp and validate as the store does; read back to see
 /// what was kept.
@@ -57,4 +124,16 @@ public protocol SettingsStoring: AnyObject {
     // Remembered outputs
     func rememberedOutputs() -> [RememberedOutput]
     func forget(deviceId: String)
+
+    // Globals (the app is their only writer, except `enabled`)
+    func globals() -> GlobalSettings
+    func setAutoPreamp(_ on: Bool)
+    /// Clamped to -24...+6; a non-finite value is refused.
+    func setPreamp(_ db: Double)
+    func setTarget(_ target: ProcessingTarget)
+    func setAudiomxd(_ on: Bool)
+    func setMediaserverd(_ on: Bool)
+    func setVerbose(_ on: Bool)
+    /// False, and nothing written, for a blank or unknown preset id.
+    func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool
 }

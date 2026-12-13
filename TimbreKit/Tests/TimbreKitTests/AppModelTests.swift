@@ -99,7 +99,7 @@ final class AppModelTests: XCTestCase {
 
         model.addPoint(at: 3000, gain: 5)
 
-        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(model.status?.message, "Correction (20) + Sound (5) is more than 24 filters")
         XCTAssertEqual(store.snapshot, before)
         XCTAssertEqual(publisher.published, [])
         XCTAssertEqual(model.soundFilters.count, 4)
@@ -114,7 +114,7 @@ final class AppModelTests: XCTestCase {
 
         model.selectSound("builtin.bass-boost")
 
-        XCTAssertEqual(model.alert, "Correction (21) + Sound (4) is more than 24 filters")
+        XCTAssertEqual(model.status?.message, "Correction (21) + Sound (4) is more than 24 filters")
         XCTAssertEqual(store.snapshot, before)
         XCTAssertEqual(model.soundPresetId, "builtin.flat")
         XCTAssertEqual(publisher.published, [])
@@ -203,7 +203,7 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
         let before = store.snapshot
         model.selectSound("user.gone")
-        XCTAssertNotNil(model.alert)
+        XCTAssertNotNil(model.status?.message)
         XCTAssertEqual(store.snapshot, before)
     }
 
@@ -274,7 +274,7 @@ final class AppModelTests: XCTestCase {
 
         model.movePoint(4, freq: 9000, gain: 3, phase: .changed)
 
-        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(model.status?.message, "Correction (20) + Sound (5) is more than 24 filters")
         XCTAssertEqual(store.snapshot, before)
     }
 
@@ -294,15 +294,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.presets.last?.name, "Warmer")
 
         model.saveSoundAs(name: "   ")
-        XCTAssertNotNil(model.alert)
-        model.alert = nil
+        XCTAssertNotNil(model.status?.message)
+        model.status = nil
 
         model.renamePreset("user.gone", to: "X")
-        XCTAssertNotNil(model.alert)
-        model.alert = nil
+        XCTAssertNotNil(model.status?.message)
+        model.status = nil
 
         model.deletePreset("user.gone")
-        XCTAssertNotNil(model.alert)
+        XCTAssertNotNil(model.status?.message)
         XCTAssertEqual(publisher.published.count, 2, "save and rename publish; refusals do not")
     }
 
@@ -360,7 +360,7 @@ final class AppModelTests: XCTestCase {
         model.applyCorrection(
             ParsedCorrection(preampDb: 0, filters: peaks(20)), source: "AutoEq", model: "M")
 
-        XCTAssertEqual(model.alert, "Correction (20) + Sound (6) is more than 24 filters")
+        XCTAssertEqual(model.status?.message, "Correction (20) + Sound (6) is more than 24 filters")
         XCTAssertEqual(store.snapshot, before)
     }
 
@@ -369,7 +369,7 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
         let off = [EQFilter(type: .peak, freq: 100, gain: 3, q: 1, enabled: false)]
         model.applyCorrection(ParsedCorrection(preampDb: 0, filters: off), source: "S", model: "M")
-        XCTAssertNotNil(model.alert)
+        XCTAssertNotNil(model.status?.message)
         XCTAssertNil(model.correction)
         XCTAssertEqual(publisher.published, [])
     }
@@ -434,7 +434,7 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
         model.toggleEnabled()
         XCTAssertEqual(
-            model.alert, "Couldn't apply the change. Try \"Check my setup\" in Settings.")
+            model.status?.message, "Couldn't apply the change. Try \"Check my setup\" in Settings.")
     }
 
     func testReloadReadsTheStore() {
@@ -562,7 +562,7 @@ final class AppModelTests: XCTestCase {
 
         model.addPoint(at: 5000, gain: 0)
 
-        XCTAssertEqual(model.alert, "A layer holds at most 24 filters.")
+        XCTAssertEqual(model.status?.message, "A layer holds at most 24 filters.")
         XCTAssertEqual(store.snapshot, before)
     }
 
@@ -575,12 +575,12 @@ final class AppModelTests: XCTestCase {
 
         model.applyCorrection(
             ParsedCorrection(preampDb: 0, filters: peaks(3)), source: "S", model: "M")
-        XCTAssertEqual(model.alert, "The correction has no usable filters.")
-        model.alert = nil
+        XCTAssertEqual(model.status?.message, "The correction has no usable filters.")
+        model.status = nil
 
         model.selectedLayer = .correction
         model.movePoint(0, freq: 300, gain: 1, phase: .ended)
-        XCTAssertEqual(model.alert, "Couldn't save the change.")
+        XCTAssertEqual(model.status?.message, "Couldn't save the change.")
         XCTAssertEqual(store.correction(deviceId: "bt.AA-BB")?.filters.count, 2)
         XCTAssertEqual(publisher.published, [])
     }
@@ -610,7 +610,7 @@ final class AppModelTests: XCTestCase {
         // 22 + 3 is still over, but lower: allowed, so the user can work back down.
         model.selectSound("user.three")
 
-        XCTAssertNil(model.alert)
+        XCTAssertNil(model.status?.message)
         XCTAssertEqual(soundId("bt.AA-BB"), "user.three")
     }
 
@@ -624,12 +624,12 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
 
         model.movePoint(4, freq: 9000, gain: 2, phase: .began)
-        XCTAssertNotNil(model.alert)
-        model.alert = nil
+        XCTAssertNotNil(model.status?.message)
+        model.status = nil
         model.movePoint(4, freq: 9000, gain: 3, phase: .changed)
-        XCTAssertNil(model.alert, "not presented again mid-drag")
+        XCTAssertNil(model.status?.message, "not presented again mid-drag")
         model.movePoint(4, freq: 9000, gain: 4, phase: .ended)
-        XCTAssertNotNil(model.alert, "the release says why it did not stick")
+        XCTAssertNotNil(model.status?.message, "the release says why it did not stick")
     }
 
     func testSaveEmptySoundExplainsWhy() {
@@ -640,7 +640,8 @@ final class AppModelTests: XCTestCase {
 
         model.saveSoundAs(name: "Nothing")
 
-        XCTAssertEqual(model.alert, "Add a point to the Sound before saving it as a preset.")
+        XCTAssertEqual(
+            model.status?.message, "Add a point to the Sound before saving it as a preset.")
         XCTAssertEqual(store.users.count, 1)
     }
 
@@ -752,41 +753,41 @@ final class AppModelTests: XCTestCase {
     func testStatusKindSeparatesRefusalsFromFailures() {
         store.profiles["speaker"] = .init(correction: Correction(filters: peaks(20)))
         let model = makeModel()
-        XCTAssertNil(model.alertKind)
+        XCTAssertNil(model.status)
 
         model.selectSound("builtin.bass-boost")  // 20 + 4 boosted bands... still fits
         model.addPoint(at: 5000, gain: 6)
-        XCTAssertEqual(model.alert, "Correction (20) + Sound (5) is more than 24 filters")
-        XCTAssertEqual(model.alertKind, .refusal)
+        XCTAssertEqual(model.status?.message, "Correction (20) + Sound (5) is more than 24 filters")
+        XCTAssertEqual(model.status?.isFailure, false)
 
         publisher.result = false
         model.selectSound("builtin.flat")
-        XCTAssertEqual(model.alertKind, .failure)
+        XCTAssertEqual(model.status?.isFailure, true)
     }
 
     func testSuccessfulActionClearsTheStatus() {
         store.profiles["speaker"] = .init(correction: Correction(filters: peaks(22)))
         let model = makeModel()
         model.selectSound("builtin.bass-boost")
-        XCTAssertNotNil(model.alert, "22 + 4 is refused")
+        XCTAssertNotNil(model.status?.message, "22 + 4 is refused")
 
         model.selectSound("builtin.flat")
-        XCTAssertNil(model.alert, "the next successful action clears it")
+        XCTAssertNil(model.status?.message, "the next successful action clears it")
     }
 
     func testLiveGestureKeepsTheStatusUntilItEnds() {
         publisher.result = false
         let model = makeModel()
         model.addPoint(at: 1000, gain: 3)
-        XCTAssertEqual(model.alertKind, .failure)
+        XCTAssertEqual(model.status?.isFailure, true)
 
         publisher.result = true
         model.movePoint(0, freq: 1000, gain: 4, phase: .began)
         clock.advance(by: 0.001)
         model.movePoint(0, freq: 1000, gain: 5, phase: .changed)
-        XCTAssertEqual(model.alertKind, .failure, "no flicker while the finger is down")
+        XCTAssertEqual(model.status?.isFailure, true, "no flicker while the finger is down")
         model.movePoint(0, freq: 1000, gain: 6, phase: .ended)
-        XCTAssertNil(model.alert)
+        XCTAssertNil(model.status?.message)
     }
 
     func testSaveSoundAsReportsWhetherItSaved() {
@@ -794,8 +795,8 @@ final class AppModelTests: XCTestCase {
         store.profiles["speaker"] = .init(soundPresetId: "user.mine")
         let model = makeModel()
         XCTAssertFalse(model.saveSoundAs(name: "  "))
-        XCTAssertEqual(model.alert, "Enter a name for the preset.")
+        XCTAssertEqual(model.status?.message, "Enter a name for the preset.")
         XCTAssertTrue(model.saveSoundAs(name: "Copy"))
-        XCTAssertNil(model.alert)
+        XCTAssertNil(model.status?.message)
     }
 }

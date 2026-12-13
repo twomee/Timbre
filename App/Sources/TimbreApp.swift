@@ -4,11 +4,12 @@ import SwiftUI
 struct TimbreApp: App {
     @State private var selectedTab: RootTab = .eq
     @StateObject private var model = TimbreApp.makeModel()
+    @StateObject private var check = CheckSetupModel(client: StatusClient())
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            RootView(selection: $selectedTab, model: model)
+            RootView(selection: $selectedTab, model: model, check: check)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
                 .onOpenURL { url in

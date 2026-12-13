@@ -32,6 +32,9 @@ run: | $(BUILD)
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbdiagnostics_tests TMBDiagnosticsTests.m $(SHARED)/TMBDiagnostics.m \
 		$(SHARED)/geq_status.c $(SHARED)/geq_cpu.c -framework Foundation
 	./$(BUILD)/tmbdiagnostics_tests
+	$(CC) $(CFLAGS) -o $(BUILD)/tmbstatusprobe_tests TMBStatusProbeTests.m $(SHARED)/TMBStatusProbe.m \
+		$(SHARED)/TMBDiagnostics.m $(SHARED)/geq_status.c $(SHARED)/geq_cpu.c -framework Foundation
+	./$(BUILD)/tmbstatusprobe_tests
 
 clean:
 	rm -rf $(BUILD)

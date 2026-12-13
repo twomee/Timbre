@@ -1,4 +1,5 @@
 import Foundation
+
 #if canImport(TimbreStoreObjC)
     import TimbreStoreObjC
 #endif
@@ -92,6 +93,30 @@ public final class TMBStoreAdapter: SettingsStoring {
 
     public func forget(deviceId: String) {
         store.forgetDeviceId(deviceId)
+    }
+
+    public func globals() -> GlobalSettings {
+        let input = store.globalInput()
+        return GlobalSettings(
+            enabled: input.enabled != 0, autoPreamp: input.auto_preamp != 0,
+            preamp: input.manual_preamp_db,
+            target: ProcessingTarget(rawValue: Int(input.target.rawValue)) ?? .auto,
+            audiomxd: input.process_audiomxd != 0, mediaserverd: input.process_mediaserverd != 0,
+            verbose: input.verbose != 0,
+            newDeviceDefaultPresetId: store.newDeviceDefaultPresetId())
+    }
+
+    public func setAutoPreamp(_ on: Bool) { store.setAutoPreamp(on) }
+    public func setPreamp(_ db: Double) { store.setPreamp(db) }
+    public func setTarget(_ target: ProcessingTarget) { store.setTarget(target.rawValue) }
+    public func setAudiomxd(_ on: Bool) { store.setAudiomxd(on) }
+    public func setMediaserverd(_ on: Bool) { store.setMediaserverd(on) }
+    public func setVerbose(_ on: Bool) { store.setVerbose(on) }
+
+    /// TMBStore's setter returns nothing, so the result is read back.
+    public func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
+        store.setNewDeviceDefaultPresetId(presetId)
+        return store.newDeviceDefaultPresetId() == presetId
     }
 
     private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {

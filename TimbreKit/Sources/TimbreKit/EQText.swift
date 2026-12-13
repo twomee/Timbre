@@ -69,4 +69,11 @@ public enum EQText {
     public static func footer(total: Int) -> String {
         "Tap a layer to edit its points on the curve. \(total) of \(FilterBudget.limit) filters."
     }
+
+    /// The Outputs list's one-line summary of a device's layers:
+    /// "Sound: Flat", or "Correction: AutoEq · Sound: Flat".
+    public static func layersSummary(correction: Correction?, soundName: String) -> String {
+        guard correction != nil else { return "Sound: \(soundName)" }
+        return "Correction: \(correctionName(correction)) · Sound: \(soundName)"
+    }
 }

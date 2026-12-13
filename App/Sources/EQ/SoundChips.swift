@@ -99,8 +99,8 @@ private struct PresetNameSheet: View {
         if model.saveSoundAs(name: name) {
             dismiss()
         } else {
-            error = model.alert
-            model.alert = nil  // shown here, not also behind the sheet
+            error = model.status?.message
+            model.status = nil  // shown here, not also behind the sheet
         }
     }
 }

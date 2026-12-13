@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     @Binding var selection: RootTab
     @ObservedObject var model: AppModel
+    @ObservedObject var check: CheckSetupModel
 
     var body: some View {
         TabView(selection: $selection) {
@@ -20,7 +21,9 @@ struct RootView: View {
     private func screen(for tab: RootTab) -> some View {
         switch tab {
         case .eq: EQView(model: model)
-        case .find, .outputs, .settings: PlaceholderScreen(tab: tab)
+        case .outputs: OutputsView(model: model)
+        case .settings: SettingsView(model: model, check: check)
+        case .find: PlaceholderScreen(tab: tab)
         }
     }
 }

@@ -42,7 +42,8 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_profile.*` | publishers | global settings + one device's correction and sound layers -> `geq_config` |
 | `Shared/geq_status.*` | daemons, app | the status word of "Check my setup" |
 | `Shared/geq_cpu.*` | daemons, app | the CPU meter's word and share math |
-| `Shared/TMBDiagnostics.*` | app | wording of the "Check my setup" alert (host-tested) |
+| `Shared/TMBDiagnostics.*` | pane | wording of the pane's "Check my setup" alert (host-tested) |
+| `Shared/TMBStatusProbe.*` | pane, app | the "Check my setup" request/reply and its cross-process check lock (host-tested) |
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
@@ -265,6 +266,16 @@ The app asks the daemons what they are doing without any polling or logging:
    layout in `geq_status.h`), sets it as state on
    `com.timbreeq.v2.status.<process name>` and posts that name.
 3. The app reads the state. A zero word means "no reply" (daemon not loaded).
+
+The asking side is `Shared/TMBStatusProbe`, shared by the Settings pane and the
+app: it zeroes both reply words (notifyd keeps a name's last state), posts the
+request and waits up to 300 ms for the replies on its own serial queue. The
+reply names are device-wide, so two askers would clear each other's replies:
+a check holds `flock` on `/var/mobile/Library/Caches/com.timbreeq.check.lock`
+(tried once, never waited for) from clearing to reading, and a second asker
+reports "Another check is running" without touching the words. The app turns
+the words into advice in TimbreKit (`DiagnosticsAdvice`); the pane keeps its
+`TMBDiagnostics` alert text.
 
 The reply is registered even if the wire names could not be registered (the
 daemon then stays transparent and never installs its hooks): that is the case

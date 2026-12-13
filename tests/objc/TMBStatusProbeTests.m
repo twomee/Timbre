@@ -1,0 +1,154 @@
+/* Host tests for TMBStatusProbe (macOS, real notifyd): the request/reply
+ * protocol of "Check my setup" and the cross-process check lock. A fake
+ * daemon answers the request on its own queue, as audiomxd would. */
+#import <Foundation/Foundation.h>
+#import <fcntl.h>
+#import <notify.h>
+#import <sys/file.h>
+#import <unistd.h>
+
+#include "TMBStatusProbe.h"
+#include "check.h"
+
+int g_failures, g_checks;
+
+static NSString *LockPath(void)
+{
+	return [NSTemporaryDirectory()
+	        stringByAppendingPathComponent:[NSString stringWithFormat:@"tmbcheck-%d.lock",
+	                                                                  getpid()]];
+}
+
+static uint64_t StatusWord(int mixers)
+{
+	geq_status s = {0};
+	s.active = 1;
+	s.mixer_streams = mixers;
+	s.tokens_ok = 1;
+	s.listening = 1;
+	return geq_status_pack(&s);
+}
+
+static void SetState(const char *name, uint64_t word)
+{
+	int token;
+	if (notify_register_check(name, &token) != NOTIFY_STATUS_OK) return;
+	notify_set_state(token, word);
+	notify_cancel(token);
+}
+
+static uint64_t GetState(const char *name)
+{
+	int token;
+	uint64_t word = 0;
+	if (notify_register_check(name, &token) != NOTIFY_STATUS_OK) return 0;
+	notify_get_state(token, &word);
+	notify_cancel(token);
+	return word;
+}
+
+#define STATUS_MX GEQ_NOTIFY_STATUS_PREFIX "audiomxd"
+#define CPU_MX    GEQ_NOTIFY_CPU_PREFIX "audiomxd"
+
+static void testDaemonNames(void)
+{
+	CHECK([[TMBStatusProbe daemonNames] isEqualToArray:(@[ @"audiomxd", @"mediaserverd" ])]);
+}
+
+/* A reply word left over from an earlier check is cleared first, so a daemon
+ * that stays silent reads as "no reply", after the 300 ms deadline. */
+static void testSilentDaemonsReadZero(void)
+{
+	SetState(STATUS_MX, StatusWord(1));
+	NSDate *start = [NSDate date];
+	TMBCheckResult *result = [TMBStatusProbe runCheckWithLockPath:LockPath()];
+	const NSTimeInterval took = -start.timeIntervalSinceNow;
+	CHECK(!result.busy);
+	CHECK(result.samples.count == 2);
+	CHECK(result.samples[0].statusWord == 0);
+	CHECK(result.samples[1].statusWord == 0);
+	CHECK([result.samples[0].name isEqualToString:@"audiomxd"]);
+	CHECK(took >= 0.25 && took < 2.0);
+}
+
+/* A fake audiomxd answers the request: its words are read, and the check
+ * returns as soon as it answered (mediaserverd stays silent: 300 ms). */
+static void testReplyIsRead(void)
+{
+	const uint64_t word = StatusWord(2);
+	const geq_cpu_report report = {7000, 70};
+	const uint64_t cpu = geq_cpu_pack(&report);
+	dispatch_queue_t queue = dispatch_queue_create("fake.audiomxd", DISPATCH_QUEUE_SERIAL);
+	int requestToken;
+	notify_register_dispatch(GEQ_NOTIFY_STATUS_REQUEST, &requestToken, queue, ^(int t) {
+		(void)t;
+		SetState(CPU_MX, cpu);
+		SetState(STATUS_MX, word);
+		notify_post(STATUS_MX);
+	});
+	TMBCheckResult *result = [TMBStatusProbe runCheckWithLockPath:LockPath()];
+	notify_cancel(requestToken);
+	CHECK(!result.busy);
+	CHECK(result.samples.count == 2 && result.samples[0].statusWord == word);
+	CHECK(result.samples.count == 2 && result.samples[0].cpuWord == cpu);
+	CHECK(result.samples.count == 2 && result.samples[1].statusWord == 0);
+}
+
+/* While another asker holds the lock nothing is cleared or posted. */
+static void testBusyWhileAnotherCheckRuns(void)
+{
+	NSString *path = LockPath();
+	const int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0);
+	SetState(STATUS_MX, StatusWord(3));
+
+	TMBCheckResult *result = [TMBStatusProbe runCheckWithLockPath:path];
+	CHECK(result.busy);
+	CHECK(result.samples.count == 0);
+	CHECK(GetState(STATUS_MX) == StatusWord(3)); /* the other asker's reply survives */
+
+	flock(fd, LOCK_UN);
+	close(fd);
+	CHECK(![TMBStatusProbe runCheckWithLockPath:path].busy); /* released: runs again */
+	unlink(path.fileSystemRepresentation);
+}
+
+/* No lock directory (the Simulator, a broken install): the check still runs. */
+static void testMissingLockDirectoryRunsUnguarded(void)
+{
+	TMBCheckResult *result =
+	        [TMBStatusProbe runCheckWithLockPath:@"/nonexistent-timbre-dir/check.lock"];
+	CHECK(!result.busy);
+	CHECK(result.samples.count == 2);
+}
+
+static void testAsyncCompletesOnMain(void)
+{
+	__block BOOL done = NO;
+	__block BOOL onMain = NO;
+	[TMBStatusProbe checkWithCompletion:^(TMBCheckResult *result) {
+		(void)result;
+		onMain = [NSThread isMainThread];
+		done = YES;
+	}];
+	NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:3];
+	while (!done && limit.timeIntervalSinceNow > 0)
+		[[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+		                      beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+	CHECK(done);
+	CHECK(onMain);
+}
+
+int main(void)
+{
+	@autoreleasepool {
+		RUN(testDaemonNames);
+		RUN(testSilentDaemonsReadZero);
+		RUN(testReplyIsRead);
+		RUN(testBusyWhileAnotherCheckRuns);
+		RUN(testMissingLockDirectoryRunsUnguarded);
+		RUN(testAsyncCompletesOnMain);
+	}
+	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
+	return g_failures ? 1 : 0;
+}

@@ -777,4 +777,9 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 	[_defaults setObject:trimmed forKey:kNewDevicePreset];
 }
 
+- (NSString *)newDeviceDefaultPresetId
+{
+	return [self defaultPresetId];
+}
+
 @end

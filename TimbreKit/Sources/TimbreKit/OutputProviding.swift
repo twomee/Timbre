@@ -7,6 +7,17 @@ public enum OutputKind: Int, Equatable {
     case wired = 2
     case usb = 3
     case other = 4
+
+    /// The name shown for an output whose own name is blank (as TMBPaneSupport).
+    public var genericName: String {
+        switch self {
+        case .speaker: return "iPhone Speaker"
+        case .bluetooth: return "Bluetooth"
+        case .wired: return "Headphones"
+        case .usb: return "USB Audio"
+        case .other: return "Other"
+        }
+    }
 }
 
 /// The output whose profile the app shows and edits.

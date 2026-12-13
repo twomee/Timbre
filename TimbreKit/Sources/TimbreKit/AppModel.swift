@@ -11,10 +11,10 @@ public typealias PresetInfo = Preset
 ///
 /// Every edit is written to the store first and read back (the store clamps),
 /// then published through `PublishThrottle`. An edit that would take
-/// Correction + Sound past 24 filters is refused with `alert` and writes nothing.
+/// Correction + Sound past 24 filters is refused with `status` and writes nothing.
 ///
-/// `alert` is a non-modal status: the EQ screen shows it as a line, never a
-/// dialog, so it can never interrupt a gesture. The next successful action
+/// `status` is non-modal: every screen shows it as a line, never a dialog,
+/// so it can never interrupt a gesture. The next successful action
 /// clears it (during a live gesture, at its end, so the line doesn't flicker).
 @MainActor
 public final class AppModel: ObservableObject {
@@ -32,9 +32,6 @@ public final class AppModel: ObservableObject {
         static let deleteFailed = "Couldn't delete the preset."
         static let correctionUnusable = "The correction has no usable filters."
         static let publishFailed = "Couldn't apply the change. Try \"Check my setup\" in Settings."
-        static let failures: Set<String> = [
-            saveFailed, presetSaveFailed, renameFailed, deleteFailed, publishFailed,
-        ]
     }
 
     @Published public private(set) var output: OutputInfo
@@ -54,21 +51,12 @@ public final class AppModel: ObservableObject {
     /// Built-ins, then user presets in stored order.
     @Published public private(set) var presets: [PresetInfo] = []
     @Published public private(set) var rememberedOutputs: [RememberedOutput] = []
+    /// The remembered outputs other than the one playing, with their profiles.
+    @Published public private(set) var remembered: [RememberedOutputState] = []
+    /// The global keys (Settings).
+    @Published public private(set) var globals = GlobalSettings()
     /// What went wrong last; nil once an action succeeds or the user dismisses it.
-    @Published public var alert: String?
-
-    /// How `alert` is shown: a refusal (the budget, a missing name) or a failure.
-    public enum AlertKind: Equatable {
-        /// The change was not allowed; nothing is broken.
-        case refusal
-        /// Saving or applying failed.
-        case failure
-    }
-
-    public var alertKind: AlertKind? {
-        guard let alert else { return nil }
-        return Message.failures.contains(alert) ? .failure : .refusal
-    }
+    @Published public var status: AppStatus?
 
     private let store: SettingsStoring
     private let publisher: Publishing
@@ -116,7 +104,8 @@ public final class AppModel: ObservableObject {
         output = current
         refreshPresets()
         refreshProfile()
-        rememberedOutputs = store.rememberedOutputs()
+        globals = store.globals()
+        refreshRemembered()
         if routeChanged { throttle.request(.ended) }
     }
 
@@ -188,11 +177,11 @@ public final class AppModel: ObservableObject {
 
     public func selectSound(_ id: String) {
         guard let filters = store.filters(presetId: id) else {
-            alert = Message.unknownPreset
+            status = .refusal(Message.unknownPreset)
             return
         }
         if let message = budgetRefusal(correction: correction?.filters ?? [], sound: filters) {
-            alert = message
+            status = .refusal(message)
             return
         }
         store.setSoundPresetId(id, deviceId: output.deviceId, kind: output.kind)
@@ -203,19 +192,19 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Presets
 
-    /// True when the preset was saved; otherwise `alert` says why.
+    /// True when the preset was saved; otherwise `status` says why.
     @discardableResult
     public func saveSoundAs(name: String) -> Bool {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            alert = Message.presetNameNeeded
+            status = .refusal(Message.presetNameNeeded)
             return false
         }
         guard !soundFilters.isEmpty else {
-            alert = Message.presetEmpty
+            status = .refusal(Message.presetEmpty)
             return false
         }
         guard let id = store.addUserPreset(name: name, filters: soundFilters) else {
-            alert = Message.presetSaveFailed
+            status = .failure(Message.presetSaveFailed)
             return false
         }
         store.setSoundPresetId(id, deviceId: output.deviceId, kind: output.kind)
@@ -227,7 +216,7 @@ public final class AppModel: ObservableObject {
 
     public func renamePreset(_ id: String, to name: String) {
         guard store.renameUserPreset(id, to: name) else {
-            alert = Message.renameFailed
+            status = .failure(Message.renameFailed)
             return
         }
         refreshPresets()
@@ -238,7 +227,7 @@ public final class AppModel: ObservableObject {
     /// Profiles that used the preset fall back to the new-device default.
     public func deletePreset(_ id: String) {
         guard store.deleteUserPreset(id) else {
-            alert = Message.deleteFailed
+            status = .failure(Message.deleteFailed)
             return
         }
         refreshPresets()
@@ -303,19 +292,19 @@ public final class AppModel: ObservableObject {
         let correctionFilters = layer == .correction ? updated : correction?.filters ?? []
         let sound = layer == .sound ? updated : soundFilters
         if updated.count > FilterBudget.limit, updated.count > countBefore {
-            alert = Message.layerFull
+            status = .refusal(Message.layerFull)
             return false
         }
         if let message = budgetRefusal(correction: correctionFilters, sound: sound) {
             // Once per gesture, so a refused drag does not re-present the alert.
-            if phase == .ended || !gesture.hasAlerted { alert = message }
+            if phase == .ended || !gesture.hasAlerted { status = .refusal(message) }
             gesture.hasAlerted = true
             return false
         }
 
         let written = layer == .correction ? writeCorrection(updated) : writeSound(updated)
         guard written else {
-            alert = Message.saveFailed
+            status = .failure(Message.saveFailed)
             return false
         }
         refreshProfile()
@@ -371,18 +360,18 @@ public final class AppModel: ObservableObject {
 
     public func applyCorrection(_ parsed: ParsedCorrection, source: String, model: String) {
         guard parsed.filters.contains(where: \.enabled) else {
-            alert = Message.correctionUnusable
+            status = .refusal(Message.correctionUnusable)
             return
         }
         if let message = budgetRefusal(correction: parsed.filters, sound: soundFilters) {
-            alert = message
+            status = .refusal(message)
             return
         }
         let imported = Correction(
             source: source, model: model, fetchedAt: Date(), preampDb: parsed.preampDb,
             filters: parsed.filters)
         guard store.setCorrection(imported, deviceId: output.deviceId, kind: output.kind) else {
-            alert = Message.correctionUnusable
+            status = .refusal(Message.correctionUnusable)
             return
         }
         if selectedLayer == .correction { selectedFilterIndex = nil }
@@ -392,7 +381,7 @@ public final class AppModel: ObservableObject {
 
     public func clearCorrection() {
         guard store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind) else {
-            alert = Message.saveFailed
+            status = .failure(Message.saveFailed)
             return
         }
         if selectedLayer == .correction { selectedFilterIndex = nil }
@@ -405,9 +394,107 @@ public final class AppModel: ObservableObject {
     /// Removes the device's profile and hides it until it is seen again.
     public func forget(deviceId: String) {
         store.forget(deviceId: deviceId)
-        rememberedOutputs = store.rememberedOutputs()
+        refreshRemembered()
         refreshProfile()
         succeeded(.ended)
+    }
+
+    /// A remembered output's own switch. An id that is not remembered is ignored.
+    public func setRememberedEnabled(_ enabled: Bool, deviceId: String) {
+        guard let device = rememberedOutputs.first(where: { $0.deviceId == deviceId }) else {
+            return
+        }
+        store.setProfileEnabled(enabled, deviceId: deviceId, kind: device.kind)
+        refreshRemembered()
+        if deviceId == output.deviceId { refreshProfile() }
+        succeeded(.ended)
+    }
+
+    private func refreshRemembered() {
+        rememberedOutputs = store.rememberedOutputs()
+        remembered = rememberedOutputs.filter { $0.deviceId != output.deviceId }.map {
+            var device = $0
+            if device.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                device.displayName = device.kind.genericName
+            }
+            let profile = store.profile(deviceId: device.deviceId, kind: device.kind)
+            return RememberedOutputState(
+                output: device, enabled: profile.enabled,
+                soundPresetName: presetName(profile.soundPresetId),
+                correction: store.correction(deviceId: device.deviceId))
+        }
+    }
+
+    // MARK: - Globals (Settings)
+
+    public enum Daemon: Equatable {
+        case audiomxd
+        case mediaserverd
+    }
+
+    public func setAutoPreamp(_ on: Bool) {
+        writeGlobal(.ended) { $0.setAutoPreamp(on) }
+    }
+
+    /// The manual preamp, from a slider: `.changed` while it is dragged, then
+    /// `.ended`. Rounded to 0.1 dB and clamped to -24...+6; a non-number is ignored.
+    public func setPreamp(_ db: Double, phase: GesturePhase) {
+        guard db.isFinite else { return }
+        let range = GlobalSettings.preampRange
+        let stepped = min(max((db * 10).rounded() / 10, range.lowerBound), range.upperBound)
+        writeGlobal(phase) { $0.setPreamp(stepped) }
+    }
+
+    public func setTarget(_ target: ProcessingTarget) {
+        writeGlobal(.ended) { $0.setTarget(target) }
+    }
+
+    public func setDaemon(_ daemon: Daemon, on: Bool) {
+        writeGlobal(.ended) { store in
+            switch daemon {
+            case .audiomxd: store.setAudiomxd(on)
+            case .mediaserverd: store.setMediaserverd(on)
+            }
+        }
+    }
+
+    public func setVerbose(_ on: Bool) {
+        writeGlobal(.ended) { $0.setVerbose(on) }
+    }
+
+    /// The Sound a device without a profile starts with.
+    public func setNewDeviceDefault(_ presetId: String) {
+        guard store.setNewDeviceDefaultPresetId(presetId) else {
+            status = .refusal(Message.unknownPreset)
+            return
+        }
+        globals = store.globals()
+        refreshRemembered()  // devices without a profile follow the default
+        refreshProfile()
+        succeeded(.ended)
+    }
+
+    public var newDeviceDefaultName: String { presetName(globals.newDeviceDefaultPresetId) }
+
+    /// The presets a new device can start with: built-ins and named user
+    /// presets, not a device's own Custom preset.
+    public var newDeviceDefaultChoices: [PresetInfo] {
+        presets.filter { !$0.id.hasPrefix(Self.customPrefix) }
+    }
+
+    /// What "Check my setup" needs to know about this app's settings.
+    public var diagnosticsContext: DiagnosticsContext {
+        var off: Set<String> = []
+        if !globals.audiomxd { off.insert("audiomxd") }
+        if !globals.mediaserverd { off.insert("mediaserverd") }
+        return DiagnosticsContext(eqOn: globals.enabled && enabled, daemonsOff: off)
+    }
+
+    /// Writes a global, reads all of them back (the store clamps) and publishes.
+    private func writeGlobal(_ phase: GesturePhase, _ write: (SettingsStoring) -> Void) {
+        write(store)
+        globals = store.globals()
+        succeeded(phase)
     }
 
     // MARK: - Publishing
@@ -415,7 +502,7 @@ public final class AppModel: ObservableObject {
     /// After a successful write: clears the status (at a gesture's end, not
     /// mid-gesture, so a repeated publish failure doesn't flicker) and publishes.
     private func succeeded(_ phase: GesturePhase) {
-        if phase == .ended { alert = nil }
+        if phase == .ended { status = nil }
         throttle.request(phase)
     }
 
@@ -427,7 +514,7 @@ public final class AppModel: ObservableObject {
     private func publishNow() {
         guard !output.isCallRoute else { return }
         publisher.publishCurrentOutput { [weak self] ok in
-            if !ok { self?.alert = Message.publishFailed }
+            if !ok { self?.status = .failure(Message.publishFailed) }
         }
     }
 }

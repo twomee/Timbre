@@ -643,4 +643,57 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.alert, "Add a point to the Sound before saving it as a preset.")
         XCTAssertEqual(store.users.count, 1)
     }
+
+    // MARK: - Fix round 2: Custom presets belong to their device
+
+    func testPresetsHideOtherDevicesCustom() {
+        store.users = [
+            Preset(id: "user.custom.speaker", name: "Custom", filters: peaks(2)),
+            Preset(id: "user.custom.bt.AA-BB", name: "Custom", filters: peaks(3)),
+            Preset(id: "user.mine", name: "Mine", filters: peaks(1)),
+        ]
+        outputs.output = .airPods
+        let model = makeModel()
+
+        XCTAssertEqual(
+            model.presets.map(\.id),
+            ["builtin.flat", "builtin.bass-boost", "user.custom.bt.AA-BB", "user.mine"])
+
+        outputs.routeChanged(to: .speaker)
+        XCTAssertEqual(
+            model.presets.map(\.id),
+            ["builtin.flat", "builtin.bass-boost", "user.custom.speaker", "user.mine"])
+    }
+
+    func testEditingAnotherDevicesCustomForksIt() {
+        // An old store left the AirPods pointing at the speaker's Custom preset.
+        let speakerCustom = Preset(id: "user.custom.speaker", name: "Custom", filters: peaks(3))
+        store.users = [speakerCustom]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.custom.speaker")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.movePoint(0, freq: 100, gain: -5, phase: .ended)
+
+        XCTAssertEqual(store.users.first { $0.id == "user.custom.speaker" }, speakerCustom)
+        XCTAssertEqual(soundId("bt.AA-BB"), "user.custom.bt.AA-BB")
+        let forked = store.users.first { $0.id == "user.custom.bt.AA-BB" }
+        XCTAssertEqual(forked?.name, "Custom")
+        XCTAssertEqual(forked?.filters.count, 3)
+        XCTAssertEqual(forked?.filters[0].gain, -5)
+        XCTAssertEqual(model.soundPresetId, "user.custom.bt.AA-BB")
+    }
+
+    func testNamedUserPresetEditIsShared() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["speaker"] = .init(soundPresetId: "user.mine")
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.mine")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.movePoint(0, freq: 100, gain: 8, phase: .ended)
+
+        XCTAssertEqual(soundId("bt.AA-BB"), "user.mine")
+        XCTAssertEqual(soundFilters("speaker")?[0].gain, 8, "a named preset changes everywhere")
+    }
 }

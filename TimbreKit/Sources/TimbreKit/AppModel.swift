@@ -95,9 +95,18 @@ public final class AppModel: ObservableObject {
         if routeChanged { throttle.request(.ended) }
     }
 
+    /// Built-ins and user presets, without other devices' Custom presets: a
+    /// device sees, and can edit, only its own `user.custom.<deviceId>`.
     private func refreshPresets() {
-        presets = store.builtinPresets() + store.userPresets()
+        let ownCustom = customPresetId
+        let users = store.userPresets().filter {
+            !$0.id.hasPrefix(Self.customPrefix) || $0.id == ownCustom
+        }
+        presets = store.builtinPresets() + users
     }
+
+    private static let customPrefix = "user.custom."
+    private var customPresetId: String { Self.customPrefix + output.deviceId }
 
     private func refreshProfile() {
         let profile = store.profile(deviceId: output.deviceId, kind: output.kind)
@@ -258,12 +267,15 @@ public final class AppModel: ObservableObject {
         return true
     }
 
-    /// A built-in (or missing) Sound is copied to the device's
-    /// `user.custom.<deviceId>` preset, named "Custom", which is then selected,
-    /// as the Plan-2 pane did. A user preset is edited in place.
+    /// A named user preset is shared: it is edited in place, everywhere it is
+    /// used ("Save as" makes a copy). Anything else (a built-in, a missing
+    /// preset, or another device's Custom preset left by an old store) is
+    /// copied to this device's `user.custom.<deviceId>` preset, named "Custom",
+    /// which is then selected, as the Plan-2 pane did. `presets` holds only
+    /// this device's Custom preset, so another device's is never edited.
     private func writeSound(_ filters: [EQFilter]) -> Bool {
         let editsInPlace = presets.contains { $0.id == soundPresetId && !$0.isBuiltin }
-        let presetId = editsInPlace ? soundPresetId : "user.custom.\(output.deviceId)"
+        let presetId = editsInPlace ? soundPresetId : customPresetId
         guard
             store.setUserPresetFilters(
                 filters, presetId: presetId, nameIfNew: Self.customPresetName)

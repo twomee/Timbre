@@ -1,22 +1,9 @@
 #!/var/jb/bin/sh
 # Restart the audio daemons so the tweak is (un)loaded. launchd respawns them;
 # audio drops for about a second. Rootless: /bin/sh does not exist on stock iOS.
+#
+# The app is unregistered in prerm, not here: by the time postrm runs, dpkg has
+# deleted Timbre.app and `uicache -u` can no longer read its bundle id.
 PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
 killall -9 audiomxd mediaserverd >/dev/null 2>&1 || true
-
-# Unregister the app so SpringBoard drops its icon: on removal, and when a first
-# install is rolled back after postinst registered it. Not on upgrade (the new
-# postinst registers it again) nor abort-upgrade (the old files come back).
-# uicache exits 0 even on failure and reports on stderr, so any output counts
-# too. A failure only leaves a stale icon until `uicache -a`; never fatal.
-case "$1" in
-remove | purge | abort-install)
-	out=$(uicache -u /var/jb/Applications/Timbre.app 2>&1)
-	status=$?
-	if [ "$status" -ne 0 ] || [ -n "$out" ]; then
-		[ -n "$out" ] && printf '%s\n' "$out" >&2
-		echo "Timbre: uicache -u exited $status; run 'uicache -a' if a stale app icon remains" >&2
-	fi
-	;;
-esac
 exit 0

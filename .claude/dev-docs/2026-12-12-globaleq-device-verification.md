@@ -108,3 +108,8 @@ Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
 - [ ] 9. Pan versus pinch on a real device: one finger drags a point, two fingers pinch the Q, and neither gesture fires the other.
 - [ ] 10. The pane and the app do not run Check my setup at the same time: start one in each; one of them reports "Another check is running", and neither shows the other's old answer.
 - [ ] 11. The file picker imports a real ParametricEQ.txt (from Files) and the curve shows its correction.
+- [ ] 12. The arm64-only platform app launches on the arm64e phone under Dopamine and stays open (not killed by AMFI or the trust cache). Check this before anything else in the app.
+- [ ] 13. Uninstall removes the icon: `apt remove com.timbreeq.tweak` (or Sileo) leaves no Timbre icon on the home screen, and the install log shows no `uicache -u` error. Reinstall afterwards.
+- [ ] 14. Toggle the master switch in Settings → Timbre, return to the app and run Check my setup: its answer agrees with the switch (no false "your last change wasn't applied").
+- [ ] 15. Changes made in the app reach the daemons without a respring: drag a point, rename a preset's Sound, remove a correction, and hear each one at once (cfprefsd carries the writes; nothing calls `synchronize`).
+- [ ] 16. Rename and delete a user preset from its chip's long-press menu; delete asks first. Remove a correction from the Correction row's long-press menu; the dashed line goes away and the sound changes.

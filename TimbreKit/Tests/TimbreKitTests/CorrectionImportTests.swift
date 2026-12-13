@@ -75,4 +75,21 @@ final class CorrectionImportTests: XCTestCase {
         XCTAssertEqual(parsed.filters.count, 1)
         XCTAssertEqual(parsed.preampDb, -6.5)
     }
+
+    func testStatusSeverity() {
+        XCTAssertEqual(
+            CorrectionImport.status(for: ParseError.noFilters), .refusal("No filters found"))
+        XCTAssertEqual(
+            CorrectionImport.status(for: CorrectionImport.ReadError.unreadable),
+            .failure("Couldn't read that file"))
+    }
+
+    func testAfterApplyDecisions() {
+        XCTAssertEqual(
+            CorrectionImport.afterApply(.saved, output: "AirPods"),
+            .init(clearPreview: true, note: "Saved for AirPods. See it on the EQ tab"))
+        XCTAssertEqual(
+            CorrectionImport.afterApply(.refused("x"), output: "AirPods"),
+            .init(clearPreview: false, note: nil))
+    }
 }

@@ -32,6 +32,33 @@ public enum CorrectionImport {
         return ReadError.unreadable.message
     }
 
+    /// How the Find screen shows a failed import: a file that could not be read
+    /// is a failure, input that is not a usable correction is a refusal.
+    public static func status(for error: Error) -> AppStatus {
+        let text = message(for: error)
+        return error is ParseError ? .refusal(text) : .failure(text)
+    }
+
+    /// What the Find screen does with the result of applying.
+    public struct AfterApply: Equatable {
+        /// Drop the preview (the correction is stored).
+        public var clearPreview: Bool
+        /// The note to show, true before any publish returns.
+        public var note: String?
+    }
+
+    /// Decided from the synchronous outcome only: a publish failure arrives
+    /// later through the model's status, never here.
+    public static func afterApply(_ outcome: AppModel.ApplyOutcome, output: String) -> AfterApply {
+        switch outcome {
+        case .saved:
+            return AfterApply(
+                clearPreview: true, note: "Saved for \(output). See it on the EQ tab")
+        case .refused:
+            return AfterApply(clearPreview: false, note: nil)
+        }
+    }
+
     /// "Sennheiser HD 600 ParametricEQ.txt" -> "Sennheiser HD 600".
     public static func modelName(fromFileName fileName: String) -> String {
         var name = (fileName as NSString).deletingPathExtension
@@ -63,8 +90,11 @@ public enum CorrectionImport {
         }
         guard size <= ParametricEQParser.maxBytes else { throw ParseError.tooLarge }
         do {
-            let data = try Data(contentsOf: url)
-            // The file may have grown between the check and the read.
+            // Bounded read: whatever the attributes said (a file that grew, a
+            // symlink), never more than one byte past the limit is loaded.
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: ParametricEQParser.maxBytes + 1) ?? Data()
             guard data.count <= ParametricEQParser.maxBytes else { throw ParseError.tooLarge }
             return data
         } catch let error as ParseError {

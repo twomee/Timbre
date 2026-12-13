@@ -358,25 +358,39 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Correction
 
-    public func applyCorrection(_ parsed: ParsedCorrection, source: String, model: String) {
+    /// What `applyCorrection` decided, synchronously. `.saved` means the
+    /// correction is stored and a publish was requested; it says nothing about
+    /// that publish, whose failure arrives later through `status`.
+    public enum ApplyOutcome: Equatable {
+        case saved
+        case refused(String)
+    }
+
+    @discardableResult
+    public func applyCorrection(_ parsed: ParsedCorrection, source: String, model: String)
+        -> ApplyOutcome
+    {
         guard parsed.filters.contains(where: \.enabled) else {
-            status = .refusal(Message.correctionUnusable)
-            return
+            return refuseCorrection(Message.correctionUnusable)
         }
         if let message = budgetRefusal(correction: parsed.filters, sound: soundFilters) {
-            status = .refusal(message)
-            return
+            return refuseCorrection(message)
         }
         let imported = Correction(
             source: source, model: model, fetchedAt: Date(), preampDb: parsed.preampDb,
             filters: parsed.filters)
         guard store.setCorrection(imported, deviceId: output.deviceId, kind: output.kind) else {
-            status = .refusal(Message.correctionUnusable)
-            return
+            return refuseCorrection(Message.correctionUnusable)
         }
         if selectedLayer == .correction { selectedFilterIndex = nil }
         refreshProfile()
         succeeded(.ended)
+        return .saved
+    }
+
+    private func refuseCorrection(_ message: String) -> ApplyOutcome {
+        status = .refusal(message)
+        return .refused(message)
     }
 
     public func clearCorrection() {

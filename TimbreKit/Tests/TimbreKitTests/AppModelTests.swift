@@ -397,6 +397,39 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.status)
     }
 
+    @MainActor
+    func testSavedThenLaterPublishFailureShowsInStatus() throws {
+        outputs.output = .airPods
+        publisher.holdsRequests = true
+        publisher.result = false
+        let model = makeModel()
+        let parsed = ParsedCorrection(preampDb: 0, filters: peaks(2))
+
+        let outcome = model.applyCorrection(parsed, source: "S", model: "M")
+
+        XCTAssertEqual(outcome, .saved, "decided before the publish completes")
+        let after = CorrectionImport.afterApply(outcome, output: model.output.displayName)
+        XCTAssertTrue(after.clearPreview)
+        XCTAssertEqual(after.note, "Saved for \(model.output.displayName). See it on the EQ tab")
+        XCTAssertNil(model.status, "the publish has not failed yet")
+
+        publisher.runHeld()
+
+        XCTAssertEqual(model.status?.isFailure, true)
+        XCTAssertNotNil(model.correction, "still saved")
+    }
+
+    func testRefusedOutcomeKeepsPreview() {
+        outputs.output = .airPods
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "builtin.bass-boost")
+        let model = makeModel()
+        let outcome = model.applyCorrection(
+            ParsedCorrection(preampDb: 0, filters: peaks(24)), source: "S", model: "M")
+        guard case .refused(let message) = outcome else { return XCTFail("expected refusal") }
+        XCTAssertEqual(model.status, .refusal(message))
+        XCTAssertFalse(CorrectionImport.afterApply(outcome, output: "X").clearPreview)
+    }
+
     func testClearCorrection() {
         store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(2)))
         outputs.output = .airPods

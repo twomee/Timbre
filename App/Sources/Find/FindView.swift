@@ -13,6 +13,8 @@ struct FindView: View {
     @State private var showingImporter = false
     @State private var showingPaste = false
     @State private var applied: String?
+    /// Import problems, kept on this screen (the model's status is shared by every tab).
+    @State private var importStatus: AppStatus?
 
     var body: some View {
         ZStack {
@@ -29,6 +31,9 @@ struct FindView: View {
                     }
                     actionButton("Paste text", systemImage: "doc.on.clipboard") {
                         showingPaste = true
+                    }
+                    if let status = importStatus {
+                        StatusLine(status: status) { importStatus = nil }
                     }
                     if let status = model.status {
                         StatusLine(status: status) { model.status = nil }
@@ -48,6 +53,7 @@ struct FindView: View {
                 .padding(.top, 12)
             }
         }
+        .onChange(of: model.output.deviceId) { _ in applied = nil }
         .fileImporter(
             isPresented: $showingImporter, allowedContentTypes: [.plainText],
             onCompletion: fileChosen
@@ -80,7 +86,7 @@ struct FindView: View {
         beginImport()
         switch result {
         case .failure:
-            model.status = .failure(CorrectionImport.ReadError.unreadable.message)
+            reject(CorrectionImport.ReadError.unreadable)
         case .success(let url):
             // Security-scoped: access must be balanced by a stop, whatever happens.
             let scoped = url.startAccessingSecurityScopedResource()
@@ -106,7 +112,7 @@ struct FindView: View {
     }
 
     private func beginImport() {
-        model.status = nil
+        importStatus = nil
         applied = nil
     }
 
@@ -118,22 +124,19 @@ struct FindView: View {
 
     private func reject(_ error: Error) {
         parsed = nil
-        model.status = .refusal(CorrectionImport.message(for: error))
+        importStatus = CorrectionImport.status(for: error)
     }
 
     private func apply() {
         guard let parsed else { return }
         let name = CorrectionImport.model(modelName)
-        model.applyCorrection(parsed, source: CorrectionImport.source(source), model: name)
-        // A refusal (the filter budget) changed nothing: keep the preview and
-        // its message. A failure (the publish) happened after the correction
-        // was saved: it is saved, so the preview goes and the message stays.
-        if let status = model.status, !status.isFailure { return }
-        self.parsed = nil
-        if model.status == nil {
-            applied =
-                "Applied \(name.isEmpty ? "the correction" : name) to \(model.output.displayName). See it on the EQ tab."
-        }
+        let outcome = model.applyCorrection(
+            parsed, source: CorrectionImport.source(source), model: name)
+        // Decided from the outcome alone; a later publish failure shows through
+        // the model's status line.
+        let after = CorrectionImport.afterApply(outcome, output: model.output.displayName)
+        if after.clearPreview { self.parsed = nil }
+        applied = after.note
     }
 }
 
@@ -149,7 +152,7 @@ private struct PasteSheet: View {
         self.submit = submit
         // TextEditor is a UITextView before iOS 16: clear its opaque background
         // before it is created so the card shows through.
-        UITextView.appearance().backgroundColor = .clear
+        if #unavailable(iOS 16) { UITextView.appearance().backgroundColor = .clear }
     }
 
     var body: some View {

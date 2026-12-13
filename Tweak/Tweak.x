@@ -130,6 +130,12 @@ static void pull_settings(void)
 	switch (status) {
 	case GEQ_WIRE_OK:
 		gReadFailureLogged = 0;
+		/* Same generation as the config already applied: every publish bumps
+		 * the generation, so nothing changed (a repeated notification, e.g.
+		 * a publish that re-posted the same state). Skip the gain cap and
+		 * the store. gHasConfig is cleared on an empty read, so a republish
+		 * after the state was lost is never mistaken for "unchanged". */
+		if (atomic_load(&gHasConfig) && generation == gAppliedGeneration) break;
 		/* The channel is open to any process that can post to notifyd, so
 		 * bound what a forged message can do (settings queue, not realtime). */
 		if (geq_config_limit_gain(&cfg, GEQ_MAX_PEAK_GAIN_DB))

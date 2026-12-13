@@ -29,8 +29,10 @@
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stddef.h>
+#import <sys/resource.h>
 
 #import "../Shared/geq_config_slot.h"
+#import "../Shared/geq_cpu.h"
 #import "../Shared/geq_policy.h"
 #import "../Shared/geq_publish.h"
 #import "../Shared/geq_status.h"
@@ -96,9 +98,23 @@ static int gListening; /* the CHANGED handler is registered */
 static char gStatusName[96];              /* GEQ_NOTIFY_STATUS_PREFIX + process name */
 static int gStatusToken = NOTIFY_TOKEN_INVALID;
 
+/* CPU meter: wall time spent in Timbre's own code (the AudioUnitRender hook
+ * outside %orig, plus pull_settings), in mach ticks, and how many renders were
+ * timed. Written with relaxed adds; read on gSettingsQueue for the status
+ * reply. Diagnostics only: nothing orders against them. */
+static _Atomic uint64_t gTimbreTicks;
+static _Atomic uint64_t gTimbreRenders;
+static char gCpuName[96]; /* GEQ_NOTIFY_CPU_PREFIX + process name */
+static int gCpuToken = NOTIFY_TOKEN_INVALID;
+
+static inline uint64_t ns_from_ticks(uint64_t ticks)
+{
+	return (uint64_t)((double)ticks * gTicksToNs);
+}
+
 static inline uint64_t now_ns(void)
 {
-	return (uint64_t)((double)mach_absolute_time() * gTicksToNs);
+	return ns_from_ticks(mach_absolute_time());
 }
 
 #pragma mark - Settings (non-realtime)
@@ -120,7 +136,7 @@ static int wire_set_refused(void *ctx, int slot, uint64_t word)
 }
 
 /* Runs on gSettingsQueue (serial), so gConfig has a single writer. */
-static void pull_settings(void)
+static void apply_settings(void)
 {
 	const geq_wire_io io = {gWireTokens, wire_get, wire_set_refused};
 	geq_config cfg;
@@ -187,13 +203,56 @@ static void pull_settings(void)
 	}
 }
 
+/* The settings-queue entry point: apply_settings, timed for the CPU meter. */
+static void pull_settings(void)
+{
+	const uint64_t start = mach_absolute_time();
+	apply_settings();
+	atomic_fetch_add_explicit(&gTimbreTicks, mach_absolute_time() - start,
+				  memory_order_relaxed);
+}
+
 #pragma mark - Status reply (non-realtime)
+
+/* CPU time (user + system) of this whole process so far, in ns; 0 on failure. */
+static uint64_t process_cpu_ns(void)
+{
+	struct rusage ru;
+	if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+	const uint64_t user =
+		(uint64_t)ru.ru_utime.tv_sec * 1000000000ULL + (uint64_t)ru.ru_utime.tv_usec * 1000ULL;
+	const uint64_t sys =
+		(uint64_t)ru.ru_stime.tv_sec * 1000000000ULL + (uint64_t)ru.ru_stime.tv_usec * 1000ULL;
+	return user + sys;
+}
+
+/* Publishes the CPU word BEFORE the status post, so a reader that wakes on the
+ * status post finds a fresh word. Failure only loses the CPU line. */
+static void answer_cpu_request(void)
+{
+	const geq_cpu_report report = {
+		geq_cpu_ms_from_ns(process_cpu_ns()),
+		geq_cpu_ms_from_ns(ns_from_ticks(atomic_load_explicit(&gTimbreTicks,
+								      memory_order_relaxed)))};
+	/* Public numbers only: no identifiers. One line per user-initiated check. */
+	os_log(gLog, "[%{public}s] cpu: process %u ms, timbre %u ms, renders %llu", gProcessName,
+	       (unsigned)report.process_cpu_ms, (unsigned)report.timbre_cpu_ms,
+	       (unsigned long long)atomic_load_explicit(&gTimbreRenders, memory_order_relaxed));
+
+	if (gCpuToken == NOTIFY_TOKEN_INVALID) return;
+	uint32_t rc = notify_set_state(gCpuToken, geq_cpu_pack(&report));
+	if (rc == NOTIFY_STATUS_OK) rc = notify_post(gCpuName);
+	if (rc != NOTIFY_STATUS_OK)
+		os_log_error(gLog, "[%{public}s] cpu reply failed: %u", gProcessName, rc);
+}
 
 /* Runs on gSettingsQueue. Answers a "Check my setup" request: a snapshot in
  * one 64-bit state on this process's reply name, then a post. */
 static void answer_status_request(void)
 {
 	if (gStatusToken == NOTIFY_TOKEN_INVALID) return;
+
+	answer_cpu_request();
 
 	geq_status st = {0};
 	st.loaded = 1;
@@ -236,6 +295,17 @@ static void register_status_reply(dispatch_queue_t queue)
 			     gProcessName);
 		return;
 	}
+	/* The CPU word is optional: if its name does not register, log once and
+	 * keep answering the status request without it. */
+	const int cn = snprintf(gCpuName, sizeof(gCpuName), "%s%s", GEQ_NOTIFY_CPU_PREFIX,
+				gProcessName);
+	if (cn < 0 || (size_t)cn >= sizeof(gCpuName) ||
+	    notify_register_check(gCpuName, &gCpuToken) != NOTIFY_STATUS_OK) {
+		gCpuToken = NOTIFY_TOKEN_INVALID;
+		os_log_error(gLog, "[%{public}s] cpu meter unavailable (name register failed)",
+			     gProcessName);
+	}
+
 	uint32_t rc = notify_register_check(gStatusName, &gStatusToken);
 	if (rc != NOTIFY_STATUS_OK) {
 		gStatusToken = NOTIFY_TOKEN_INVALID;
@@ -327,6 +397,26 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 
 #pragma mark - Hooks
 
+/* Everything the hook does after %orig returns (timed as Timbre's own CPU). */
+static OSStatus finish_render(OSStatus status, AudioUnitRenderActionFlags *ioActionFlags,
+			      AudioBufferList *ioData, UInt32 inNumberFrames, geq_stream *s,
+			      geq_role role, const geq_render_frame *frame, uint64_t t)
+{
+	if (status != noErr || !ioData || ioData->mNumberBuffers == 0 || inNumberFrames == 0)
+		return status;
+	if (ioActionFlags && (*ioActionFlags & kAudioUnitRenderAction_OutputIsSilence))
+		return status;
+
+	if (role == GEQ_ROLE_OUTPUT)
+		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
+	if (!frame->processes) return status;
+
+	if (geq_stream_render(s, &gConfig, (geq_audio_buffer *)ioData->mBuffers,
+			      ioData->mNumberBuffers, inNumberFrames))
+		atomic_store_explicit(&gLastProcessedNs, t, memory_order_relaxed);
+	return status;
+}
+
 %group AudioDaemon
 
 %hookf(OSStatus, AudioUnitRender, AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionFlags,
@@ -338,7 +428,8 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 
 	/* Decide BEFORE %orig: renders nested inside this one run during %orig
 	 * and need to know whether this render will equalize their output. */
-	const uint64_t t = now_ns();
+	const uint64_t t0 = mach_absolute_time();
+	const uint64_t t = ns_from_ticks(t0);
 	geq_stream *s = geq_registry_acquire(&gRegistry, (uintptr_t)inUnit, inOutputBusNumber, t);
 	if (s && atomic_load_explicit(&s->needs_describe, memory_order_acquire))
 		describe_stream(s, inUnit, inOutputBusNumber);
@@ -364,22 +455,21 @@ static void report_nesting(geq_stream *s, AudioUnit unit, UInt32 bus,
 	}
 
 	if (gFrameKeyReady) pthread_setspecific(gFrameKey, &frame);
+	/* CPU meter: our time is entry..here and after-%orig..return. %orig
+	 * (the audio server's own work, including nested renders) is excluded. */
+	const uint64_t t_before = mach_absolute_time();
 	const OSStatus status = %orig;
+	const uint64_t t_after = mach_absolute_time();
 	if (gFrameKeyReady) pthread_setspecific(gFrameKey, parent);
 
-	if (status != noErr || !ioData || ioData->mNumberBuffers == 0 || inNumberFrames == 0)
-		return status;
-	if (ioActionFlags && (*ioActionFlags & kAudioUnitRenderAction_OutputIsSilence))
-		return status;
+	const OSStatus result =
+		finish_render(status, ioActionFlags, ioData, inNumberFrames, s, role, &frame, t);
 
-	if (role == GEQ_ROLE_OUTPUT)
-		atomic_store_explicit(&gLastOutputStageNs, t, memory_order_relaxed);
-	if (!frame.processes) return status;
-
-	if (geq_stream_render(s, &gConfig, (geq_audio_buffer *)ioData->mBuffers,
-			      ioData->mNumberBuffers, inNumberFrames))
-		atomic_store_explicit(&gLastProcessedNs, t, memory_order_relaxed);
-	return status;
+	atomic_fetch_add_explicit(&gTimbreTicks,
+				  (t_before - t0) + (mach_absolute_time() - t_after),
+				  memory_order_relaxed);
+	atomic_fetch_add_explicit(&gTimbreRenders, 1, memory_order_relaxed);
+	return result;
 }
 
 %hookf(OSStatus, AudioUnitInitialize, AudioUnit inUnit)

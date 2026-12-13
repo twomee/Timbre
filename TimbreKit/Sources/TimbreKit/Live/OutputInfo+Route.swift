@@ -18,16 +18,6 @@ extension OutputInfo {
         self.init(
             deviceId: editable.deviceId, kind: OutputKind(editable.kind),
             displayName: TMBPaneSupport.displayName(for: editable),
-            isCallRoute: TMBPaneSupport.isCallRouteOutput(route),
-            portType: editable.portType, uid: editable.rawUid)
-    }
-
-    /// The TMBOutput the publisher resolves; nil if the route fields no longer
-    /// give this device id.
-    var tmbOutput: TMBOutput? {
-        guard let rebuilt = TMBOutput(portType: portType, uid: uid, name: displayName),
-            rebuilt.deviceId == deviceId
-        else { return nil }
-        return rebuilt
+            isCallRoute: TMBPaneSupport.isCallRouteOutput(route))
     }
 }

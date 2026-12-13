@@ -17,27 +17,17 @@ public struct OutputInfo: Equatable {
     /// The route is a call (earpiece or Bluetooth HFP): edits are stored but
     /// not published, and take effect after the call.
     public var isCallRoute: Bool
-    /// The route's AVAudioSession port type and UID, so the live publisher can
-    /// rebuild the TMBOutput. Empty in tests.
-    public var portType: String
-    public var uid: String
 
-    public init(
-        deviceId: String, kind: OutputKind, displayName: String, isCallRoute: Bool,
-        portType: String = "", uid: String = ""
-    ) {
+    public init(deviceId: String, kind: OutputKind, displayName: String, isCallRoute: Bool) {
         self.deviceId = deviceId
         self.kind = kind
         self.displayName = displayName
         self.isCallRoute = isCallRoute
-        self.portType = portType
-        self.uid = uid
     }
 
     /// The built-in speaker: what the app edits with no route (TMBPaneSupport outputOrSpeaker:).
     public static let speaker = OutputInfo(
-        deviceId: "speaker", kind: .speaker, displayName: "iPhone Speaker", isCallRoute: false,
-        portType: "Speaker")
+        deviceId: "speaker", kind: .speaker, displayName: "iPhone Speaker", isCallRoute: false)
 }
 
 /// Tells the app which output to edit, and when that changes.

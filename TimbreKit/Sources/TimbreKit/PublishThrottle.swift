@@ -1,7 +1,9 @@
 import Foundation
 
-/// Where a gesture is: still moving, or released.
+/// Where a gesture is: starting, still moving, or released. Single-shot
+/// edits (a tap, a menu choice) use `.ended`.
 public enum GesturePhase: Equatable {
+    case began
     case changed
     case ended
 }
@@ -49,7 +51,7 @@ public final class PublishThrottle {
             trailing?.cancel()
             trailing = nil
             publish()
-        case .changed:
+        case .began, .changed:
             guard trailing == nil else { return }  // the trailing publish will carry this change
             let now = clock.now()
             let wait = lastPublish.map { $0 + Self.interval - now } ?? 0

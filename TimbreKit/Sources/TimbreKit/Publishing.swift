@@ -1,6 +1,7 @@
-/// Publishes an output's stored profile to the audio daemons.
+/// Asks for the current output's stored profile to be published to the audio daemons.
 public protocol Publishing: AnyObject {
-    /// Never blocks the caller: the publish runs on a background queue.
-    /// `completion` runs on the main queue with the result.
-    func publish(for output: OutputInfo, completion: @escaping (Bool) -> Void)
+    /// Never blocks the caller. The publish reads the route and the store when
+    /// it runs, is coalesced with requests still waiting (whose completions are
+    /// dropped) and skips call routes. `completion` runs on the main queue.
+    func publishCurrentOutput(completion: @escaping (Bool) -> Void)
 }

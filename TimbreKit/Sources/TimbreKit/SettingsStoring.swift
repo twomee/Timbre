@@ -35,9 +35,11 @@ public protocol SettingsStoring: AnyObject {
     func setProfileEnabled(_ enabled: Bool, deviceId: String, kind: OutputKind)
     func setSoundPresetId(_ presetId: String, deviceId: String, kind: OutputKind)
 
-    // Corrections. A correction whose filters decode to nothing is refused (the stored one stays).
+    // Corrections
     func correction(deviceId: String) -> Correction?
-    func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind)
+    /// Stores (or with nil clears) the correction. False when the store refused
+    /// it (its filters decode to nothing); the stored one then stays.
+    func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) -> Bool
 
     // Presets
     func builtinPresets() -> [Preset]

@@ -93,4 +93,13 @@ final class PublishThrottleTests: XCTestCase {
         throttle.request(.changed)
         XCTAssertEqual(published, [0, 7])
     }
+
+    func testBeganIsThrottledLikeChanged() {
+        throttle.request(.began)
+        stored = 8
+        throttle.request(.began)
+        XCTAssertEqual(published, [0])
+        clock.advance(by: PublishThrottle.interval)
+        XCTAssertEqual(published, [0, 8])
+    }
 }

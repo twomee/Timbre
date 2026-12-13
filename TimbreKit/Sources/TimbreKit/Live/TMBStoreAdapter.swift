@@ -33,8 +33,16 @@ public final class TMBStoreAdapter: SettingsStoring {
         }
     }
 
-    public func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) {
+    /// TMBStore's setter returns nothing, so the result is read back: the
+    /// stored filters must be the ones written (the engine keeps enabled ones, at most 24).
+    public func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind)
+        -> Bool
+    {
         store.setCorrection(correction?.dict, forDeviceId: deviceId, kind: kind.deviceKind)
+        let stored = self.correction(deviceId: deviceId)
+        guard let correction else { return stored == nil }
+        let expected = correction.filters.filter(\.enabled).prefix(FilterBudget.limit)
+        return stored?.filters == Array(expected)
     }
 
     public func builtinPresets() -> [Preset] {

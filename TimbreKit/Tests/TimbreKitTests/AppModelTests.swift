@@ -16,6 +16,7 @@ final class AppModelTests: XCTestCase {
         publisher = RecordingPublisher()
         outputs = FakeOutputs(.speaker)
         clock = ManualClock()
+        publisher.route = { [unowned self] in self.outputs.output }
     }
 
     private func makeModel() -> AppModel {
@@ -444,5 +445,202 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.enabled)
         XCTAssertEqual(model.soundPresetId, "builtin.bass-boost")
         XCTAssertEqual(model.soundFilters, store.builtins[1].filters)
+    }
+
+    // MARK: - Fix round 1: publishing follows the route
+
+    func testRouteChangeRequestsPublish() {
+        let model = makeModel()
+        XCTAssertEqual(publisher.requests, 0)
+
+        outputs.routeChanged(to: .airPods)
+        XCTAssertEqual(publisher.published, [.airPods])
+
+        // Same device again: nothing to publish.
+        model.reload()
+        XCTAssertEqual(publisher.requests, 1)
+
+        // A call on the headset (same device, call state flips): skipped; its end publishes.
+        var call = OutputInfo.airPods
+        call.isCallRoute = true
+        outputs.routeChanged(to: call)
+        XCTAssertEqual(publisher.requests, 1)
+        outputs.routeChanged(to: .airPods)
+        XCTAssertEqual(publisher.published, [.airPods, .airPods])
+    }
+
+    func testCallRoutePublishesNothing() {
+        let receiver = TMBOutput(portType: "Receiver", uid: "", name: "Receiver")
+        outputs.output = OutputInfo(editableFor: receiver)
+        let model = makeModel()
+
+        model.toggleEnabled()
+        model.addPoint(at: 1000, gain: 3)
+        model.movePoint(0, freq: 40, gain: 2, phase: .began)
+        model.movePoint(0, freq: 40, gain: 3, phase: .ended)
+
+        XCTAssertEqual(store.profiles["speaker"]?.enabled, true, "edits are stored")
+        XCTAssertEqual(publisher.requests, 0)
+    }
+
+    func testPublishesGoThroughTheCoalescingEntryPoint() {
+        // A drag on the speaker while the publish lock is busy, then AirPods connect.
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(4))]
+        store.profiles["speaker"] = .init(soundPresetId: "user.mine")
+        publisher.holdsRequests = true
+        let model = makeModel()
+        model.movePoint(0, freq: 100, gain: 1, phase: .began)
+        for step in 2...10 {
+            clock.advance(by: 0.040)
+            model.movePoint(0, freq: 100, gain: Double(step), phase: .changed)
+        }
+        model.movePoint(0, freq: 100, gain: 11, phase: .ended)
+        outputs.routeChanged(to: .airPods)
+        XCTAssertGreaterThan(publisher.requests, 2)
+
+        publisher.runHeld()
+
+        // One publish, of the output actually playing: never the old device's config.
+        XCTAssertEqual(publisher.published, [.airPods])
+        XCTAssertEqual(soundFilters("speaker")?[0].gain, 11, "the drag stays on the speaker")
+    }
+
+    // MARK: - Fix round 1: gestures across a route change
+
+    func testRouteChangeCancelsLiveGesture() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(4))]
+        store.profiles["speaker"] = .init(soundPresetId: "user.mine")
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "builtin.bass-boost")
+        let model = makeModel()
+        model.movePoint(3, freq: 500, gain: 6, phase: .began)
+        XCTAssertEqual(soundFilters("speaker")?[3].gain, 6)
+
+        outputs.routeChanged(to: .airPods)
+        let before = store.snapshot
+        model.movePoint(3, freq: 700, gain: 9, phase: .changed)
+        model.movePoint(3, freq: 800, gain: 10, phase: .ended)
+
+        XCTAssertEqual(store.snapshot, before, "nothing reaches the new device")
+        XCTAssertEqual(soundId("bt.AA-BB"), "builtin.bass-boost")
+
+        // The next gesture edits the AirPods.
+        model.movePoint(3, freq: 250, gain: -2, phase: .began)
+        model.movePoint(3, freq: 250, gain: -3, phase: .ended)
+        XCTAssertEqual(soundFilters("bt.AA-BB")?[3].gain, -3)
+    }
+
+    func testCancelledGestureWithoutEndDoesNotBlockTheNext() {
+        let model = makeModel()
+        model.movePoint(0, freq: 40, gain: 1, phase: .began)
+        outputs.routeChanged(to: .airPods)
+        // The cancelled drag's .ended never arrives; a new gesture begins.
+        model.movePoint(0, freq: 40, gain: 5, phase: .began)
+        XCTAssertEqual(soundFilters("bt.AA-BB")?[0].gain, 5)
+    }
+
+    func testCallStartDoesNotCancelGestureOnSameDevice() {
+        let model = makeModel()
+        model.selectedFilterIndex = 0
+        model.movePoint(0, freq: 40, gain: 1, phase: .began)
+        var call = OutputInfo.speaker
+        call.isCallRoute = true
+        outputs.routeChanged(to: call)
+        model.movePoint(0, freq: 40, gain: 4, phase: .ended)
+        XCTAssertEqual(soundFilters("speaker")?[0].gain, 4)
+        XCTAssertEqual(model.selectedFilterIndex, 0)
+    }
+
+    // MARK: - Fix round 1: minor findings
+
+    func testAddPointRefusedWhenLayerFull() {
+        let free = (0..<24).map { EQFilter(type: .peak, freq: 100 + Double($0), gain: 0, q: 1) }
+        store.users = [Preset(id: "user.full", name: "Full", filters: free)]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.full")
+        outputs.output = .airPods
+        let model = makeModel()
+        let before = store.snapshot
+
+        model.addPoint(at: 5000, gain: 0)
+
+        XCTAssertEqual(model.alert, "A layer holds at most 24 filters.")
+        XCTAssertEqual(store.snapshot, before)
+    }
+
+    func testCorrectionRefusedByStoreAlerts() {
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(2)))
+        store.refusesCorrections = true
+        outputs.output = .airPods
+        let model = makeModel()
+        publisher.published.removeAll()
+
+        model.applyCorrection(
+            ParsedCorrection(preampDb: 0, filters: peaks(3)), source: "S", model: "M")
+        XCTAssertEqual(model.alert, "The correction has no usable filters.")
+        model.alert = nil
+
+        model.selectedLayer = .correction
+        model.movePoint(0, freq: 300, gain: 1, phase: .ended)
+        XCTAssertEqual(model.alert, "Couldn't save the change.")
+        XCTAssertEqual(store.correction(deviceId: "bt.AA-BB")?.filters.count, 2)
+        XCTAssertEqual(publisher.published, [])
+    }
+
+    func testEditingUserPresetRefreshesPresetList() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.mine")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.movePoint(0, freq: 100, gain: -7, phase: .ended)
+
+        XCTAssertEqual(model.presets.first { $0.id == "user.mine" }?.filters[0].gain, -7)
+    }
+
+    func testSmallerSoundAllowedWhenAlreadyOver() {
+        // Hand-edited store: 22 + 4 is already over 24.
+        store.users = [
+            Preset(id: "user.four", name: "Four", filters: peaks(4)),
+            Preset(id: "user.three", name: "Three", filters: peaks(3)),
+        ]
+        store.profiles["bt.AA-BB"] = .init(
+            soundPresetId: "user.four", correction: Correction(filters: peaks(22)))
+        outputs.output = .airPods
+        let model = makeModel()
+
+        // 22 + 3 is still over, but lower: allowed, so the user can work back down.
+        model.selectSound("user.three")
+
+        XCTAssertNil(model.alert)
+        XCTAssertEqual(soundId("bt.AA-BB"), "user.three")
+    }
+
+    func testRefusedDragAlertsOncePerGesture() {
+        var sound = peaks(4)
+        sound.append(EQFilter(type: .peak, freq: 9000, gain: 0, q: 1))
+        store.users = [Preset(id: "user.five", name: "Five", filters: sound)]
+        store.profiles["bt.AA-BB"] = .init(
+            soundPresetId: "user.five", correction: Correction(filters: peaks(20)))
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.movePoint(4, freq: 9000, gain: 2, phase: .began)
+        XCTAssertNotNil(model.alert)
+        model.alert = nil
+        model.movePoint(4, freq: 9000, gain: 3, phase: .changed)
+        XCTAssertNil(model.alert, "not presented again mid-drag")
+        model.movePoint(4, freq: 9000, gain: 4, phase: .ended)
+        XCTAssertNotNil(model.alert, "the release says why it did not stick")
+    }
+
+    func testSaveEmptySoundExplainsWhy() {
+        store.users = [Preset(id: "user.empty", name: "Empty", filters: [])]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.empty")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        model.saveSoundAs(name: "Nothing")
+
+        XCTAssertEqual(model.alert, "Add a point to the Sound before saving it as a preset.")
+        XCTAssertEqual(store.users.count, 1)
     }
 }

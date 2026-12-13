@@ -64,14 +64,20 @@ final class FakeStore: SettingsStoring {
 
     func correction(deviceId: String) -> Correction? { profiles[deviceId]?.correction }
 
-    func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) {
+    /// Makes every non-nil correction write fail, as a store that refuses it.
+    var refusesCorrections = false
+
+    func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) -> Bool {
         guard let correction else {
             if profiles[deviceId] != nil { profiles[deviceId]?.correction = nil }
-            return
+            return true
         }
         // A correction with no enabled filter is refused and the stored one kept.
-        guard correction.filters.contains(where: \.enabled) else { return }
+        guard !refusesCorrections, correction.filters.contains(where: \.enabled) else {
+            return false
+        }
         update(deviceId, kind: kind) { $0.correction = correction }
+        return true
     }
 
     func builtinPresets() -> [Preset] { builtins }
@@ -131,17 +137,33 @@ final class FakeStore: SettingsStoring {
     }
 }
 
-/// Records every publish. `onPublish` runs at publish time (to look at the
-/// store as the publisher would); `result` is what the completion reports.
+/// The only way to publish is the coalescing entry point, as in
+/// TMBPublisher: a request reads the route (`route`) when it runs. With
+/// `holdsRequests`, requests wait (as behind a busy publish lock) and
+/// `runHeld()` runs them as the real queue does: all waiting requests become
+/// one publish. `onPublish` runs at publish time, to look at the store then.
 final class RecordingPublisher: Publishing {
-    var published: [OutputInfo] = []
+    var route: () -> OutputInfo = { .speaker }
     var result = true
+    var holdsRequests = false
     var onPublish: ((OutputInfo) -> Void)?
+    private(set) var requests = 0
+    var published: [OutputInfo] = []
+    private var held: [(Bool) -> Void] = []
 
-    func publish(for output: OutputInfo, completion: @escaping (Bool) -> Void) {
+    func publishCurrentOutput(completion: @escaping (Bool) -> Void) {
+        requests += 1
+        held.append(completion)
+        if !holdsRequests { runHeld() }
+    }
+
+    func runHeld() {
+        guard let last = held.last else { return }
+        held.removeAll()
+        let output = route()
         published.append(output)
         onPublish?(output)
-        completion(result)
+        last(result)  // coalesced requests' completions are dropped
     }
 }
 

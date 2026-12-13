@@ -22,6 +22,8 @@ public final class AppModel: ObservableObject {
         static let saveFailed = "Couldn't save the change."
         static let presetNameNeeded = "Enter a name for the preset."
         static let presetSaveFailed = "Couldn't save the preset."
+        static let presetEmpty = "Add a point to the Sound before saving it as a preset."
+        static let layerFull = "A layer holds at most 24 filters."
         static let renameFailed = "Couldn't rename the preset."
         static let deleteFailed = "Couldn't delete the preset."
         static let correctionUnusable = "The correction has no usable filters."
@@ -48,6 +50,7 @@ public final class AppModel: ObservableObject {
     private let outputs: OutputProviding
     private let clock: ThrottleClock
     private let scheduler: ThrottleScheduler
+    private var gesture = GestureGate()
     private lazy var throttle = PublishThrottle(clock: clock, scheduler: scheduler) {
         [weak self] in self?.publishNow()
     }
@@ -68,14 +71,28 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Reading
 
-    /// Re-reads the output and everything shown from the store.
+    /// Re-reads the output and everything shown from the store. Runs on every
+    /// route change; the app should also call it when it becomes active, since
+    /// a route change while it was suspended may not be delivered.
+    ///
+    /// When the edited device changes, a live gesture is cancelled and the
+    /// selection cleared. When the device or its call state changes, one
+    /// publish is requested, so the app's own pending publish can never leave
+    /// the new route on the old device's config (it is coalesced, and harmless
+    /// if SpringBoard already published).
     public func reload() {
         let current = outputs.current()
-        if current != output { selectedFilterIndex = nil }
+        let deviceChanged = current.deviceId != output.deviceId
+        let routeChanged = deviceChanged || current.isCallRoute != output.isCallRoute
+        if deviceChanged {
+            gesture.cancel()
+            selectedFilterIndex = nil
+        }
         output = current
         refreshPresets()
         refreshProfile()
         rememberedOutputs = store.rememberedOutputs()
+        if routeChanged { throttle.request(.ended) }
     }
 
     private func refreshPresets() {
@@ -113,9 +130,7 @@ public final class AppModel: ObservableObject {
             alert = Message.unknownPreset
             return
         }
-        if let message = FilterBudget.check(correction: correction?.filters ?? [], sound: filters)
-            .message
-        {
+        if let message = budgetRefusal(correction: correction?.filters ?? [], sound: filters) {
             alert = message
             return
         }
@@ -130,6 +145,10 @@ public final class AppModel: ObservableObject {
     public func saveSoundAs(name: String) {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             alert = Message.presetNameNeeded
+            return
+        }
+        guard !soundFilters.isEmpty else {
+            alert = Message.presetEmpty
             return
         }
         guard let id = store.addUserPreset(name: name, filters: soundFilters) else {
@@ -172,6 +191,8 @@ public final class AppModel: ObservableObject {
         if added { selectedFilterIndex = filters(of: selectedLayer).count - 1 }
     }
 
+    /// Part of a gesture: `phase` `.began`, `.changed`, then `.ended`. If the
+    /// output changes mid-gesture, the rest of that gesture is ignored.
     public func movePoint(_ index: Int, freq: Double, gain: Double, phase: GesturePhase) {
         editPoint(index, phase: phase) {
             $0.freq = FilterLimits.clamp(freq, to: FilterLimits.freq)
@@ -179,12 +200,13 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// Part of a gesture, like `movePoint`.
     public func setQ(_ index: Int, q: Double, phase: GesturePhase) {
         editPoint(index, phase: phase) { $0.q = FilterLimits.clamp(q, to: FilterLimits.q) }
     }
 
     public func setType(_ index: Int, type: FilterType) {
-        editPoint(index, phase: .ended) { $0.type = type }
+        editPoint(index, phase: .ended, isGesture: false) { $0.type = type }
     }
 
     public func deletePoint(_ index: Int) {
@@ -192,28 +214,37 @@ public final class AppModel: ObservableObject {
         if edit(.ended, { $0.remove(at: index) }) { selectedFilterIndex = nil }
     }
 
-    /// An index that is not a point of the selected layer is ignored.
-    private func editPoint(_ index: Int, phase: GesturePhase, _ change: (inout EQFilter) -> Void) {
+    /// An index that is not a point of the selected layer is ignored, and so
+    /// is the rest of a gesture cancelled by an output change.
+    private func editPoint(
+        _ index: Int, phase: GesturePhase, isGesture: Bool = true,
+        _ change: (inout EQFilter) -> Void
+    ) {
+        if isGesture, !gesture.admit(phase) { return }
         guard filters(of: selectedLayer).indices.contains(index) else { return }
         edit(phase) { change(&$0[index]) }
     }
 
     /// Applies `change` to the selected layer, checks the budget, writes, reads
-    /// back and publishes. A change that adds filters past the budget is refused;
-    /// one that does not add any (a move, a delete) is allowed even when a
-    /// hand-edited store is already over.
+    /// back and publishes. Refused (nothing written): a change that takes the
+    /// budget past 24 (`budgetRefusal`), or a layer past 24 entries (the store
+    /// would cut the list, free 0 dB peaks included).
     @discardableResult
     private func edit(_ phase: GesturePhase, _ change: (inout [EQFilter]) -> Void) -> Bool {
         let layer = selectedLayer
         var updated = filters(of: layer)
+        let countBefore = updated.count
         change(&updated)
         let correctionFilters = layer == .correction ? updated : correction?.filters ?? []
         let sound = layer == .sound ? updated : soundFilters
-        let budget = FilterBudget.check(correction: correctionFilters, sound: sound)
-        let before = FilterBudget.cost(correction?.filters ?? []) + FilterBudget.cost(soundFilters)
-        let after = FilterBudget.cost(correctionFilters) + FilterBudget.cost(sound)
-        if let message = budget.message, after > before {
-            alert = message
+        if updated.count > FilterBudget.limit, updated.count > countBefore {
+            alert = Message.layerFull
+            return false
+        }
+        if let message = budgetRefusal(correction: correctionFilters, sound: sound) {
+            // Once per gesture, so a refused drag does not re-present the alert.
+            if phase == .ended || !gesture.hasAlerted { alert = message }
+            gesture.hasAlerted = true
             return false
         }
 
@@ -239,22 +270,33 @@ public final class AppModel: ObservableObject {
         else { return false }
         if presetId != soundPresetId {
             store.setSoundPresetId(presetId, deviceId: output.deviceId, kind: output.kind)
-            refreshPresets()
         }
+        refreshPresets()  // the picker shows the edited preset's filters
         return true
     }
 
     /// Edits the stored correction in place (source, model and preamp kept).
     /// Removing its last filter clears it: the store refuses an empty correction.
     private func writeCorrection(_ filters: [EQFilter]) -> Bool {
-        guard filters.contains(where: \.enabled) else {
-            store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind)
-            return true
+        guard !filters.isEmpty else {
+            return store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind)
         }
         var updated = correction ?? Correction(filters: [])
         updated.filters = filters
-        store.setCorrection(updated, deviceId: output.deviceId, kind: output.kind)
-        return true
+        return store.setCorrection(updated, deviceId: output.deviceId, kind: output.kind)
+    }
+
+    /// The budget message when Correction + Sound would pass 24 filters and the
+    /// change adds cost. One rule for every edit: a change that lowers the
+    /// cost (a smaller Sound, a delete) is allowed even on a hand-edited store
+    /// that is already over, so the user can always get back under.
+    private func budgetRefusal(correction newCorrection: [EQFilter], sound newSound: [EQFilter])
+        -> String?
+    {
+        let before = FilterBudget.cost(correction?.filters ?? []) + FilterBudget.cost(soundFilters)
+        let after = FilterBudget.cost(newCorrection) + FilterBudget.cost(newSound)
+        guard after > before else { return nil }
+        return FilterBudget.check(correction: newCorrection, sound: newSound).message
     }
 
     // MARK: - Correction
@@ -264,22 +306,27 @@ public final class AppModel: ObservableObject {
             alert = Message.correctionUnusable
             return
         }
-        if let message = FilterBudget.check(correction: parsed.filters, sound: soundFilters).message
-        {
+        if let message = budgetRefusal(correction: parsed.filters, sound: soundFilters) {
             alert = message
             return
         }
         let imported = Correction(
             source: source, model: model, fetchedAt: Date(), preampDb: parsed.preampDb,
             filters: parsed.filters)
-        store.setCorrection(imported, deviceId: output.deviceId, kind: output.kind)
+        guard store.setCorrection(imported, deviceId: output.deviceId, kind: output.kind) else {
+            alert = Message.correctionUnusable
+            return
+        }
         if selectedLayer == .correction { selectedFilterIndex = nil }
         refreshProfile()
         throttle.request(.ended)
     }
 
     public func clearCorrection() {
-        store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind)
+        guard store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind) else {
+            alert = Message.saveFailed
+            return
+        }
         if selectedLayer == .correction { selectedFilterIndex = nil }
         refreshProfile()
         throttle.request(.ended)
@@ -297,14 +344,14 @@ public final class AppModel: ObservableObject {
 
     // MARK: - Publishing
 
-    /// Publishes the output that is current when the throttle fires, so the
-    /// latest stored value and the latest route win. A call route is not
-    /// published: a call never switches the playback EQ (as TMBPublisher's
-    /// async publish), and SpringBoard publishes when the call ends.
+    /// Asks for the current route's profile to be published. The publisher
+    /// reads the route and the store when it runs, so the latest stored value
+    /// and the route actually playing win. A call route is not published: a
+    /// call never switches the playback EQ, and the publish requested when the
+    /// call ends (`reload`) applies the edits made during it.
     private func publishNow() {
-        let target = output
-        guard !target.isCallRoute else { return }
-        publisher.publish(for: target) { [weak self] ok in
+        guard !output.isCallRoute else { return }
+        publisher.publishCurrentOutput { [weak self] ok in
             if !ok { self?.alert = Message.publishFailed }
         }
     }

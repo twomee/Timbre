@@ -45,5 +45,6 @@ void run_wire_tests(void);
 void run_publish_tests(void);
 void run_config_slot_tests(void);
 void run_status_tests(void);
+void run_device_tests(void);
 
 #endif

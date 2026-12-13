@@ -88,3 +88,5 @@ then check each item and record the result next to it.
 - [ ] 8. Plan-1 leftovers: checks 4 (nesting log), 6 (CPU), 8 (status), 9 (Spatial Audio), 11 (daemon toggle) of the Engine v2 list above.
 - [ ] 9. The very first install shows "Now playing through: iPhone Speaker" with "EQ on this output" off.
 - [ ] 10. Console with Verbose on shows no device names or UIDs in plain text (they appear as <private>).
+- [ ] 11. Bluetooth UID normalisation: with Verbose on and the private-data logging profile installed, connect AirPods, play music, then start a call / Siri. In Console, the "[routewatcher]" debug lines ("output port=... uid=... id=...") show the raw A2DP, HFP and LE UIDs (private) - confirm they all normalise to the same `bt.` id (the A2DP "-tacl" and HFP "-tsco" suffixes are dropped).
+- [ ] 12. During a call on the iPhone earpiece (Receiver) the pane edits the iPhone Speaker profile, and during any call route (AirPods HFP or earpiece) the "Now playing through" group's footer reads "Changes apply after the call."

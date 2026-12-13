@@ -35,8 +35,13 @@ device's `user.custom.<deviceId>` preset (see below) and are never migrated.
 | `seen.<deviceId>`            | SpringBoard (the tweak) only |
 
 SpringBoard never writes `profile.*`, `presets.user` or a global key, so it
-can never overwrite an edit made in the pane or the app. Two writers on one key
-would turn every edit into a race; one writer per key avoids it.
+can never overwrite an edit made in the pane or the app.
+
+Known limitation: the Settings pane and (plan 3) the app both write
+`profile.*` and `presets.user`. `saveCustomBands` does a read-modify-write of
+the whole `presets.user` array, so concurrent writers can lose updates. Plan 3
+must resolve this (a single writer, or one key per preset). SpringBoard still
+writes only `seen.*`.
 
 ## Global keys
 
@@ -52,8 +57,9 @@ would turn every edit into a race; one writer per key avoids it.
 
 ## `profile.<deviceId>`
 
-`deviceId` is opaque: the OS-derived ID (Bluetooth: the route's unique ID; USB:
-its unique ID, else its name; wired: `wired`; speaker: `speaker`). An empty ID
+`deviceId` is opaque: the OS-derived ID (Bluetooth: `bt.<uid>`, the port's UID
+with one trailing `-tacl` or `-tsco` removed (case-insensitive), because one
+headset reports a different suffix on A2DP, HFP and LE; USB: its unique ID, else its name; wired: `wired`; speaker: `speaker`). An empty ID
 is rejected (readers return the default profile, writers do nothing).
 
 - `enabled` (bool). Absent: `kind != speaker`. The speaker profile is

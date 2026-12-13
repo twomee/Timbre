@@ -2,9 +2,9 @@
  * TMBPublisher - resolves the current output's profile (global settings +
  * that device's correction and sound layers, see TMBStore and geq_profile.h)
  * into a v2 config (geq_wire.h) and publishes it through notifyd. Used by:
- *   - the Settings pane, after every change and when it opens (async)
- *   - SpringBoard, once at launch from a background queue (notifyd state is
- *     lost on reboot)
+ *   - the Settings pane, after every edit and when it opens (async)
+ *   - SpringBoard, at launch (notifyd state is lost on reboot) and on every
+ *     route change / media-services reset, via TMBRouteWatcher
  *
  * Not realtime code. Publishing takes the cross-process publish lock, so
  * concurrent publishers never interleave their 25 notifyd words.

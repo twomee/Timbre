@@ -34,7 +34,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)builtinPresetIdForName:(const char *)name;
 
 /* Tests inject a private suite. */
-/* A nil `defaults` gives a store that reads defaults and ignores writes. */
+/* A nil `defaults` gives a store that reads defaults and ignores writes.
+ * Caveat for such a nil-suite store (the domain failed to open): nothing is
+ * persisted, so recordSeenDeviceId: returns YES on every call (the device is
+ * never remembered) and saveCustomBands:forDeviceId: still returns the preset
+ * id although nothing was stored under it. */
 - (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 /* The com.timbreeq.prefs suite. If the suite cannot be opened (logged), the

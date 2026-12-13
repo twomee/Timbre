@@ -93,7 +93,11 @@ The EQ follows the output that is playing. Data flow:
 Who writes which prefs key: the Settings pane (and the app) write `profile.*`,
 `presets.user` and the globals; SpringBoard writes `seen.*` only. One writer
 per key means a route change can never overwrite an edit in progress
-([STORE.md](STORE.md)). The pane edits the profile of whatever is playing
+([STORE.md](STORE.md)). That rule is per key, not per process: the pane and
+(plan 3) the app both write `profile.*` and `presets.user`, and
+`saveCustomBands` does a read-modify-write of the whole `presets.user` array,
+so two concurrent writers can lose an update. Plan 3 must resolve this (a
+single writer, or one key per preset). SpringBoard still writes only `seen.*`. The pane edits the profile of whatever is playing
 and shows "Now playing through: ..."; with no route it falls back to the
 speaker. The speaker profile starts with the EQ off; every other new device
 starts on.
@@ -116,8 +120,9 @@ them.
 
 The daemons do not trust the wire (the channel is open, see the threat
 model): after reading a config each applies `geq_config_limit_gain`, which
-guarantees the filters' worst response plus the preamp stays at or below
-+12 dB (`GEQ_MAX_PEAK_GAIN_DB`) with a 0.5 dB margin. The response is checked
+keeps the filters' worst response plus the preamp at or below
++12 dB (`GEQ_MAX_PEAK_GAIN_DB`) with a 0.5 dB margin, as measured on its sample
+grid. The response is checked
 at every standard sample rate (8 kHz to 192 kHz) on a log grid, and each local
 maximum is refined by golden-section search, so a narrow peak between grid
 points is not missed. If lowering the preamp is not enough, it scales all

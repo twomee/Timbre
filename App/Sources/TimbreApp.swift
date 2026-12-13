@@ -4,7 +4,8 @@ import SwiftUI
 struct TimbreApp: App {
     @State private var selectedTab: RootTab = .eq
     @StateObject private var model = TimbreApp.makeModel()
-    @StateObject private var check = CheckSetupModel(client: StatusClient())
+    @StateObject private var check = CheckSetupModel(
+        client: BackgroundStatusClient(wrapping: StatusClient()))
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

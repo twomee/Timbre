@@ -21,17 +21,26 @@ public struct AdviceLine: Equatable {
     }
 }
 
-/// What the app knows that the daemons don't: whether the EQ of the playing
-/// output is on (the master switch and the output's own), and which daemons
-/// are switched off in Advanced.
+/// What the app has stored, which explains (never overrides) what a daemon
+/// reports: the master switch, the playing output's own switch and name, and
+/// the daemons switched off in Advanced.
 public struct DiagnosticsContext: Equatable {
-    public var eqOn: Bool
+    public var masterOn: Bool
+    public var outputOn: Bool
+    public var outputName: String
     public var daemonsOff: Set<String>
 
-    public init(eqOn: Bool = true, daemonsOff: Set<String> = []) {
-        self.eqOn = eqOn
+    public init(
+        masterOn: Bool = true, outputOn: Bool = true, outputName: String = "this output",
+        daemonsOff: Set<String> = []
+    ) {
+        self.masterOn = masterOn
+        self.outputOn = outputOn
+        self.outputName = outputName
         self.daemonsOff = daemonsOff
     }
+
+    var eqOn: Bool { masterOn && outputOn }
 }
 
 /// Turns the daemons' status and CPU words into plain-language advice. Pure.
@@ -49,6 +58,23 @@ public enum DiagnosticsAdvice {
         reports: [DaemonReport], previous: [DaemonReport]?, elapsed: Double?,
         context: DiagnosticsContext = DiagnosticsContext()
     ) -> [AdviceLine] {
+        var baselines: [String: CpuBaseline] = [:]
+        if let previous, let elapsed {
+            for report in previous {
+                if let cpu = report.cpu {
+                    baselines[report.name] = CpuBaseline(cpu: cpu, elapsed: elapsed)
+                }
+            }
+        }
+        return lines(reports: reports, baselines: baselines, context: context)
+    }
+
+    /// The same, with a baseline per daemon (`DiagnosticsHistory`), each with
+    /// its own age.
+    public static func lines(
+        reports: [DaemonReport], baselines: [String: CpuBaseline],
+        context: DiagnosticsContext = DiagnosticsContext()
+    ) -> [AdviceLine] {
         guard reports.contains(where: { $0.status != nil }) else {
             return [AdviceLine(symbol: .warn, text: noDaemon)]
         }
@@ -57,15 +83,16 @@ public enum DiagnosticsAdvice {
         for report in reports {
             guard let after = report.cpu else { continue }
             cpuShown = true
-            lines.append(
-                cpuLine(
-                    report.name, after: after,
-                    before: previous?.first { $0.name == report.name }?.cpu, elapsed: elapsed))
+            lines.append(cpuLine(report.name, after: after, baseline: baselines[report.name]))
         }
         if cpuShown { lines.append(AdviceLine(symbol: .info, text: upperBound)) }
         return lines
     }
 
+    /// The daemon's report decides; the stored switches only explain it.
+    /// "Processing" needs evidence: a config applied (`active`) and audio
+    /// equalized in the last 10 s (`last_render`). Stream counts alone only
+    /// say which units the daemon knows.
     private static func statusLine(_ report: DaemonReport, context: DiagnosticsContext)
         -> AdviceLine
     {
@@ -80,20 +107,37 @@ public enum DiagnosticsAdvice {
         if status.tokens_ok == 0 || status.listening == 0 {
             return AdviceLine(symbol: .warn, text: "\(name) can't read Timbre's settings: respring")
         }
-        // `active` means selected with a config applied; that config may be off.
+        let processing = status.active != 0 && isRecent(status.last_render)
         if !context.eqOn {
-            return AdviceLine(
-                symbol: .warn, text: "\(notProcessing): the EQ for this output is off")
+            if processing {
+                // Stored off, still equalizing: the change never reached it.
+                return AdviceLine(
+                    symbol: .warn,
+                    text: "\(name) is still processing the previous settings; "
+                        + "your last change wasn't applied")
+            }
+            let which =
+                context.masterOn
+                ? "the EQ for \(context.outputName) is off" : "the master switch is off"
+            return AdviceLine(symbol: .warn, text: "\(notProcessing): \(which)")
         }
         if status.active == 0 {
             return AdviceLine(
                 symbol: .warn, text: "\(notProcessing): no settings reached it, respring")
         }
-        guard let stages = stagesText(status) else {
+        guard processing else {
             return AdviceLine(
-                symbol: .info, text: "\(name) is ready: play something, then check again")
+                symbol: .info, text: "\(name) is ready; play something to check it's processing")
+        }
+        guard let stages = stagesText(status) else {
+            return AdviceLine(symbol: .ok, text: "\(name) is processing ✓")
         }
         return AdviceLine(symbol: .ok, text: "\(name) is processing through \(stages) ✓")
+    }
+
+    /// Audio was equalized less than 10 s ago.
+    private static func isRecent(_ age: geq_age) -> Bool {
+        age == GEQ_AGE_UNDER_1S || age == GEQ_AGE_UNDER_10S
     }
 
     /// "2 mixers", "1 output stage", "2 mixers and 1 output stage"; nil for none.
@@ -107,10 +151,12 @@ public enum DiagnosticsAdvice {
         return parts.isEmpty ? nil : parts.joined(separator: " and ")
     }
 
-    private static func cpuLine(
-        _ name: String, after: geq_cpu_report, before: geq_cpu_report?, elapsed: Double?
-    ) -> AdviceLine {
-        if var before, let elapsed, elapsed >= minimumWindow {
+    private static func cpuLine(_ name: String, after: geq_cpu_report, baseline: CpuBaseline?)
+        -> AdviceLine
+    {
+        if let baseline, baseline.elapsed >= minimumWindow {
+            var before = baseline.cpu
+            let elapsed = baseline.elapsed
             var after = after
             var processPercent = -1.0
             let timbrePercent = geq_cpu_share_percent(&before, &after, elapsed, &processPercent)

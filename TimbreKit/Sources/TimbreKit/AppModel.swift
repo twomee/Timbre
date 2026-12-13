@@ -487,7 +487,9 @@ public final class AppModel: ObservableObject {
         var off: Set<String> = []
         if !globals.audiomxd { off.insert("audiomxd") }
         if !globals.mediaserverd { off.insert("mediaserverd") }
-        return DiagnosticsContext(eqOn: globals.enabled && enabled, daemonsOff: off)
+        return DiagnosticsContext(
+            masterOn: globals.enabled, outputOn: enabled, outputName: output.displayName,
+            daemonsOff: off)
     }
 
     /// Writes a global, reads all of them back (the store clamps) and publishes.

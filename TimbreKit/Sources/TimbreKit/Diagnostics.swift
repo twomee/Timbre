@@ -28,22 +28,35 @@ public struct DaemonReport {
     }
 }
 
-/// The baseline for the CPU share "since the last check": the last check that
-/// carried CPU numbers, and when it was taken (seconds on a clock that keeps
-/// running while the device sleeps).
+/// One daemon's CPU baseline: its last good sample and how long ago it was taken.
+public struct CpuBaseline {
+    public var cpu: geq_cpu_report
+    public var elapsed: Double
+
+    public init(cpu: geq_cpu_report, elapsed: Double) {
+        self.cpu = cpu
+        self.elapsed = elapsed
+    }
+}
+
+/// The baselines for the CPU share "since the last check", per daemon, as
+/// the pane keeps them: each daemon's last sample that carried CPU numbers
+/// and when it was taken (seconds on a clock that keeps running while the
+/// device sleeps). A daemon that misses a check keeps its older sample.
 public struct DiagnosticsHistory {
-    private var baseline: (reports: [DaemonReport], time: TimeInterval)?
+    private var samples: [String: (cpu: geq_cpu_report, time: TimeInterval)] = [:]
 
     public init() {}
 
-    /// The baseline to compare `reports` with (nil on the first check), then
-    /// makes `reports` the new baseline if any daemon sent CPU numbers. A
-    /// check where nothing answered keeps the older baseline, as the pane does.
+    /// The baselines to compare `reports` with (empty on the first check),
+    /// then records every daemon in `reports` that sent CPU numbers.
     public mutating func record(_ reports: [DaemonReport], at time: TimeInterval)
-        -> (previous: [DaemonReport]?, elapsed: Double?)
+        -> [String: CpuBaseline]
     {
-        let result = (previous: baseline?.reports, elapsed: baseline.map { time - $0.time })
-        if reports.contains(where: { $0.cpu != nil }) { baseline = (reports, time) }
-        return result
+        let baselines = samples.mapValues { CpuBaseline(cpu: $0.cpu, elapsed: time - $0.time) }
+        for report in reports {
+            if let cpu = report.cpu { samples[report.name] = (cpu, time) }
+        }
+        return baselines
     }
 }

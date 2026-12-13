@@ -48,11 +48,9 @@ public final class CheckSetupModel: ObservableObject {
         case .busy:
             state = .busy
         case .reports(let reports, let time):
-            let baseline = history.record(reports, at: time)
+            let baselines = history.record(reports, at: time)
             state = .done(
-                DiagnosticsAdvice.lines(
-                    reports: reports, previous: baseline.previous, elapsed: baseline.elapsed,
-                    context: context))
+                DiagnosticsAdvice.lines(reports: reports, baselines: baselines, context: context))
         }
     }
 }

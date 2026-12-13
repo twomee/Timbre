@@ -6,7 +6,7 @@ import XCTest
 final class DiagnosticsAdviceTests: XCTestCase {
     private func status(
         active: Bool = true, mixers: Int = 0, outputs: Int = 0, tokensOk: Bool = true,
-        listening: Bool = true
+        listening: Bool = true, age: geq_age = GEQ_AGE_UNDER_1S
     ) -> geq_status {
         var s = geq_status()
         s.loaded = 1
@@ -15,7 +15,7 @@ final class DiagnosticsAdviceTests: XCTestCase {
         s.output_streams = Int32(outputs)
         s.tokens_ok = tokensOk ? 1 : 0
         s.listening = listening ? 1 : 0
-        s.last_render = GEQ_AGE_UNDER_1S
+        s.last_render = age
         return s
     }
 
@@ -58,7 +58,7 @@ final class DiagnosticsAdviceTests: XCTestCase {
     func testInactiveBecauseProfileOff() {
         let lines = DiagnosticsAdvice.lines(
             reports: [DaemonReport(name: "audiomxd", status: status(active: false), cpu: nil)],
-            previous: nil, elapsed: nil, context: DiagnosticsContext(eqOn: false))
+            previous: nil, elapsed: nil, context: DiagnosticsContext(outputOn: false))
         XCTAssertEqual(
             lines.first,
             AdviceLine(
@@ -131,32 +131,90 @@ final class DiagnosticsAdviceTests: XCTestCase {
         XCTAssertEqual(outputs.first?.text, "audiomxd is processing through 3 output stages ✓")
     }
 
-    func testReadyWithoutStreams() {
+    func testProcessingWithoutKnownStreams() {
         let lines = DiagnosticsAdvice.lines(
             reports: [DaemonReport(name: "audiomxd", status: status(), cpu: nil)],
             previous: nil, elapsed: nil)
+        XCTAssertEqual(lines.first, AdviceLine(symbol: .ok, text: "audiomxd is processing ✓"))
+    }
+
+    // MARK: - Fix round 1: the daemon's report is the truth
+
+    private let stillProcessing =
+        "audiomxd is still processing the previous settings; your last change wasn't applied"
+    private let ready = "audiomxd is ready; play something to check it's processing"
+
+    func testEachAgeBucket() {
+        let expected: [(geq_age, AdviceLine)] = [
+            (
+                GEQ_AGE_UNDER_1S,
+                AdviceLine(symbol: .ok, text: "audiomxd is processing through 2 mixers ✓")
+            ),
+            (
+                GEQ_AGE_UNDER_10S,
+                AdviceLine(symbol: .ok, text: "audiomxd is processing through 2 mixers ✓")
+            ),
+            (GEQ_AGE_UNDER_60S, AdviceLine(symbol: .info, text: ready)),
+            (GEQ_AGE_OLDER, AdviceLine(symbol: .info, text: ready)),
+            (GEQ_AGE_NEVER, AdviceLine(symbol: .info, text: ready)),
+        ]
+        for (age, line) in expected {
+            let lines = DiagnosticsAdvice.lines(
+                reports: [
+                    DaemonReport(name: "audiomxd", status: status(mixers: 2, age: age), cpu: nil)
+                ],
+                previous: nil, elapsed: nil)
+            XCTAssertEqual(lines.first, line, "age bucket \(age.rawValue)")
+        }
+    }
+
+    func testStoreOffButDaemonStillProcessing() {
+        // A failed publish: the switch is stored off, the daemon still equalizes.
+        let lines = DiagnosticsAdvice.lines(
+            reports: [DaemonReport(name: "audiomxd", status: status(mixers: 2), cpu: nil)],
+            previous: nil, elapsed: nil, context: DiagnosticsContext(outputOn: false))
+        XCTAssertEqual(lines.first, AdviceLine(symbol: .warn, text: stillProcessing))
+    }
+
+    func testStoreOffAndDaemonIdleSaysOff() {
+        // Selected with an off config: active, but nothing equalized recently.
+        let lines = DiagnosticsAdvice.lines(
+            reports: [
+                DaemonReport(
+                    name: "audiomxd", status: status(mixers: 2, age: GEQ_AGE_OLDER), cpu: nil)
+            ], previous: nil, elapsed: nil,
+            context: DiagnosticsContext(outputOn: false, outputName: "AirPods"))
         XCTAssertEqual(
             lines.first,
             AdviceLine(
-                symbol: .info, text: "audiomxd is ready: play something, then check again"))
+                symbol: .warn,
+                text: "audiomxd answered but isn't processing: the EQ for AirPods is off"))
     }
 
-    func testActiveButEqOffIsNotProcessing() {
-        // `active` means selected with a config; the config itself may be off.
+    func testMasterSwitchOffIsNamed() {
         let lines = DiagnosticsAdvice.lines(
-            reports: [DaemonReport(name: "audiomxd", status: status(mixers: 2), cpu: nil)],
-            previous: nil, elapsed: nil, context: DiagnosticsContext(eqOn: false))
-        XCTAssertEqual(lines.first?.symbol, .warn)
+            reports: [DaemonReport(name: "audiomxd", status: status(active: false), cpu: nil)],
+            previous: nil, elapsed: nil,
+            context: DiagnosticsContext(masterOn: false, outputOn: true, outputName: "AirPods"))
         XCTAssertEqual(
-            lines.first?.text,
-            "audiomxd answered but isn't processing: the EQ for this output is off")
+            lines.first,
+            AdviceLine(
+                symbol: .warn,
+                text: "audiomxd answered but isn't processing: the master switch is off"))
+    }
+
+    func testMasterOffButDaemonStillProcessing() {
+        let lines = DiagnosticsAdvice.lines(
+            reports: [DaemonReport(name: "audiomxd", status: status(mixers: 1), cpu: nil)],
+            previous: nil, elapsed: nil, context: DiagnosticsContext(masterOn: false))
+        XCTAssertEqual(lines.first, AdviceLine(symbol: .warn, text: stillProcessing))
     }
 
     func testDaemonTurnedOffInAdvanced() {
         let lines = DiagnosticsAdvice.lines(
             reports: [DaemonReport(name: "mediaserverd", status: status(active: false), cpu: nil)],
             previous: nil, elapsed: nil,
-            context: DiagnosticsContext(eqOn: true, daemonsOff: ["mediaserverd"]))
+            context: DiagnosticsContext(daemonsOff: ["mediaserverd"]))
         XCTAssertEqual(
             lines.first,
             AdviceLine(
@@ -260,28 +318,56 @@ final class DiagnosticsAdviceTests: XCTestCase {
 
     // MARK: - The baseline between checks
 
-    func testHistoryGivesPreviousAndElapsed() {
+    func testHistoryGivesBaselineAndElapsed() {
         var history = DiagnosticsHistory()
-        let first = [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(1000, 10))]
-        let one = history.record(first, at: 100)
-        XCTAssertNil(one.previous)
-        XCTAssertNil(one.elapsed)
-
-        let second = [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(7000, 70))]
-        let two = history.record(second, at: 160)
-        XCTAssertEqual(two.previous?.first?.cpu?.process_cpu_ms, 1000)
-        XCTAssertEqual(two.elapsed, 60)
+        let one = history.record(
+            [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(1000, 10))], at: 100)
+        XCTAssertTrue(one.isEmpty)
+        let two = history.record(
+            [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(7000, 70))], at: 160)
+        XCTAssertEqual(two["audiomxd"]?.cpu.process_cpu_ms, 1000)
+        XCTAssertEqual(two["audiomxd"]?.elapsed, 60)
     }
 
-    func testHistoryKeepsLastGoodBaseline() {
+    func testHistoryKeepsLastGoodSamplePerDaemon() {
         var history = DiagnosticsHistory()
         _ = history.record(
-            [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(1000, 10))], at: 100)
-        // A check where nothing answered does not replace the baseline.
-        _ = history.record([DaemonReport(name: "audiomxd", status: nil, cpu: nil)], at: 130)
+            [
+                DaemonReport(name: "audiomxd", status: status(), cpu: cpu(1000, 10)),
+                DaemonReport(name: "mediaserverd", status: status(), cpu: cpu(500, 5)),
+            ], at: 100)
+        // mediaserverd misses this check; audiomxd answers.
+        _ = history.record(
+            [
+                DaemonReport(name: "audiomxd", status: status(), cpu: cpu(4000, 40)),
+                DaemonReport(name: "mediaserverd", status: nil, cpu: nil),
+            ], at: 130)
         let third = history.record(
-            [DaemonReport(name: "audiomxd", status: status(), cpu: cpu(7000, 70))], at: 160)
-        XCTAssertEqual(third.previous?.first?.cpu?.process_cpu_ms, 1000)
-        XCTAssertEqual(third.elapsed, 60)
+            [
+                DaemonReport(name: "audiomxd", status: status(), cpu: cpu(7000, 70)),
+                DaemonReport(name: "mediaserverd", status: status(), cpu: cpu(1100, 11)),
+            ], at: 160)
+        XCTAssertEqual(third["audiomxd"]?.cpu.process_cpu_ms, 4000)
+        XCTAssertEqual(third["audiomxd"]?.elapsed, 30)
+        XCTAssertEqual(third["mediaserverd"]?.cpu.process_cpu_ms, 500, "its last good sample")
+        XCTAssertEqual(third["mediaserverd"]?.elapsed, 60)
+    }
+
+    func testPerDaemonBaselinesGiveEachItsShare() {
+        let lines = DiagnosticsAdvice.lines(
+            reports: [
+                DaemonReport(name: "audiomxd", status: status(mixers: 1), cpu: cpu(7000, 70)),
+                DaemonReport(name: "mediaserverd", status: status(mixers: 1), cpu: cpu(1100, 11)),
+            ],
+            baselines: [
+                "audiomxd": CpuBaseline(cpu: cpu(4000, 40), elapsed: 30),
+                "mediaserverd": CpuBaseline(cpu: cpu(500, 5), elapsed: 60),
+            ])
+        XCTAssertTrue(
+            lines.map(\.text).contains(
+                "Timbre used 0.1 % of one core since the last check (audiomxd total 10.0 %)"))
+        XCTAssertTrue(
+            lines.map(\.text).contains(
+                "Timbre used <0.1 % of one core since the last check (mediaserverd total 1.0 %)"))
     }
 }

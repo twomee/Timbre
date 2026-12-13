@@ -116,7 +116,9 @@ public final class TMBStoreAdapter: SettingsStoring {
     /// TMBStore's setter returns nothing, so the result is read back.
     public func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
         store.setNewDeviceDefaultPresetId(presetId)
-        return store.newDeviceDefaultPresetId() == presetId
+        // The store trims the id; compare with what it would have stored.
+        let trimmed = presetId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && store.newDeviceDefaultPresetId() == trimmed
     }
 
     private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {

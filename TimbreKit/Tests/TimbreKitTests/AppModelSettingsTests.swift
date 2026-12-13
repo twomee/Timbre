@@ -110,15 +110,19 @@ final class AppModelSettingsTests: XCTestCase {
 
     func testDiagnosticsContext() {
         let model = makeModel()
-        XCTAssertEqual(model.diagnosticsContext, DiagnosticsContext(eqOn: true, daemonsOff: []))
+        XCTAssertEqual(
+            model.diagnosticsContext, DiagnosticsContext(outputName: "AirPods", daemonsOff: []))
         model.setDaemon(.mediaserverd, on: false)
         model.toggleEnabled()
         XCTAssertEqual(
-            model.diagnosticsContext, DiagnosticsContext(eqOn: false, daemonsOff: ["mediaserverd"]))
+            model.diagnosticsContext,
+            DiagnosticsContext(outputOn: false, outputName: "AirPods", daemonsOff: ["mediaserverd"])
+        )
         model.toggleEnabled()
         store.global.enabled = false
         model.reload()
-        XCTAssertFalse(model.diagnosticsContext.eqOn, "the master switch counts too")
+        XCTAssertFalse(model.diagnosticsContext.masterOn, "the master switch is told apart")
+        XCTAssertTrue(model.diagnosticsContext.outputOn)
     }
 
     func testTargetTitles() {

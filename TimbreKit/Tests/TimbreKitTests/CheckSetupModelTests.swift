@@ -31,6 +31,7 @@ final class CheckSetupModelTests: XCTestCase {
         s.mixer_streams = 2
         s.tokens_ok = 1
         s.listening = 1
+        s.last_render = GEQ_AGE_UNDER_1S
         return DaemonReport(
             name: "audiomxd", status: s,
             cpu: cpu.map { geq_cpu_report(process_cpu_ms: $0.0, timbre_cpu_ms: $0.1) })
@@ -75,9 +76,9 @@ final class CheckSetupModelTests: XCTestCase {
         let client = FakeStatusClient()
         client.results = [.reports([report(nil)], time: 1)]
         let model = CheckSetupModel(client: client)
-        await model.run(context: DiagnosticsContext(eqOn: false))
+        await model.run(context: DiagnosticsContext(outputOn: false))
         guard case .done(let lines) = model.state else { return XCTFail("\(model.state)") }
-        XCTAssertEqual(lines.first?.symbol, .warn)
+        XCTAssertEqual(lines.first?.symbol, .warn, "stored off while the daemon processes")
     }
 
     func testRunWhileRunningIsIgnored() async {

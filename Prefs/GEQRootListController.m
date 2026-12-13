@@ -29,6 +29,8 @@ static os_log_t PaneLog(void)
 	/* Main queue only: the last good CPU sample per daemon, the baseline for
 	 * the "since last check" line. */
 	NSArray<TMBDaemonSample *> *_baseline;
+	/* Main queue only: a check of this pane is in flight (a second tap is ignored). */
+	BOOL _checking;
 	/* Main queue only. The failure alert is shown once per failure streak. */
 	BOOL _failureAlertShown;
 	/* The output being shown (never nil once read; no route = the speaker). */
@@ -203,6 +205,8 @@ static os_log_t PaneLog(void)
  * notifyd work and the wait for the daemons' replies on its own queue. */
 - (void)checkSetup:(PSSpecifier *)sender
 {
+	if (_checking) return;
+	_checking = YES;
 	__weak GEQRootListController *weakSelf = self;
 	[TMBStatusProbe checkWithCompletion:^(TMBCheckResult *result) {
 		[weakSelf showCheckResult:result];
@@ -212,6 +216,7 @@ static os_log_t PaneLog(void)
 /* Main queue. */
 - (void)showCheckResult:(TMBCheckResult *)result
 {
+	_checking = NO;
 	NSString *message;
 	if (result.busy) {
 		/* The app (or another pane) is checking: asking now would clear its

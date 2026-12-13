@@ -9,20 +9,6 @@ import Foundation
 public enum EngineBridge {
     public static let sampleRate = 48000.0
 
-    /// dB response at each of `freqs`. Correction and Sound are merged exactly as
-    /// the publisher does (if they exceed 24 filters the Sound layer is dropped).
-    public static func responseDb(
-        correction: [EQFilter], correctionPreamp: Double, sound: [EQFilter], autoPreamp: Bool,
-        manualPreamp: Double, at freqs: [Double]
-    ) -> [Double] {
-        guard
-            var chain = configuredChain(
-                correction: correction, correctionPreamp: correctionPreamp, sound: sound,
-                autoPreamp: autoPreamp, manualPreamp: manualPreamp)
-        else { return freqs.map { _ in 0 } }
-        return freqs.map { geq_chain_response_db(&chain, $0) }
-    }
-
     /// The shape the filters give, without the preamp: the response of the
     /// chain that will play, less its output gain, which only sets the level.
     /// This is what the EQ screen draws, so a filter's dot sits on the curve
@@ -33,24 +19,20 @@ public enum EngineBridge {
     public static func shapeDb(correction: [EQFilter], sound: [EQFilter], at freqs: [Double])
         -> [Double]
     {
-        guard
-            var chain = configuredChain(
-                correction: correction, correctionPreamp: 0, sound: sound, autoPreamp: false,
-                manualPreamp: 0)
-        else { return freqs.map { _ in 0 } }
+        guard var chain = configuredChain(correction: correction, sound: sound) else {
+            return freqs.map { _ in 0 }
+        }
         let levelDb = chain.output_gain > 0 ? 20 * log10(chain.output_gain) : 0
         return freqs.map { geq_chain_response_db(&chain, $0) - levelDb }
     }
 
-    /// The chain the daemons would build at 48 kHz; nil when the capped config is disabled.
-    private static func configuredChain(
-        correction: [EQFilter], correctionPreamp: Double, sound: [EQFilter], autoPreamp: Bool,
-        manualPreamp: Double
-    ) -> geq_chain? {
-        // An empty or all-disabled correction is ignored with its preamp (docs/STORE.md).
-        var correctionSet = filterSet(correction)
+    /// The chain the daemons would build at 48 kHz, with no preamp (manual, 0 dB);
+    /// nil when the capped config is disabled. Correction and Sound are merged
+    /// exactly as the publisher does (past 24 filters the Sound layer is dropped).
+    private static func configuredChain(correction: [EQFilter], sound: [EQFilter]) -> geq_chain? {
+        // An empty or all-disabled correction is ignored (docs/STORE.md).
+        let correctionSet = filterSet(correction)
         let hasCorrection = correctionSet.count > 0
-        correctionSet.preamp_db = correctionPreamp
         let soundSet = filterSet(sound)
 
         var config = geq_config()
@@ -59,8 +41,8 @@ public enum EngineBridge {
                 var input = geq_profile_input()
                 input.enabled = 1
                 input.profile_enabled = 1
-                input.auto_preamp = autoPreamp ? 1 : 0
-                input.manual_preamp_db = manualPreamp
+                input.auto_preamp = 0
+                input.manual_preamp_db = 0
                 input.target = GEQ_TARGET_AUTO
                 input.process_audiomxd = 1
                 input.process_mediaserverd = 1

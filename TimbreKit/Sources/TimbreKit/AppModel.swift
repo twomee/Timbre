@@ -148,16 +148,14 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    static let missingPresetName = "Missing preset"
-
-    /// A Custom preset that is gone is still "Custom" (it is re-created on the
-    /// next edit); any other unknown id plays flat and says so.
-    /// Looks in `presets` first (already read), and reads the stored presets
-    /// only for one hidden from the list, so a drag frame does no extra reads.
+    /// The Sound's name by TMBStore's rule, shared with the Settings pane
+    /// (`SoundNaming`). Looks in `presets` first (already read), and reads the
+    /// stored presets only for one hidden from the list.
     private func presetName(_ id: String) -> String {
-        if let preset = presets.first(where: { $0.id == id }) { return preset.name }
-        if let preset = store.userPresets().first(where: { $0.id == id }) { return preset.name }
-        return id.hasPrefix(Self.customPrefix) ? Self.customPresetName : Self.missingPresetName
+        let stored =
+            presets.first { $0.id == id }?.name
+            ?? store.userPresets().first { $0.id == id }?.name
+        return SoundNaming.name(presetId: id, storedName: stored)
     }
 
     /// The points shown and edited on the curve.
@@ -220,6 +218,7 @@ public final class AppModel: ObservableObject {
             status = .refusal(Message.presetEmpty)
             return false
         }
+        let name = TextLimits.clipped(name, to: TextLimits.presetName)
         guard let id = store.addUserPreset(name: name, filters: soundFilters) else {
             status = .failure(Message.presetSaveFailed)
             return false
@@ -231,25 +230,42 @@ public final class AppModel: ObservableObject {
         return true
     }
 
-    public func renamePreset(_ id: String, to name: String) {
+    /// True when the preset was renamed; otherwise `status` says why. The
+    /// name is trimmed by the store and cut to `TextLimits.presetName`.
+    @discardableResult
+    public func renamePreset(_ id: String, to name: String) -> Bool {
+        writeUnwritten()
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status = .refusal(Message.presetNameNeeded)
+            return false
+        }
+        let name = TextLimits.clipped(name, to: TextLimits.presetName)
         guard store.renameUserPreset(id, to: name) else {
             status = .failure(Message.renameFailed)
-            return
+            return false
         }
         refreshPresets()
         refreshProfile()  // the current Sound's name
+        refreshRemembered()
         succeeded(.ended)
+        return true
     }
 
+    /// True when the preset was deleted; otherwise `status` says why.
     /// Profiles that used the preset fall back to the new-device default.
-    public func deletePreset(_ id: String) {
+    @discardableResult
+    public func deletePreset(_ id: String) -> Bool {
+        writeUnwritten()
         guard store.deleteUserPreset(id) else {
             status = .failure(Message.deleteFailed)
-            return
+            return false
         }
         refreshPresets()
         refreshProfile()
+        globals = store.globals()  // the new-device default may have fallen back
+        refreshRemembered()
         succeeded(.ended)
+        return true
     }
 
     // MARK: - Points (the selected layer)
@@ -457,14 +473,33 @@ public final class AppModel: ObservableObject {
         return .refused(message)
     }
 
-    public func clearCorrection() {
-        guard store.setCorrection(nil, deviceId: output.deviceId, kind: output.kind) else {
-            status = .failure(Message.saveFailed)
-            return
+    /// Removes the correction of the output playing (`deviceId` nil) or of a
+    /// remembered output. True when it was removed; false, with nothing
+    /// written, for an id that is neither; false with `status` when the store
+    /// refused.
+    @discardableResult
+    public func clearCorrection(deviceId: String? = nil) -> Bool {
+        writeUnwritten()
+        let target = deviceId ?? output.deviceId
+        let kind: OutputKind
+        if target == output.deviceId {
+            kind = output.kind
+        } else if let device = rememberedOutputs.first(where: { $0.deviceId == target }) {
+            kind = device.kind
+        } else {
+            return false
         }
-        if selectedLayer == .correction { selectedFilterIndex = nil }
-        refreshProfile()
+        guard store.setCorrection(nil, deviceId: target, kind: kind) else {
+            status = .failure(Message.saveFailed)
+            return false
+        }
+        if target == output.deviceId {
+            if selectedLayer == .correction { selectedFilterIndex = nil }
+            refreshProfile()
+        }
+        refreshRemembered()
         succeeded(.ended)
+        return true
     }
 
     // MARK: - Outputs

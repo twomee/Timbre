@@ -66,14 +66,17 @@ public enum CorrectionImport {
         return name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The source to store: trimmed, "Imported" when left empty.
+    /// The source to store: trimmed, "Imported" when left empty, at most
+    /// `TextLimits.correctionText` long.
     public static func source(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = model(text)
         return trimmed.isEmpty ? defaultSource : trimmed
     }
 
+    /// The model name to store: trimmed, at most `TextLimits.correctionText` long.
     public static func model(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
+        TextLimits.clipped(
+            text.trimmingCharacters(in: .whitespacesAndNewlines), to: TextLimits.correctionText)
     }
 
     /// Reads a file's bytes. The size comes from the file's attributes first,

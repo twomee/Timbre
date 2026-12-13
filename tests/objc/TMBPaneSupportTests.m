@@ -107,10 +107,13 @@ static void testSoundNames(void)
 	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.noname"
 	                                      store:store] isEqualToString:@"Untitled"]);
 
-	/* nil and unknown ids sound flat, so they read as Flat. */
-	CHECK([[TMBPaneSupport soundNameForPresetId:nil store:store] isEqualToString:@"Flat"]);
+	/* nil and unknown ids play flat and say so, as in the app (TMBStore's rule). */
+	CHECK([[TMBPaneSupport soundNameForPresetId:nil
+	                                      store:store] isEqualToString:@"Missing preset"]);
 	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.nope"
-	                                      store:store] isEqualToString:@"Flat"]);
+	                                      store:store] isEqualToString:@"Missing preset"]);
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.custom.bt.AA"
+	                                      store:store] isEqualToString:@"Custom"]);
 
 	/* The slug helper matches the stored ids. */
 	CHECK([[TMBStore builtinPresetIdForName:"Bass Boost"]

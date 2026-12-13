@@ -453,9 +453,26 @@ static NSString *TMBTrimmed(NSString *s)
 	        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
+/* Trimmed, then cut to at most `max` UTF-16 units without splitting a
+ * character (an emoji or a combining sequence is left out whole). */
+static NSString *TMBCapped(NSString *s, NSUInteger max)
+{
+	NSString *trimmed = TMBTrimmed(s);
+	if (trimmed.length <= max) return trimmed;
+	NSUInteger end = [trimmed rangeOfComposedCharacterSequenceAtIndex:max].location;
+	return TMBTrimmed([trimmed substringToIndex:end]);
+}
+
++ (NSString *)soundNameForPresetId:(NSString *)presetId storedName:(NSString *)name
+{
+	if (name) return TMBTrimmed(name).length ? name : @"Untitled";
+	if ([presetId hasPrefix:@"user.custom."]) return @"Custom";
+	return @"Missing preset";
+}
+
 - (NSString *)addUserPresetNamed:(NSString *)name filters:(NSArray<NSDictionary *> *)filters
 {
-	NSString *trimmed = TMBTrimmed(name);
+	NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
 	if (trimmed.length == 0) {
 		os_log_error(TMBStoreLog(), "refusing a user preset with an empty name");
 		return nil;
@@ -489,7 +506,7 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 
 - (BOOL)renameUserPreset:(NSString *)presetId to:(NSString *)name
 {
-	NSString *trimmed = TMBTrimmed(name);
+	NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
 	NSMutableArray *list = [TMBArray([_defaults objectForKey:kUserPresets]) mutableCopy];
 	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
 	if (trimmed.length == 0 || found.count == 0) return NO;
@@ -524,7 +541,7 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 	if (!list) list = [NSMutableArray array];
 	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
 	if (found.count == 0) {
-		NSString *trimmed = TMBTrimmed(name);
+		NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
 		if (trimmed.length == 0) return NO;
 		[list addObject:@{@"id" : presetId, @"name" : trimmed, @"filters" : stored}];
 	} else {
@@ -601,7 +618,8 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 	}
 	NSMutableDictionary *stored = [NSMutableDictionary dictionary];
 	for (NSString *key in @[ @"source", @"model", @"rig" ])
-		if (TMBString(correction[key])) stored[key] = correction[key];
+		if (TMBString(correction[key]))
+			stored[key] = TMBCapped(correction[key], TMBMaxCorrectionTextLength);
 	if ([correction[@"fetchedAt"] isKindOfClass:[NSDate class]])
 		stored[@"fetchedAt"] = correction[@"fetchedAt"];
 	NSNumber *preamp = TMBFiniteNumber(correction[@"preampDb"]);
@@ -725,11 +743,6 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 }
 
 #pragma mark - global setters (app)
-
-- (void)setEnabled:(BOOL)enabled
-{
-	[_defaults setBool:enabled forKey:kEnabled];
-}
 
 - (void)setAutoPreamp:(BOOL)autoPreamp
 {

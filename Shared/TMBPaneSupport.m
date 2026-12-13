@@ -52,16 +52,21 @@
 
 + (NSString *)soundNameForPresetId:(NSString *)presetId store:(TMBStore *)store
 {
-	static NSString *const kFlat = @"Flat";
-	if (presetId.length == 0) return kFlat;
+	return [TMBStore soundNameForPresetId:presetId
+	                           storedName:[self storedNameForPresetId:presetId store:store]];
+}
+
+/* The stored name of a built-in or user preset; nil when no preset has the id. */
++ (NSString *)storedNameForPresetId:(NSString *)presetId store:(TMBStore *)store
+{
+	if (presetId.length == 0) return nil;
 	for (int i = 0; i < geq_preset_count; i++)
 		if ([[TMBStore builtinPresetIdForName:geq_presets[i].name]
 		            isEqualToString:presetId])
 			return @(geq_presets[i].name);
 	for (NSDictionary *preset in [store userPresets])
-		if ([preset[@"id"] isEqualToString:presetId])
-			return [preset[@"name"] length] ? preset[@"name"] : @"Untitled";
-	return kFlat;
+		if ([preset[@"id"] isEqualToString:presetId]) return preset[@"name"] ?: @"";
+	return nil;
 }
 
 @end

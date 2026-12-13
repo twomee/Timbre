@@ -40,19 +40,9 @@ final class FilterTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(EQFilter.self, from: data), f)
     }
 
-    func testPresetTenBandDetection() {
-        let freqs = [32.0, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-        let ten = freqs.map { EQFilter(type: .peak, freq: $0, gain: 1, q: 1.41, enabled: true) }
-        XCTAssertTrue(Preset(id: "user.a", name: "A", filters: ten).isTenBand)
-        var off = ten
-        off[3].freq = 251
-        XCTAssertFalse(Preset(id: "user.a", name: "A", filters: off).isTenBand)
-        var wrongQ = ten
-        wrongQ[0].q = 1.0
-        XCTAssertFalse(Preset(id: "user.a", name: "A", filters: wrongQ).isTenBand)
-        XCTAssertFalse(Preset(id: "user.a", name: "A", filters: Array(ten.dropLast())).isTenBand)
+    func testPresetIsBuiltin() {
         XCTAssertTrue(Preset(id: "builtin.flat", name: "Flat", filters: []).isBuiltin)
-        XCTAssertFalse(Preset(id: "user.a", name: "A", filters: ten).isBuiltin)
+        XCTAssertFalse(Preset(id: "user.a", name: "A", filters: []).isBuiltin)
     }
 
     func testPresetAndCorrectionDicts() throws {

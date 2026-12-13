@@ -27,6 +27,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) geq_filter_set correction;
 @end
 
+/* Caps on free text, in UTF-16 units (NSString length): a preset's name, and a
+ * correction's source, model and rig. Setters trim, then cut at a character
+ * boundary; the app's text fields use the same numbers. */
+enum {
+	TMBMaxPresetNameLength = 64,
+	TMBMaxCorrectionTextLength = 128,
+};
+
 @interface TMBStore : NSObject
 
 /* Thread safety: none. Updates are unlocked read-modify-writes, so the single
@@ -38,6 +46,14 @@ NS_ASSUME_NONNULL_BEGIN
 /* The id of a built-in preset from its geq_presets name ("Bass Boost" ->
  * "builtin.bass-boost"). The single place the slug rule lives. */
 + (NSString *)builtinPresetIdForName:(const char *)name;
+
+/* The name shown for a Sound: the one rule the pane and the app share. `name`
+ * is the stored name of the preset with this id, or nil when there is none.
+ * A blank stored name reads "Untitled"; a missing "user.custom.<deviceId>"
+ * preset reads "Custom" (the next edit re-creates it); any other missing id
+ * (nil included) plays flat and reads "Missing preset". */
++ (NSString *)soundNameForPresetId:(nullable NSString *)presetId
+                        storedName:(nullable NSString *)name;
 
 /* Tests inject a private suite. */
 /* A nil `defaults` gives a store that reads defaults and ignores writes.
@@ -82,7 +98,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* Adds a preset and returns its new id ("user.<uuid>"). nil, and nothing
  * written, when the name is empty after trimming or the filters decode to no
- * filter. The stored filters are the decoded (clamped, validated) ones. */
+ * filter. The stored filters are the decoded (clamped, validated) ones. Names
+ * here and in the two setters below are trimmed and capped at
+ * TMBMaxPresetNameLength. */
 - (nullable NSString *)addUserPresetNamed:(NSString *)name
                                   filters:(NSArray<NSDictionary *> *)filters;
 /* NO when the id is not a stored user preset or the name is blank. */
@@ -109,7 +127,8 @@ NS_ASSUME_NONNULL_BEGIN
 #pragma mark - Corrections (app)
 
 /* Stores `correction` (source, model, rig, fetchedAt, preampDb, filters) as the
- * device's correction; nil clears it. A correction whose filters decode to
+ * device's correction; nil clears it. Source, model and rig are trimmed and
+ * capped at TMBMaxCorrectionTextLength. A correction whose filters decode to
  * nothing is refused (logged) and the stored one is kept. An empty deviceId is
  * a no-op. */
 - (void)setCorrection:(nullable NSDictionary *)correction
@@ -132,8 +151,8 @@ NS_ASSUME_NONNULL_BEGIN
 #pragma mark - Globals (app)
 
 /* Each setter stores its value clamped to the range in docs/STORE.md. A
- * non-finite preamp is refused. */
-- (void)setEnabled:(BOOL)enabled;
+ * non-finite preamp is refused. There is no setter for the master `enabled`:
+ * the pane's switch cell is its only writer (single-writer rule). */
 - (void)setAutoPreamp:(BOOL)autoPreamp;
 - (void)setPreamp:(double)preampDb;
 - (void)setTarget:(NSInteger)target;

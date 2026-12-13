@@ -35,8 +35,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)genericNameForKind:(geq_device_kind)kind;
 
 /* The name the pane shows for a sound preset: a built-in's geq_presets name or
- * a user preset's own name. nil or an unknown id sounds flat, so it reads
- * "Flat". Never nil. */
+ * a user preset's own name, through +[TMBStore soundNameForPresetId:storedName:]
+ * so the pane and the app agree ("Untitled", "Custom", "Missing preset").
+ * Never nil. */
 + (NSString *)soundNameForPresetId:(nullable NSString *)presetId store:(TMBStore *)store;
 
 @end

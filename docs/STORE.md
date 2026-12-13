@@ -42,8 +42,9 @@ The app is the single writer of profiles and presets, so their
 read-modify-write updates (for example of the whole `presets.user` array) can
 never lose an update to a second writer. The Settings pane shows the playing
 output and its sound, opens the app, runs "Check my setup" and writes only the
-master switch `enabled`, a single scalar. SpringBoard writes only `seen.*`, so
-a route change can never overwrite an edit.
+master switch `enabled`, a single scalar, through its switch cell. TMBStore has
+no setter for `enabled`, so the app cannot write it by mistake. SpringBoard
+writes only `seen.*`, so a route change can never overwrite an edit.
 
 ## Global keys
 
@@ -68,7 +69,7 @@ is rejected (readers return the default profile, writers do nothing).
   disabled by default; every other new device starts enabled.
 - `soundPresetId` (string, optional). Absent: `newDeviceDefaultPresetId`.
 - `correction` (dict, optional): `source`, `model`, `rig` (strings, display
-  only), `fetchedAt` (date), `preampDb` (number, the correction's preamp,
+  only, trimmed and capped at 128 UTF-16 units, `TMBMaxCorrectionTextLength`), `fetchedAt` (date), `preampDb` (number, the correction's preamp,
   clamped to -25.5..+25.5, absent = 0) and `filters` (array of filter dicts).
   A correction with no `filters` array, or whose filters all decode to
   nothing (`filters: []`, all disabled or malformed), is ignored: the profile
@@ -89,16 +90,28 @@ back the next time it connects.
 
 ## `presets.user`
 
-An array of `{id, name, filters}`. `id` is `user.<uuid>`. Deleting a preset
-removes `soundPresetId` from every profile that used it (and
-`newDeviceDefaultPresetId` if it pointed at it), so they fall back to the
-new-device default.
-A preset is a "ten-band" preset (shown by the app as a graphic EQ) only if it
-is exactly 10 PK filters at the ISO band frequencies (32, 64, 125, 250, 500,
-1k, 2k, 4k, 8k, 16k Hz; frequency within 0.5 Hz) with Q 1.41 (within 0.01);
-otherwise the app shows it as a parametric preset. The Plan-2 pane's
-`user.custom.<deviceId>` presets are ordinary entries now. Entries with a
-malformed id or without a `filters` array are skipped. Built-in IDs may not appear here.
+An array of `{id, name, filters}`. Two id families:
+
+- `user.<uuid>`: a named preset, made with "Save as…". Shared: editing it on
+  one device changes it everywhere it is used.
+- `user.custom.<deviceId>`: one device's own "Custom" Sound. The app creates
+  it (named "Custom") on the first edit of a built-in, or of anything that is
+  not a named user preset on this device, and selects it for that device.
+  Each device sees only its own in the app's list; the app never edits
+  another device's (it copies it into this device's instead). It can be
+  deleted, but not renamed, because the next edit of a built-in writes to it.
+
+`name` is trimmed and capped at 64 UTF-16 units (`TMBMaxPresetNameLength`),
+cut at a character boundary. Deleting a preset removes `soundPresetId` from
+every profile that used it (and `newDeviceDefaultPresetId` if it pointed at
+it), so they fall back to the new-device default. Entries with a malformed id
+or without a `filters` array are skipped. Built-in IDs may not appear here.
+
+The Sound's display name follows one rule, `+[TMBStore
+soundNameForPresetId:storedName:]`, used by the Settings pane and the app
+alike: the preset's name; "Untitled" for a blank name; "Custom" for a
+`user.custom.<deviceId>` id that is not stored (the next edit re-creates it);
+"Missing preset" for any other id that is not stored (it plays flat).
 
 ## Built-in preset IDs
 

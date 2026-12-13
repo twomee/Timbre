@@ -583,7 +583,7 @@ static void testGlobalSettersClamp(void)
 	[gStore setAudiomxd:NO];
 	[gStore setMediaserverd:NO];
 	[gStore setVerbose:YES];
-	[gStore setEnabled:NO];
+	[gDefaults setBool:NO forKey:@"enabled"]; /* the pane's PSSwitchCell writes it */
 	geq_profile_input in = [gStore globalInput];
 	CHECK(!in.auto_preamp && !in.process_audiomxd && !in.process_mediaserverd);
 	CHECK(in.verbose && !in.enabled);
@@ -811,6 +811,66 @@ static void testPaneWritesOnlyEnabled(void)
 	CHECK([keys isEqualToSet:[NSSet setWithObject:@"enabled"]]);
 }
 
+/* Free text is trimmed and capped (docs/STORE.md): preset names at 64 UTF-16
+ * units, a correction's source, model and rig at 128, never splitting a
+ * character. A paste of a few hundred KB can't bloat every profile read. */
+static void testFreeTextIsCapped(void)
+{
+	setUpSuite();
+	NSString *longName = [@"" stringByPaddingToLength:300 withString:@"n" startingAtIndex:0];
+	NSString *pid = [gStore addUserPresetNamed:longName filters:@[ pk(100, 3) ]];
+	NSDictionary *saved = [gStore userPresets][0];
+	CHECK([saved[@"name"] length] == TMBMaxPresetNameLength);
+
+	CHECK([gStore renameUserPreset:pid to:[@"  " stringByAppendingString:longName]]);
+	CHECK([[gStore userPresets][0][@"name"] length] == TMBMaxPresetNameLength);
+
+	/* A character that would straddle the limit is left out whole. */
+	NSString *emoji =
+	        [[@"" stringByPaddingToLength:63 withString:@"e"
+	                      startingAtIndex:0] stringByAppendingString:@"\U0001F3A7tail"];
+	CHECK([gStore renameUserPreset:pid to:emoji]);
+	NSString *cut = [gStore userPresets][0][@"name"];
+	CHECK(cut.length == 63);
+	CHECK([cut canBeConvertedToEncoding:NSUTF8StringEncoding]);
+
+	CHECK([gStore setUserPresetFilters:@[ pk(200, 1) ]
+	                       forPresetId:@"user.custom.dev"
+	                         nameIfNew:longName]);
+	CHECK([[gStore userPresets][1][@"name"] length] == TMBMaxPresetNameLength);
+
+	NSString *longText = [@"" stringByPaddingToLength:5000 withString:@"m" startingAtIndex:0];
+	[gStore setCorrection:@{
+		@"source" : longText,
+		@"model" : [@" " stringByAppendingString:longText],
+		@"rig" : longText,
+		@"filters" : @[ pk(100, -2) ]
+	}
+	          forDeviceId:@"dev"
+	                 kind:GEQ_DEVICE_WIRED];
+	NSDictionary *c = [gStore correctionDictForDeviceId:@"dev"];
+	CHECK([c[@"source"] length] == TMBMaxCorrectionTextLength);
+	CHECK([c[@"model"] length] == TMBMaxCorrectionTextLength);
+	CHECK([c[@"rig"] length] == TMBMaxCorrectionTextLength);
+	CHECK([c[@"model"] characterAtIndex:0] == 'm');
+	tearDownSuite();
+}
+
+/* One naming rule for the Sound, shared by the pane and the app. */
+static void testSoundNameRule(void)
+{
+	CHECK([[TMBStore soundNameForPresetId:@"user.a"
+	                           storedName:@"Late night"] isEqualToString:@"Late night"]);
+	CHECK([[TMBStore soundNameForPresetId:@"user.a"
+	                           storedName:@"  "] isEqualToString:@"Untitled"]);
+	CHECK([[TMBStore soundNameForPresetId:@"user.custom.bt.AA"
+	                           storedName:nil] isEqualToString:@"Custom"]);
+	CHECK([[TMBStore soundNameForPresetId:@"user.gone"
+	                           storedName:nil] isEqualToString:@"Missing preset"]);
+	CHECK([[TMBStore soundNameForPresetId:nil
+	                           storedName:nil] isEqualToString:@"Missing preset"]);
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -835,6 +895,8 @@ int main(void)
 		RUN(testSetUserPresetFiltersUpserts);
 		RUN(testBuiltinPresetsListsEveryBuiltin);
 		RUN(testPaneWritesOnlyEnabled);
+		RUN(testFreeTextIsCapped);
+		RUN(testSoundNameRule);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

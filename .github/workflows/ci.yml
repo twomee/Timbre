@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - run: pip install pre-commit
       - run: ./scripts/lint.sh
+        env:
+          SKIP: swift-format
 
   test:
     runs-on: ubuntu-latest
@@ -30,6 +32,30 @@ jobs:
         run: make -C tests sanitize
       - name: Coverage gate (Shared/ >= 80%)
         run: make -C tests coverage MIN_COVERAGE=80
+
+  # The Swift package (TimbreKit): models, parser, curve math over the shared
+  # C engine and Objective-C store. macOS because the store needs Foundation.
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Format check
+        run: swift format lint --strict --recursive Package.swift TimbreKit
+      - name: Tests
+        run: swift test --enable-code-coverage
+      - name: Coverage gate (TimbreKit >= 80%)
+        run: |
+          BIN=$(find .build -path '*.xctest/Contents/MacOS/*' -type f | head -1)
+          PROF=$(swift test --show-codecov-path | xargs dirname)/default.profdata
+          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift | tee coverage.txt
+          python3 - <<'PY'
+          import sys
+          total = [l for l in open("coverage.txt") if l.startswith("TOTAL")][0].split()
+          # Columns: regions, missed, cover, functions, missed, cover, lines, missed, cover, ...
+          lines_cover = float(total[9].rstrip("%"))
+          print(f"TimbreKit line coverage: {lines_cover}%")
+          sys.exit(0 if lines_cover >= 80 else 1)
+          PY
 
   # Release build. macOS on purpose: audiomxd/mediaserverd are arm64e and only
   # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux

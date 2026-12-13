@@ -12,3 +12,4 @@ coverage/
 .DS_Store
 dist/
 .superpowers/
+.build/

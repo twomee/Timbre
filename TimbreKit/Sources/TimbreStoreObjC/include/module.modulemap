@@ -1,0 +1,4 @@
+module TimbreStoreObjC {
+    umbrella header "TimbreStoreObjC.h"
+    export *
+}

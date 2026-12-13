@@ -1,0 +1,6 @@
+/* Umbrella header of the TimbreStoreObjC module: the shared Objective-C store. */
+#import "TMBOutput.h"
+#import "TMBOutputs.h"
+#import "TMBPaneSupport.h"
+#import "TMBPublisher.h"
+#import "TMBStore.h"

@@ -16,3 +16,17 @@ if ! git diff --quiet -- Prefs/Resources/Root.plist; then
 fi
 
 pre-commit run --all-files
+
+# Swift format/lint. Needs the Swift toolchain (macOS); the Ubuntu lint job has
+# none, so there it is skipped and the macOS `swift` CI job runs the same check.
+if command -v swift >/dev/null; then
+	if [[ "${1:-}" == "--fix" ]]; then
+		swift format --in-place --recursive Package.swift TimbreKit
+	fi
+	swift format lint --strict --recursive Package.swift TimbreKit
+elif [[ -n "${CI:-}" ]]; then
+	echo "swift not found: skipping swift format (the swift CI job runs it)" >&2
+else
+	echo "swift not found: install the Swift toolchain to lint Swift" >&2
+	exit 1
+fi

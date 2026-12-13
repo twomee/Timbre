@@ -1,10 +1,12 @@
-# macOS host tests for the Objective-C settings store (needs Foundation, so
-# macOS only; CI runs it in the macOS build job).
+# macOS host tests for the Objective-C store, output identity and publisher
+# (needs Foundation, so macOS only; CI runs it in the macOS build job).
+# TMBOutputs.m (the AVAudioSession lookup) is deliberately not built here:
+# under TMB_TESTING the publisher never references it.
 CC = clang
 SHARED := ../../Shared
-# Only the C sources TMBStore.m links against.
+# Only the C sources the ObjC classes link against.
 C_SRC := $(SHARED)/geq_dsp.c $(SHARED)/geq_settings.c $(SHARED)/geq_publish.c $(SHARED)/geq_wire.c \
-	$(SHARED)/geq_chain.c $(SHARED)/geq_xfade.c
+	$(SHARED)/geq_chain.c $(SHARED)/geq_xfade.c $(SHARED)/geq_device.c $(SHARED)/geq_profile.c
 CFLAGS := -fobjc-arc -Wall -Wextra -Werror -g -DTMB_TESTING -I$(SHARED) -I..
 BUILD := build
 
@@ -17,6 +19,9 @@ run: | $(BUILD)
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbstore_tests TMBStoreTests.m $(SHARED)/TMBStore.m $(C_SRC) \
 		-framework Foundation
 	./$(BUILD)/tmbstore_tests
+	$(CC) $(CFLAGS) -o $(BUILD)/tmbpublisher_tests TMBPublisherTests.m $(SHARED)/TMBPublisher.m \
+		$(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
+	./$(BUILD)/tmbpublisher_tests
 
 clean:
 	rm -rf $(BUILD)

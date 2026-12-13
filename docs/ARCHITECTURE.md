@@ -42,7 +42,9 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
-| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | prefs -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | current output's profile -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Shared/TMBOutput.*` | Settings pane, SpringBoard | an output port's strings -> stable device id (host-tested) |
+| `Shared/TMBOutputs.*` | Settings pane, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
 | `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
 | `Prefs/` | Settings app | UI only |
 
@@ -52,8 +54,10 @@ so it is unit tested on Linux in CI (`make test`).
 ## Data flow for a settings change
 
 1. User changes a setting -> the Settings pane writes `com.timbreeq.prefs` via cfprefsd.
-2. `TMBPublisher` takes the publish lock, builds a `geq_config` (merged
-   filters, preamp, flags), writes the header with `generation + 1` marked
+2. `TMBPublisher` reads the current output (`TMBOutputs`; none = the
+   speaker), resolves that device's profile from `TMBStore` with
+   `geq_profile_resolve` into a `geq_config` (merged filters, preamp, flags),
+   takes the publish lock, writes the header with `generation + 1` marked
    WRITING, the filter words `f00..f(n-1)`, then the header again with the
    mark cleared, then posts `com.timbreeq.v2.changed`.
 3. Each daemon's dispatch handler (a serial settings queue) runs

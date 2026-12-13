@@ -1,4 +1,5 @@
 import Foundation
+
 #if canImport(GEQCore)
     import GEQCore
 #endif
@@ -14,6 +15,38 @@ public enum EngineBridge {
         correction: [EQFilter], correctionPreamp: Double, sound: [EQFilter], autoPreamp: Bool,
         manualPreamp: Double, at freqs: [Double]
     ) -> [Double] {
+        guard
+            var chain = configuredChain(
+                correction: correction, correctionPreamp: correctionPreamp, sound: sound,
+                autoPreamp: autoPreamp, manualPreamp: manualPreamp)
+        else { return freqs.map { _ in 0 } }
+        return freqs.map { geq_chain_response_db(&chain, $0) }
+    }
+
+    /// The shape the filters give, without the preamp: the response of the
+    /// chain that will play, less its output gain, which only sets the level.
+    /// This is what the EQ screen draws, so a filter's dot sits on the curve
+    /// at its own gain whatever the preamp setting. The daemons' gain cap is
+    /// applied first; it lowers the preamp before it scales any gain, so the
+    /// shape changes only when the cap has to scale gains (or disables a
+    /// config it cannot cap, drawn flat).
+    public static func shapeDb(correction: [EQFilter], sound: [EQFilter], at freqs: [Double])
+        -> [Double]
+    {
+        guard
+            var chain = configuredChain(
+                correction: correction, correctionPreamp: 0, sound: sound, autoPreamp: false,
+                manualPreamp: 0)
+        else { return freqs.map { _ in 0 } }
+        let levelDb = chain.output_gain > 0 ? 20 * log10(chain.output_gain) : 0
+        return freqs.map { geq_chain_response_db(&chain, $0) - levelDb }
+    }
+
+    /// The chain the daemons would build at 48 kHz; nil when the capped config is disabled.
+    private static func configuredChain(
+        correction: [EQFilter], correctionPreamp: Double, sound: [EQFilter], autoPreamp: Bool,
+        manualPreamp: Double
+    ) -> geq_chain? {
         // An empty or all-disabled correction is ignored with its preamp (docs/STORE.md).
         var correctionSet = filterSet(correction)
         let hasCorrection = correctionSet.count > 0
@@ -40,12 +73,12 @@ public enum EngineBridge {
         // The daemons cap the merged peak + preamp on what they receive; do the same so
         // what is drawn is what plays. A config that cannot be capped is disabled.
         _ = geq_config_limit_gain(&config, GEQ_MAX_PEAK_GAIN_DB)
-        guard config.enabled != 0 else { return freqs.map { _ in 0 } }
+        guard config.enabled != 0 else { return nil }
 
         var chain = geq_chain()
         geq_chain_reset(&chain)
         geq_chain_configure(&chain, &config.eq, sampleRate)
-        return freqs.map { geq_chain_response_db(&chain, $0) }
+        return chain
     }
 
     /// `count` frequencies spaced evenly on a log axis from 20 Hz to 20 kHz.

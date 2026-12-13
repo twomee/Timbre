@@ -42,7 +42,7 @@ ifeq ($(TIMBRE_C_FILES),)
 $(error no C sources found under ../TimbreKit/Sources/GEQCore)
 endif
 
-Timbre_FILES = $(sort $(wildcard Sources/*.swift)) \
+Timbre_FILES = $(sort $(shell find Sources -name '*.swift')) \
 	$(sort $(shell find ../TimbreKit/Sources/TimbreKit -name '*.swift')) \
 	$(TIMBRE_C_FILES) $(TIMBRE_OBJC_FILES)
 Timbre_FRAMEWORKS = UIKit SwiftUI Combine

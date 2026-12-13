@@ -696,4 +696,54 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(soundId("bt.AA-BB"), "user.mine")
         XCTAssertEqual(soundFilters("speaker")?[0].gain, 8, "a named preset changes everywhere")
     }
+
+    // MARK: - Task 5: the current Sound's name
+
+    func testSoundPresetNameComesFromTheProfile() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(1))]
+        store.profiles["speaker"] = .init(soundPresetId: "user.mine")
+        let model = makeModel()
+        XCTAssertEqual(model.soundPresetName, "Mine")
+
+        model.renamePreset("user.mine", to: "Late night")
+        XCTAssertEqual(model.soundPresetName, "Late night")
+
+        model.selectSound("builtin.bass-boost")
+        XCTAssertEqual(model.soundPresetName, "Bass Boost")
+    }
+
+    func testSoundPresetNameOfAPresetHiddenFromTheList() {
+        // An old store: the AirPods point at the speaker's (renamed) Custom preset.
+        store.users = [Preset(id: "user.custom.speaker", name: "Desk", filters: peaks(2))]
+        store.profiles["bt.AA-BB"] = .init(soundPresetId: "user.custom.speaker")
+        outputs.output = .airPods
+        let model = makeModel()
+
+        XCTAssertFalse(model.presets.contains { $0.id == "user.custom.speaker" })
+        XCTAssertEqual(model.soundPresetName, "Desk")
+    }
+
+    func testSoundPresetNameOfAMissingPreset() {
+        store.profiles["speaker"] = .init(soundPresetId: "user.custom.gone")
+        XCTAssertEqual(makeModel().soundPresetName, "Custom")
+        store.profiles["speaker"] = .init(soundPresetId: "user.gone")
+        XCTAssertEqual(makeModel().soundPresetName, "Missing preset")
+    }
+
+    func testSelectedLayerFiltersAndBudgetTotal() {
+        store.users = [Preset(id: "user.mine", name: "Mine", filters: peaks(2))]
+        store.profiles["speaker"] = .init(
+            soundPresetId: "user.mine",
+            correction: Correction(source: "AutoEq", filters: peaks(3) + peaks(1, gain: 0)))
+        let model = makeModel()
+
+        XCTAssertEqual(model.selectedLayerFilters, peaks(2))
+        XCTAssertNil(model.selectedFilter)
+        model.selectedFilterIndex = 1
+        XCTAssertEqual(model.selectedFilter, peaks(2)[1])
+
+        model.selectedLayer = .correction
+        XCTAssertEqual(model.selectedLayerFilters.count, 4)
+        XCTAssertEqual(model.budgetTotal, 5, "a 0 dB peak is free")
+    }
 }

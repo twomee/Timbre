@@ -35,6 +35,10 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var enabled = false
     @Published public private(set) var correction: CorrectionInfo?
     @Published public private(set) var soundPresetId = ""
+    /// The current Sound's name, looked up by `soundPresetId` among all stored
+    /// presets, so it is right even when that preset is not in `presets`
+    /// (another device's Custom preset left by an old store).
+    @Published public private(set) var soundPresetName = ""
     @Published public private(set) var soundFilters: [EQFilter] = []
     @Published public var selectedLayer: Layer = .sound {
         didSet { if oldValue != selectedLayer { selectedFilterIndex = nil } }
@@ -112,11 +116,38 @@ public final class AppModel: ObservableObject {
         let profile = store.profile(deviceId: output.deviceId, kind: output.kind)
         enabled = profile.enabled
         soundPresetId = profile.soundPresetId
+        soundPresetName = presetName(profile.soundPresetId)
         soundFilters = store.filters(presetId: profile.soundPresetId) ?? []
         correction = store.correction(deviceId: output.deviceId)
         if let index = selectedFilterIndex, !filters(of: selectedLayer).indices.contains(index) {
             selectedFilterIndex = nil
         }
+    }
+
+    static let missingPresetName = "Missing preset"
+
+    /// A Custom preset that is gone is still "Custom" (it is re-created on the
+    /// next edit); any other unknown id plays flat and says so.
+    private func presetName(_ id: String) -> String {
+        if let preset = (store.builtinPresets() + store.userPresets()).first(where: { $0.id == id })
+        {
+            return preset.name
+        }
+        return id.hasPrefix(Self.customPrefix) ? Self.customPresetName : Self.missingPresetName
+    }
+
+    /// The points shown and edited on the curve.
+    public var selectedLayerFilters: [EQFilter] { filters(of: selectedLayer) }
+
+    public var selectedFilter: EQFilter? {
+        guard let index = selectedFilterIndex else { return nil }
+        let filters = selectedLayerFilters
+        return filters.indices.contains(index) ? filters[index] : nil
+    }
+
+    /// Filters of both layers that count against the 24.
+    public var budgetTotal: Int {
+        EQText.budgetTotal(correction: correction?.filters ?? [], sound: soundFilters)
     }
 
     private func filters(of layer: Layer) -> [EQFilter] {
@@ -176,6 +207,7 @@ public final class AppModel: ObservableObject {
             return
         }
         refreshPresets()
+        refreshProfile()  // the current Sound's name
         throttle.request(.ended)
     }
 

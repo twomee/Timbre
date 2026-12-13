@@ -51,4 +51,67 @@ public struct CurveMath {
         }
         return best?.index
     }
+
+    // MARK: - Gestures
+
+    /// How far (in points) from a filter's dot a touch still grabs it.
+    public static let hitRadius = 28.0
+
+    /// Where a filter at `freq` / `gain` is drawn in a view of `size`.
+    public static func point(freq: Double, gain: Double, in size: CGSize) -> CGPoint {
+        CGPoint(
+            x: x(forFreq: freq, width: Double(size.width)),
+            y: y(forDb: gain, height: Double(size.height)))
+    }
+
+    /// The filter values a touch at `location` stands for, clamped to the filter limits.
+    public static func value(at location: CGPoint, in size: CGSize) -> CurveValue {
+        let freq = freq(forX: Double(location.x), width: Double(size.width))
+        let gain = db(forY: Double(location.y), height: Double(size.height))
+        return CurveValue(
+            freq: FilterLimits.clamp(freq, to: FilterLimits.freq),
+            gain: FilterLimits.clamp(gain, to: FilterLimits.gain))
+    }
+
+    /// A drag that grabbed the dot at `origin` and moved by `translation`:
+    /// vertical is gain, horizontal is frequency (on the log axis).
+    public static func dragged(from origin: CGPoint, by translation: CGSize, in size: CGSize)
+        -> CurveValue
+    {
+        value(
+            at: CGPoint(x: origin.x + translation.width, y: origin.y + translation.height),
+            in: size)
+    }
+
+    /// The Q after a pinch of `scale` that started at `startQ`. Spreading the
+    /// fingers widens the filter (a lower Q). An unusable scale keeps `startQ`.
+    public static func pinchedQ(from startQ: Double, scale: Double) -> Double {
+        guard scale.isFinite, scale > 0 else { return startQ }
+        return FilterLimits.clamp(startQ / scale, to: FilterLimits.q)
+    }
+
+    /// True when a value moving `from` -> `to` reaches or passes 0 dB (for a haptic tick).
+    public static func crossesZero(from old: Double, to new: Double) -> Bool {
+        guard old != 0 else { return false }
+        return old > 0 ? new <= 0 : new >= 0
+    }
+
+    /// The filter whose dot is nearest to `location`, within `hitRadius`.
+    public static func filterIndex(at location: CGPoint, filters: [EQFilter], in size: CGSize)
+        -> Int?
+    {
+        let points = filters.map { point(freq: $0.freq, gain: $0.gain, in: size) }
+        return nearestPoint(to: location, points: points, maxDistance: hitRadius)
+    }
+}
+
+/// A frequency and gain picked on the graph.
+public struct CurveValue: Equatable {
+    public var freq: Double
+    public var gain: Double
+
+    public init(freq: Double, gain: Double) {
+        self.freq = freq
+        self.gain = gain
+    }
 }

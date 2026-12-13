@@ -90,4 +90,30 @@ final class EngineBridgeTests: XCTestCase {
             at: [1000])
         XCTAssertEqual(empty[0], 0, accuracy: 1e-9)
     }
+
+    // MARK: - The drawn shape (Task 5)
+
+    func testShapeLeavesThePreampOut() {
+        let correction = [peak6]
+        let shape = EngineBridge.shapeDb(correction: correction, sound: [], at: [1000, 20])
+        XCTAssertEqual(shape[0], 6.0, accuracy: 0.01)
+        XCTAssertEqual(shape[1], 0.0, accuracy: 0.05)
+        let big = EQFilter(type: .peak, freq: 1000, gain: 18, q: 1, enabled: true)
+        XCTAssertEqual(
+            EngineBridge.shapeDb(correction: [], sound: [big], at: [1000])[0], 18, accuracy: 0.01,
+            "the cap lowers the preamp first, which is a level, not a shape")
+    }
+
+    func testShapeKeepsTheCapsGainScaling() {
+        let huge = Array(
+            repeating: EQFilter(type: .peak, freq: 1000, gain: 24, q: 1, enabled: true), count: 3)
+        let shape = EngineBridge.shapeDb(correction: [], sound: huge, at: [1000])
+        XCTAssertLessThanOrEqual(shape[0], 12 + 25.5)
+        XCTAssertGreaterThan(shape[0], 30)
+    }
+
+    func testShapeIsFlatWithoutFilters() {
+        let shape = EngineBridge.shapeDb(correction: [], sound: [], at: [20, 1000, 20000])
+        XCTAssertEqual(shape, [0, 0, 0])
+    }
 }

@@ -56,4 +56,67 @@ final class CurveMathTests: XCTestCase {
         XCTAssertEqual(CurveMath.y(forDb: .nan, height: 100), 50)
         XCTAssertEqual(CurveMath.y(forDb: 3, height: 0), 0)
     }
+
+    // MARK: - Gestures (Task 5)
+
+    private let size = CGSize(width: 320, height: 200)
+
+    func testPointOfAFilterIsItsFreqAndGain() {
+        let point = CurveMath.point(freq: 632.455532, gain: 12, in: size)
+        XCTAssertEqual(point.x, 160, accuracy: 1e-3)
+        XCTAssertEqual(point.y, 50, accuracy: 1e-9)
+    }
+
+    func testValueAtLocationIsClampedToFilterLimits() {
+        let middle = CurveMath.value(at: CGPoint(x: 160, y: 100), in: size)
+        XCTAssertEqual(middle.freq, 632.455532, accuracy: 1e-3)
+        XCTAssertEqual(middle.gain, 0, accuracy: 1e-9)
+        let outside = CurveMath.value(at: CGPoint(x: -40, y: -40), in: size)
+        XCTAssertEqual(outside, CurveValue(freq: 20, gain: 24))
+        let empty = CurveMath.value(at: CGPoint(x: 10, y: 10), in: .zero)
+        XCTAssertEqual(empty, CurveValue(freq: 20, gain: 0))
+    }
+
+    func testDragMovesFromTheGrabbedPointByTheTranslation() {
+        let origin = CurveMath.point(freq: 1000, gain: 0, in: size)
+        let up = CurveMath.dragged(from: origin, by: CGSize(width: 0, height: -25), in: size)
+        XCTAssertEqual(up.freq, 1000, accuracy: 1e-6)
+        XCTAssertEqual(up.gain, 6, accuracy: 1e-9)
+        let right = CurveMath.dragged(from: origin, by: CGSize(width: 32, height: 0), in: size)
+        XCTAssertEqual(right.freq, 1000 * pow(1000, 0.1), accuracy: 1e-6)
+        XCTAssertEqual(right.gain, 0, accuracy: 1e-9)
+        let far = CurveMath.dragged(from: origin, by: CGSize(width: 900, height: 900), in: size)
+        XCTAssertEqual(far.freq, 20000, accuracy: 1e-6)
+        XCTAssertEqual(far.gain, -24)
+    }
+
+    func testPinchScalesQInverselyAndClamps() {
+        XCTAssertEqual(CurveMath.pinchedQ(from: 1, scale: 2), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(CurveMath.pinchedQ(from: 1, scale: 0.5), 2, accuracy: 1e-9)
+        XCTAssertEqual(CurveMath.pinchedQ(from: 1, scale: 100), 0.1, accuracy: 1e-9)
+        XCTAssertEqual(CurveMath.pinchedQ(from: 2, scale: 0.01), 10, accuracy: 1e-9)
+        XCTAssertEqual(CurveMath.pinchedQ(from: 1.5, scale: 0), 1.5, "an unusable scale keeps Q")
+        XCTAssertEqual(CurveMath.pinchedQ(from: 1.5, scale: .nan), 1.5)
+    }
+
+    func testCrossesZero() {
+        XCTAssertTrue(CurveMath.crossesZero(from: -0.5, to: 0.5))
+        XCTAssertTrue(CurveMath.crossesZero(from: 2, to: -1))
+        XCTAssertTrue(CurveMath.crossesZero(from: 1, to: 0))
+        XCTAssertFalse(CurveMath.crossesZero(from: 0, to: 1), "leaving 0 dB is not a crossing")
+        XCTAssertFalse(CurveMath.crossesZero(from: 1, to: 2))
+        XCTAssertFalse(CurveMath.crossesZero(from: -1, to: -3))
+    }
+
+    func testHitTestFindsTheFilterUnderTheFinger() {
+        let filters = [
+            EQFilter(type: .peak, freq: 100, gain: 0, q: 1),
+            EQFilter(type: .peak, freq: 5000, gain: 6, q: 1),
+        ]
+        let target = CurveMath.point(freq: 5000, gain: 6, in: size)
+        let near = CGPoint(x: target.x + 10, y: target.y - 10)
+        XCTAssertEqual(CurveMath.filterIndex(at: near, filters: filters, in: size), 1)
+        XCTAssertNil(
+            CurveMath.filterIndex(at: CGPoint(x: 300, y: 190), filters: filters, in: size))
+    }
 }

@@ -1,0 +1,95 @@
+import SwiftUI
+
+/// The output-first header: what is playing, its switch, and the two layers.
+/// Tapping a layer row selects that layer for editing on the curve.
+struct HeaderCard: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("🎧 Now playing through")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Theme.secondaryAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Theme.accent.opacity(0.18)))
+                    Text(model.output.displayName)
+                        .font(.system(size: 19, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 12)
+                Toggle("EQ for this output", isOn: enabledBinding)
+                    .labelsHidden()
+                    .tint(Theme.accent)
+            }
+            .padding(.bottom, 8)
+
+            if model.output.isCallRoute {
+                Text(EQText.callNotice)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.secondaryAccent)
+                    .padding(.bottom, 6)
+            }
+
+            LayerRow(
+                tag: "CORRECTION", name: EQText.correctionName(model.correction),
+                detail: correctionDetail, isSelected: model.selectedLayer == .correction
+            ) { model.selectedLayer = .correction }
+            LayerRow(
+                tag: "+ SOUND", name: model.soundPresetName,
+                detail: EQText.filterCount(FilterBudget.cost(model.soundFilters)) + " ›",
+                isSelected: model.selectedLayer == .sound
+            ) { model.selectedLayer = .sound }
+        }
+        .padding(12)
+        .timbreCard()
+    }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(get: { model.enabled }, set: { _ in model.toggleEnabled() })
+    }
+
+    private var correctionDetail: String {
+        guard let correction = model.correction else { return "›" }
+        return EQText.filterCount(FilterBudget.cost(correction.filters)) + " ›"
+    }
+}
+
+/// One layer of the header: a small tag over the layer's name, its filter
+/// count on the right. The selected layer is tinted with the accent.
+private struct LayerRow: View {
+    let tag: String
+    let name: String
+    let detail: String
+    let isSelected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tag)
+                        .font(.system(size: 9))
+                        .tracking(0.7)
+                        .opacity(isSelected ? 0.9 : 0.5)
+                        .foregroundColor(isSelected ? Theme.secondaryAccent : .primary)
+                    Text(name)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(detail)
+                    .font(.system(size: 11))
+                    .opacity(0.6)
+            }
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1), alignment: .top)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

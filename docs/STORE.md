@@ -59,7 +59,9 @@ is rejected (readers return the default profile, writers do nothing).
 - `correction` (dict, optional): `source`, `model`, `rig` (strings, display
   only), `fetchedAt` (date), `preampDb` (number, the correction's preamp,
   clamped to -25.5..+25.5, absent = 0) and `filters` (array of filter dicts).
-  A correction with no `filters` array is ignored.
+  A correction with no `filters` array, or whose filters all decode to
+  nothing (`filters: []`, all disabled or malformed), is ignored: the profile
+  has no correction and `preampDb` is ignored too.
 
 ## `seen.<deviceId>`
 
@@ -97,9 +99,12 @@ as `-`: `builtin.flat`, `builtin.bass-boost`, `builtin.bass-reducer`,
 | `q`       | number | clamped to 0.1..10; absent = 0.7071 |
 | `enabled` | bool   | absent = YES; a disabled filter is skipped when decoded |
 
-These ranges are the wire format's (`Shared/geq_wire.h`), so everything the
-store accepts can be published. A filter with a wrong-typed or non-finite
-field is skipped. Lists longer than 24 filters (`GEQ_MAX_FILTERS`) are
+These ranges are defined once in `Shared/geq_dsp.h` (`GEQ_FREQ_MIN_HZ`,
+`GEQ_FREQ_MAX_HZ`, `GEQ_GAIN_LIMIT_DB`, `GEQ_Q_MIN`, `GEQ_Q_MAX`,
+`GEQ_PREAMP_LIMIT_DB`, `GEQ_NEUTRAL_Q`) and shared by the wire format, the
+chain and the store, so everything the store accepts can be published. A
+filter with a wrong-typed or non-finite field (`freq`, `gain`, `q`, or
+`enabled` that is present but not a number/bool) is skipped. Lists longer than 24 filters (`GEQ_MAX_FILTERS`) are
 truncated to the first 24 and logged.
 
 ## Decoding rules (defensive)
@@ -110,5 +115,7 @@ trust it:
 - A value of the wrong type means the key's default.
 - A bad filter or preset entry is skipped and logged once per decode; it never
   throws.
+- If the `com.timbreeq.prefs` suite cannot be opened, the shared store reads
+  defaults and ignores writes; it never falls back to another domain.
 - Every write goes through the injected `NSUserDefaults`; nothing calls
   `synchronize`.

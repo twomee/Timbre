@@ -30,9 +30,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface TMBStore : NSObject
 
 /* Tests inject a private suite. */
-- (instancetype)initWithDefaults:(NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
+/* A nil `defaults` gives a store that reads defaults and ignores writes. */
+- (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
-/* The com.timbreeq.prefs suite. */
+/* The com.timbreeq.prefs suite. If the suite cannot be opened (logged), the
+ * store reads defaults and ignores writes; it never touches another domain. */
 + (instancetype)shared;
 
 /* Resolved profile. An absent or corrupt key takes its default: enabled =
@@ -54,8 +56,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* Upserts the user preset "user.custom.<deviceId>" named "Custom" holding the
  * GEQ_NUM_BANDS gains (clamped to -12..+12) as 10 PK filters, and returns its
- * id. Returns nil for an empty deviceId. */
-- (nullable NSString *)saveCustomBands:(const int *)gains forDeviceId:(NSString *)deviceId;
+ * id. Returns nil for an empty deviceId or NULL gains. */
+- (nullable NSString *)saveCustomBands:(nullable const int *)gains forDeviceId:(NSString *)deviceId;
 
 /* YES only when the preset is exactly the 10 ISO peaks (frequencies within
  * 0.5 Hz, GEQ_BAND_Q): the built-ins and saveCustomBands presets. Gains are

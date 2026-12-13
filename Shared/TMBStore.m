@@ -26,17 +26,9 @@ static NSString *const kUserPrefix = @"user.";
 static NSString *const kCustomPrefix = @"user.custom.";
 static NSString *const kDefaultPresetId = @"builtin.flat";
 
-/* Value ranges of a decoded filter: the wire format's (geq_wire.c), so what the
- * store accepts is exactly what can be published. */
-#define TMB_FREQ_MIN     20.0
-#define TMB_FREQ_MAX     20000.0
-#define TMB_GAIN_MIN     (-24.0)
-#define TMB_GAIN_MAX     24.0
-#define TMB_Q_MIN        0.1
-#define TMB_Q_MAX        10.0
-#define TMB_PREAMP_LIMIT 25.5
-/* geq_wire.c's neutral Q, used when a filter has none. */
-#define TMB_DEFAULT_Q 0.7071
+/* Value ranges of a decoded filter are the GEQ_* limits of geq_dsp.h, shared
+ * with the wire format and the chain, so what the store accepts is exactly
+ * what can be published. */
 /* Manual preamp range (geq_profile.h) and the pane's band slider range. */
 #define TMB_MANUAL_PREAMP_MIN (-24.0)
 #define TMB_MANUAL_PREAMP_MAX 6.0
@@ -124,15 +116,18 @@ static BOOL TMBDecodeFilter(id entry, geq_filter *out, BOOL *disabled)
 	NSNumber *q = TMBFiniteNumber(qValue);
 	if ((gainValue && !gain) || (qValue && !q)) return NO;
 
-	if (!TMBBoolFrom(d[@"enabled"], YES)) {
+	id enabledValue = d[@"enabled"];
+	if (enabledValue && !TMBNumber(enabledValue)) return NO;
+	if (!TMBBoolFrom(enabledValue, YES)) {
 		*disabled = YES;
 		return NO;
 	}
 
 	out->type = (geq_filter_type)type;
-	out->freq_hz = TMBClamp(freq.doubleValue, TMB_FREQ_MIN, TMB_FREQ_MAX);
-	out->gain_db = gain ? TMBClamp(gain.doubleValue, TMB_GAIN_MIN, TMB_GAIN_MAX) : 0.0;
-	out->q = q ? TMBClamp(q.doubleValue, TMB_Q_MIN, TMB_Q_MAX) : TMB_DEFAULT_Q;
+	out->freq_hz = TMBClamp(freq.doubleValue, GEQ_FREQ_MIN_HZ, GEQ_FREQ_MAX_HZ);
+	out->gain_db =
+	        gain ? TMBClamp(gain.doubleValue, -GEQ_GAIN_LIMIT_DB, GEQ_GAIN_LIMIT_DB) : 0.0;
+	out->q = q ? TMBClamp(q.doubleValue, GEQ_Q_MIN, GEQ_Q_MAX) : GEQ_NEUTRAL_Q;
 	return YES;
 }
 
@@ -241,11 +236,11 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:@GEQ_PREFS_DOMAIN];
-		if (!d) {
+		/* No fallback to another domain: with no suite the store reads
+		 * defaults and its writes are no-ops (messages to nil). */
+		if (!d)
 			os_log_error(TMBStoreLog(), "cannot open defaults suite %{public}s",
 			             GEQ_PREFS_DOMAIN);
-			d = [NSUserDefaults standardUserDefaults];
-		}
 		store = [[TMBStore alloc] initWithDefaults:d];
 	});
 	return store;
@@ -293,11 +288,16 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	if (filters) {
 		TMBDecodeFilters(filters, &correction,
 		                 [kProfilePrefix stringByAppendingString:deviceId]);
-		NSNumber *preamp = TMBFiniteNumber(c[@"preampDb"]);
-		correction.preamp_db =
-		        preamp ? TMBClamp(preamp.doubleValue, -TMB_PREAMP_LIMIT, TMB_PREAMP_LIMIT)
-		               : 0.0;
-		hasCorrection = YES;
+		/* A correction that decodes to no filter is no correction (its
+		 * preamp is ignored too). */
+		if (correction.count > 0) {
+			NSNumber *preamp = TMBFiniteNumber(c[@"preampDb"]);
+			correction.preamp_db =
+			        preamp ? TMBClamp(preamp.doubleValue, -GEQ_PREAMP_LIMIT_DB,
+			                          GEQ_PREAMP_LIMIT_DB)
+			               : 0.0;
+			hasCorrection = YES;
+		}
 	} else if (stored[@"correction"]) {
 		os_log_error(TMBStoreLog(), "profile.%{public}@: correction is malformed; ignored",
 		             deviceId);
@@ -395,9 +395,9 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 
 - (NSString *)saveCustomBands:(const int *)gains forDeviceId:(NSString *)deviceId
 {
-	if (deviceId.length == 0) {
+	if (deviceId.length == 0 || !gains) {
 		os_log_error(TMBStoreLog(),
-		             "refusing to save a custom preset for an empty device id");
+		             "refusing to save a custom preset: empty device id or NULL gains");
 		return nil;
 	}
 	int clamped[GEQ_NUM_BANDS];

@@ -2,12 +2,6 @@
 
 #include <string.h>
 
-#define CHAIN_FREQ_MIN 20.0
-#define CHAIN_FREQ_MAX 20000.0
-#define CHAIN_GAIN_MAX 24.0
-#define CHAIN_Q_MIN    0.1
-#define CHAIN_Q_MAX    10.0
-#define CHAIN_PREAMP   25.5
 #define CHAIN_MIN_GAIN 0.05 /* peaks/shelves below this are not worth a section */
 
 /* NaN maps to `fallback` so a corrupt field cannot poison the coefficients. */
@@ -36,9 +30,9 @@ void geq_chain_configure(geq_chain *c, const geq_filter_set *set, double sample_
 
 			geq_filter f;
 			f.type = in->type;
-			f.freq_hz = clampd(in->freq_hz, CHAIN_FREQ_MIN, CHAIN_FREQ_MAX, 1000.0);
-			f.gain_db = clampd(in->gain_db, -CHAIN_GAIN_MAX, CHAIN_GAIN_MAX, 0.0);
-			f.q = clampd(in->q, CHAIN_Q_MIN, CHAIN_Q_MAX, 0.7071);
+			f.freq_hz = clampd(in->freq_hz, GEQ_FREQ_MIN_HZ, GEQ_FREQ_MAX_HZ, 1000.0);
+			f.gain_db = clampd(in->gain_db, -GEQ_GAIN_LIMIT_DB, GEQ_GAIN_LIMIT_DB, 0.0);
+			f.q = clampd(in->q, GEQ_Q_MIN, GEQ_Q_MAX, GEQ_NEUTRAL_Q);
 
 			if (f.freq_hz >= sample_rate * GEQ_NYQUIST_GUARD) continue;
 			const int has_gain =
@@ -57,7 +51,8 @@ void geq_chain_configure(geq_chain *c, const geq_filter_set *set, double sample_
 	for (int b = n; b < GEQ_MAX_FILTERS; b++)
 		memset(&c->coefs[b], 0, sizeof(c->coefs[b]));
 
-	const double preamp = clampd(set->preamp_db, -CHAIN_PREAMP, CHAIN_PREAMP, 0.0);
+	const double preamp =
+	        clampd(set->preamp_db, -GEQ_PREAMP_LIMIT_DB, GEQ_PREAMP_LIMIT_DB, 0.0);
 	c->sections = n;
 	c->sample_rate = sample_rate;
 	c->output_gain = pow(10.0, preamp / 20.0);

@@ -39,6 +39,16 @@ typedef struct {
 #define GEQ_NYQUIST_GUARD 0.45
 
 #define GEQ_MAX_FILTERS 24
+
+/* Value ranges of a filter, the single source for the wire format, the chain
+ * and the settings store (docs/STORE.md). Out-of-range values are clamped. */
+#define GEQ_FREQ_MIN_HZ     20.0
+#define GEQ_FREQ_MAX_HZ     20000.0
+#define GEQ_GAIN_LIMIT_DB   24.0 /* filter gain: -24..+24 */
+#define GEQ_Q_MIN           0.1
+#define GEQ_Q_MAX           10.0
+#define GEQ_PREAMP_LIMIT_DB 25.5   /* preamp: -25.5..+25.5 */
+#define GEQ_NEUTRAL_Q       0.7071 /* Q used when a field is missing or NaN */
 typedef enum {
 	GEQ_FILTER_PEAK = 0,
 	GEQ_FILTER_LOW_SHELF = 1,

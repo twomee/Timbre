@@ -389,6 +389,71 @@ static void testGlobalInputDefaultsAndClamps(void)
 	tearDownSuite();
 }
 
+static void testFixRound1Hardening(void)
+{
+	setUpSuite();
+	/* Truncation keeps the FIRST 24. */
+	NSMutableArray *many = [NSMutableArray array];
+	for (int i = 0; i < 40; i++)
+		[many addObject:pk(100 + i, 1)];
+	[gDefaults setObject:@{@"correction" : @{@"filters" : many}} forKey:@"profile.t"];
+	TMBProfile *t = [gStore profileForDeviceId:@"t" kind:GEQ_DEVICE_WIRED];
+	CHECK(t.correction.count == GEQ_MAX_FILTERS);
+	CHECK_NEAR(t.correction.filters[0].freq_hz, 100, 1e-9);
+	CHECK_NEAR(t.correction.filters[23].freq_hz, 123, 1e-9);
+
+	/* NaN / Inf freq skipped. */
+	NSMutableDictionary *nan = [pk(100, 1) mutableCopy];
+	nan[@"freq"] = @(NAN);
+	NSMutableDictionary *inf = [pk(100, 1) mutableCopy];
+	inf[@"freq"] = @(INFINITY);
+	[gDefaults setObject:@{
+		@"correction" : @{@"filters" : @[ nan, inf, pk(500, 1) ]}
+	}
+	              forKey:@"profile.n"];
+	TMBProfile *n = [gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED];
+	CHECK(n.correction.count == 1);
+	CHECK_NEAR(n.correction.filters[0].freq_hz, 500, 1e-9);
+
+	/* Wrong-typed `enabled` skips the filter. */
+	NSMutableDictionary *bad = [pk(200, 1) mutableCopy];
+	bad[@"enabled"] = @"no";
+	[gDefaults setObject:@{
+		@"correction" : @{@"filters" : @[ bad, pk(300, 1) ]}
+	}
+	              forKey:@"profile.e"];
+	TMBProfile *e = [gStore profileForDeviceId:@"e" kind:GEQ_DEVICE_WIRED];
+	CHECK(e.correction.count == 1);
+	CHECK_NEAR(e.correction.filters[0].freq_hz, 300, 1e-9);
+
+	/* A correction with no decodable filter is no correction; preamp ignored. */
+	[gDefaults setObject:@{
+		@"correction" : @{@"preampDb" : @(-6), @"filters" : @[]}
+	}
+	              forKey:@"profile.z"];
+	CHECK(![gStore profileForDeviceId:@"z" kind:GEQ_DEVICE_WIRED].hasCorrection);
+	[gDefaults setObject:@{
+		@"correction" : @{@"preampDb" : @(-6), @"filters" : @[ bad, @"x" ]}
+	}
+	              forKey:@"profile.z2"];
+	CHECK(![gStore profileForDeviceId:@"z2" kind:GEQ_DEVICE_WIRED].hasCorrection);
+
+	/* saveCustomBands: clamps and NULL gains. */
+	const int wild[GEQ_NUM_BANDS] = {13, -13, 100, -100, 0, 0, 0, 0, 0, 12};
+	NSString *pid = [gStore saveCustomBands:wild forDeviceId:@"c"];
+	int out[GEQ_NUM_BANDS];
+	CHECK([gStore tenBandGains:out forPresetId:pid]);
+	CHECK(out[0] == 12 && out[1] == -12 && out[2] == 12 && out[3] == -12 && out[9] == 12);
+	CHECK([gStore saveCustomBands:NULL forDeviceId:@"c"] == nil);
+	tearDownSuite();
+
+	/* A store with no suite reads defaults and ignores writes. */
+	TMBStore *none = [[TMBStore alloc] initWithDefaults:nil];
+	[none setProfileEnabled:NO forDeviceId:@"x" kind:GEQ_DEVICE_WIRED];
+	CHECK([none profileForDeviceId:@"x" kind:GEQ_DEVICE_WIRED].enabled);
+	CHECK([none globalInput].enabled == 1);
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -401,6 +466,7 @@ int main(void)
 		RUN(testDisabledFilterSkipped);
 		RUN(testRecordSeenIsNewOnlyOnce);
 		RUN(testGlobalInputDefaultsAndClamps);
+		RUN(testFixRound1Hardening);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

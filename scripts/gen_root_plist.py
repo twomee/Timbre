@@ -123,6 +123,13 @@ items += [
     switch("audiomxd", "Process audiomxd", True),
     switch("mediaserverd", "Process mediaserverd", True),
     switch("verbose", "Verbose Logging", False),
+    group(
+        "Diagnostics",
+        "Asks the audio daemons whether Timbre is loaded and how much CPU "
+        "they and Timbre have used. Tap twice, a few minutes apart, to see "
+        "the share of one core in between.",
+    ),
+    {"cell": "PSButtonCell", "label": "Check my setup", "action": "checkSetup:"},
 ]
 
 root = {"title": "Timbre", "items": items}

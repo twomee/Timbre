@@ -41,6 +41,8 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_device.*` | publishers | output port strings -> device id and kind; which routes are call routes |
 | `Shared/geq_profile.*` | publishers | global settings + one device's correction and sound layers -> `geq_config` |
 | `Shared/geq_status.*` | daemons, app | the status word of "Check my setup" |
+| `Shared/geq_cpu.*` | daemons, app | the CPU meter's word and share math |
+| `Shared/TMBDiagnostics.*` | app | wording of the "Check my setup" alert (host-tested) |
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
@@ -274,6 +276,25 @@ It is event-driven: no timer, nothing runs unless a request arrives. The
 render thread only does relaxed atomic stores (last-render time and a nesting
 flag); counting streams happens on the settings queue. One word, so the read
 is atomic.
+
+## The CPU meter
+
+The same request also yields CPU numbers, so the cost of Timbre can be measured
+on the phone (`ps` cannot read other processes and `top` is not installed).
+Each daemon counts the wall time spent in Timbre's own code only: the
+`AudioUnitRender` hook from entry to just before `%orig` plus from just after
+`%orig` to return (so the audio server's own work, including nested renders,
+is excluded; the early return with no config is not timed), and `pull_settings`
+on the settings queue. That is a `gTimbreTicks` counter in mach ticks and a
+`gTimbreRenders` count. On a request the daemon adds `getrusage(RUSAGE_SELF)`
+(user + system) and sets a second word, `geq_cpu_pack` (process ms in the high
+32 bits, Timbre ms in the low 32), on `com.timbreeq.v2.cpu.<process name>`,
+posted before the status name. It is event-driven: nothing runs unless asked,
+and the render thread pays about three timestamp reads (the hook's own entry
+read is reused) and two relaxed atomic adds per render. No locks, syscalls or
+logging there. The pane's "Check my setup" button reads both words; two
+checks give the share of one core in between (`geq_cpu_share_percent`; a
+counter that went backwards means the daemon restarted).
 
 ## Registry memory
 

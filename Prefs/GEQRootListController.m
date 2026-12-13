@@ -2,12 +2,16 @@
 
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
+#import <notify.h>
 #import <os/log.h>
 
+#import "../Shared/TMBDiagnostics.h"
 #import "../Shared/TMBOutputs.h"
 #import "../Shared/TMBPaneSupport.h"
 #import "../Shared/TMBPublisher.h"
 #import "../Shared/TMBStore.h"
+#import "../Shared/geq_cpu.h"
+#import "../Shared/geq_status.h"
 
 /* AVAudioSession's route-change notification, by its string value: this bundle
  * does not link AVFAudio (TMBOutputs looks it up at runtime). */
@@ -33,7 +37,40 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 	return (band >= 0 && band < GEQ_NUM_BANDS) ? (int)band : -1;
 }
 
+/* The audio daemons that answer "Check my setup". */
+static NSArray<NSString *> *DaemonNames(void)
+{
+	return @[ @"audiomxd", @"mediaserverd" ];
+}
+
+/* How long the daemons get to answer a status request. */
+static const int64_t kCheckReplyWaitNs = 300 * NSEC_PER_MSEC;
+
+/* Registers a check-only token for `name`: notifyd then lets us read the name's
+ * state without a callback. Returns whether it worked. */
+static BOOL RegisterCheckToken(NSString *name, int *token)
+{
+	return notify_register_check(name.UTF8String, token) == NOTIFY_STATUS_OK;
+}
+
+static uint64_t ReadState(int token, BOOL registered)
+{
+	uint64_t state = 0;
+	if (!registered || notify_get_state(token, &state) != NOTIFY_STATUS_OK) return 0;
+	return state;
+}
+
 @implementation GEQRootListController {
+	/* "Check my setup": tokens are registered once, on _checkQueue only. */
+	dispatch_queue_t _checkQueue;
+	int _statusTokens[2];
+	int _cpuTokens[2];
+	BOOL _statusRegistered[2];
+	BOOL _cpuRegistered[2];
+	BOOL _tokensReady;
+	/* Main queue only: the previous check, for the "since last check" line. */
+	NSArray<TMBDaemonSample *> *_lastSamples;
+	NSDate *_lastCheckTime;
 	/* Main queue only. The failure alert is shown once per failure streak. */
 	BOOL _failureAlertShown;
 	/* The output being edited (never nil once read; no route = the speaker). */
@@ -248,6 +285,87 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 		                                CGRectGetMidY(self.view.bounds), 1, 1);
 	}
 	[self presentViewController:sheet animated:YES completion:nil];
+}
+
+#pragma mark - Check my setup
+
+/* Runs on _checkQueue: registers the reply names once. */
+- (void)registerCheckTokensIfNeeded
+{
+	if (_tokensReady) return;
+	NSArray<NSString *> *names = DaemonNames();
+	for (NSUInteger i = 0; i < names.count; i++) {
+		_statusRegistered[i] = RegisterCheckToken(
+		        [@GEQ_NOTIFY_STATUS_PREFIX stringByAppendingString:names[i]],
+		        &_statusTokens[i]);
+		_cpuRegistered[i] = RegisterCheckToken(
+		        [@GEQ_NOTIFY_CPU_PREFIX stringByAppendingString:names[i]], &_cpuTokens[i]);
+		if (!_statusRegistered[i])
+			os_log_error(PaneLog(),
+			             "check: could not register the status name for %{public}@",
+			             names[i]);
+	}
+	_tokensReady = YES;
+}
+
+/* Tap handler. Main thread: only builds the UI. The notifyd work and the wait
+ * for the daemons' replies happen on a background queue. */
+- (void)checkSetup:(PSSpecifier *)sender
+{
+	if (!_checkQueue)
+		_checkQueue =
+		        dispatch_queue_create("com.timbreeq.prefs.check", DISPATCH_QUEUE_SERIAL);
+	__weak GEQRootListController *weakSelf = self;
+	dispatch_async(_checkQueue, ^{
+		GEQRootListController *strongSelf = weakSelf;
+		if (!strongSelf) return;
+		[strongSelf registerCheckTokensIfNeeded];
+		/* Tokens exist before the request goes out. The replies are plain
+		 * state reads, so a short timed wait on a semaphore nobody signals
+		 * (a sleep that never spins) gives the daemons time to answer. */
+		notify_post(GEQ_NOTIFY_STATUS_REQUEST);
+		dispatch_semaphore_t sleeper = dispatch_semaphore_create(0);
+		dispatch_semaphore_wait(sleeper,
+		                        dispatch_time(DISPATCH_TIME_NOW, kCheckReplyWaitNs));
+
+		NSMutableArray<TMBDaemonSample *> *samples = [NSMutableArray array];
+		NSArray<NSString *> *names = DaemonNames();
+		for (NSUInteger i = 0; i < names.count; i++) {
+			const uint64_t status = ReadState(strongSelf->_statusTokens[i],
+			                                  strongSelf->_statusRegistered[i]);
+			const uint64_t cpu =
+			        ReadState(strongSelf->_cpuTokens[i], strongSelf->_cpuRegistered[i]);
+			[samples addObject:[[TMBDaemonSample alloc] initWithName:names[i]
+			                                              statusWord:status
+			                                                 cpuWord:cpu]];
+		}
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[weakSelf showCheckResult:samples];
+		});
+	});
+}
+
+/* Main queue. */
+- (void)showCheckResult:(NSArray<TMBDaemonSample *> *)samples
+{
+	NSDate *now = [NSDate date];
+	const NSTimeInterval elapsed =
+	        _lastCheckTime ? [now timeIntervalSinceDate:_lastCheckTime] : 0;
+	NSString *message = [TMBDiagnostics messageForSamples:samples
+	                                             previous:_lastSamples
+	                                       elapsedSeconds:elapsed];
+	_lastSamples = samples;
+	_lastCheckTime = now;
+	if (!self.isViewLoaded || !self.view.window) return;
+
+	UIAlertController *alert =
+	        [UIAlertController alertControllerWithTitle:@"Check my setup"
+	                                            message:message
+	                                     preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK"
+	                                          style:UIAlertActionStyleDefault
+	                                        handler:nil]];
+	[self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

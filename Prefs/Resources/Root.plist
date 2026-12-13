@@ -422,6 +422,22 @@
 			<key>label</key>
 			<string>Verbose Logging</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Asks the audio daemons whether Timbre is loaded and how much CPU they and Timbre have used. Tap twice, a few minutes apart, to see the share of one core in between.</string>
+			<key>label</key>
+			<string>Diagnostics</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>checkSetup:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Check my setup</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Timbre</string>

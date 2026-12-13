@@ -4,10 +4,14 @@
 PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
 killall -9 audiomxd mediaserverd >/dev/null 2>&1 || true
 
-# Register the app with SpringBoard so its icon appears. A failure only means
-# the icon shows after the next respring or `uicache`, so it never fails the
-# install.
-if ! uicache -p /var/jb/Applications/Timbre.app >/dev/null 2>&1; then
-	echo "Timbre: uicache failed; respring or run 'uicache -a' to show the app icon" >&2
+# Register the app with SpringBoard so its icon appears. uicache exits 0 even
+# when LaunchServices rejects the app and reports that only on stderr, so any
+# output counts as a failure too, and is passed on. A failure only means the
+# icon is missing until `uicache -a`, so it never fails the install.
+out=$(uicache -p /var/jb/Applications/Timbre.app 2>&1)
+status=$?
+if [ "$status" -ne 0 ] || [ -n "$out" ]; then
+	[ -n "$out" ] && printf '%s\n' "$out" >&2
+	echo "Timbre: uicache -p exited $status; run 'uicache -a' if the app icon is missing" >&2
 fi
 exit 0

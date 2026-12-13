@@ -7,7 +7,8 @@
  * Straight from Shared/, not through TimbreKit/Sources/<target>/include/: with
  * -fmodules, clang would find the module.modulemap there and try to build the
  * SwiftPM module, whose headers resolve only with SwiftPM's include paths.
- * Keep this list in step with GEQCore.h and TimbreStoreObjC.h.
+ * scripts/check_bridging_header.py (run by lint) keeps this list equal to
+ * GEQCore.h + TimbreStoreObjC.h.
  */
 #include "../Shared/geq_chain.h"
 #include "../Shared/geq_cpu.h"

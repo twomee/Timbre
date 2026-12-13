@@ -21,6 +21,9 @@ if [[ "${1:-}" == "--fix" ]]; then
 fi
 python3 scripts/gen_app_icon.py --check
 
+# The app's bridging header must name the same headers as the SwiftPM umbrellas.
+python3 scripts/check_bridging_header.py
+
 pre-commit run --all-files
 
 # Swift format/lint. The Ubuntu CI job sets SKIP=swift-format (the macOS `swift`

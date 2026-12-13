@@ -21,16 +21,26 @@ override TARGET := iphone:clang:$(APP_SDK_VERSION):15.0
 override SYSROOT := $(APP_SDK_PATH)
 override ISYSROOT := $(APP_SDK_PATH)
 
+# arm64 only. arm64e is needed only by code injected into arm64e system
+# processes (the tweak dylib, the Prefs bundle); an arm64 main executable runs
+# natively on arm64e devices. It also avoids a mixed arm64e image: swiftc does
+# not sign class_ro pointers while clang does, so ld marks the image unsigned
+# while the ObjC classes keep signed fixups.
+override ARCHS := arm64
+
 include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = Timbre
 
-# Keep in step with TimbreKit/Sources/GEQCore and TimbreKit/Sources/TimbreStoreObjC.
-TIMBRE_C_FILES = ../Shared/geq_chain.c ../Shared/geq_cpu.c ../Shared/geq_device.c \
-	../Shared/geq_dsp.c ../Shared/geq_profile.c ../Shared/geq_publish.c \
-	../Shared/geq_settings.c ../Shared/geq_status.c ../Shared/geq_wire.c
-TIMBRE_OBJC_FILES = ../Shared/TMBOutput.m ../Shared/TMBOutputs.m ../Shared/TMBPaneSupport.m \
-	../Shared/TMBPublisher.m ../Shared/TMBStore.m
+# Derived from the SwiftPM targets' symlink directories (the source of truth),
+# compiled from Shared/ itself so object paths stay readable.
+TIMBRE_C_FILES = $(addprefix ../Shared/,$(sort $(notdir \
+	$(wildcard ../TimbreKit/Sources/GEQCore/*.c))))
+TIMBRE_OBJC_FILES = $(addprefix ../Shared/,$(sort $(notdir \
+	$(wildcard ../TimbreKit/Sources/TimbreStoreObjC/*.m))))
+ifeq ($(TIMBRE_C_FILES),)
+$(error no C sources found under ../TimbreKit/Sources/GEQCore)
+endif
 
 Timbre_FILES = $(sort $(wildcard Sources/*.swift)) \
 	$(sort $(shell find ../TimbreKit/Sources/TimbreKit -name '*.swift')) \

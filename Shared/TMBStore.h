@@ -37,8 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* A nil `defaults` gives a store that reads defaults and ignores writes.
  * Caveat for such a nil-suite store (the domain failed to open): nothing is
  * persisted, so recordSeenDeviceId: returns YES on every call (the device is
- * never remembered) and saveCustomBands:forDeviceId: still returns the preset
- * id although nothing was stored under it. */
+ * never remembered) and addUserPresetNamed:filters: still returns an id
+ * although nothing was stored under it. */
 - (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 /* The com.timbreeq.prefs suite. If the suite cannot be opened (logged), the
@@ -55,22 +55,71 @@ NS_ASSUME_NONNULL_BEGIN
  * unknown id; *out is then left untouched. */
 - (BOOL)soundFilters:(geq_filter_set *)out forPresetId:(nullable NSString *)presetId;
 
-/* Writers for the pane and the app. An empty deviceId is a no-op. `kind` only
- * decides the defaults of keys the profile does not have yet. */
+/* Writers for the app (the pane writes only the global `enabled`). An empty deviceId is a no-op.
+ * `kind` only decides the defaults of keys the profile does not have yet. */
 - (void)setProfileEnabled:(BOOL)enabled forDeviceId:(NSString *)deviceId kind:(geq_device_kind)kind;
 - (void)setSoundPresetId:(NSString *)presetId
              forDeviceId:(NSString *)deviceId
                     kind:(geq_device_kind)kind;
 
-/* Upserts the user preset "user.custom.<deviceId>" named "Custom" holding the
- * GEQ_NUM_BANDS gains (clamped to -12..+12) as 10 PK filters, and returns its
- * id. Returns nil for an empty deviceId or NULL gains. */
-- (nullable NSString *)saveCustomBands:(nullable const int *)gains forDeviceId:(NSString *)deviceId;
+#pragma mark - User presets (app)
 
-/* YES only when the preset is exactly the 10 ISO peaks (frequencies within
- * 0.5 Hz, GEQ_BAND_Q): the built-ins and saveCustomBands presets. Gains are
- * rounded to whole dB. */
-- (BOOL)tenBandGains:(int *)gains forPresetId:(nullable NSString *)presetId;
+/* The decoded entries of presets.user, in stored order: {id, name, filters}.
+ * Entries with a malformed id or without a filters array are left out.
+ * `filters` are the stored filter dicts. */
+- (NSArray<NSDictionary *> *)userPresets;
+
+/* Adds a preset and returns its new id ("user.<uuid>"). nil, and nothing
+ * written, when the name is empty after trimming or the filters decode to no
+ * filter. The stored filters are the decoded (clamped, validated) ones. */
+- (nullable NSString *)addUserPresetNamed:(NSString *)name
+                                  filters:(NSArray<NSDictionary *> *)filters;
+/* NO when the id is not a stored user preset or the name is blank. */
+- (BOOL)renameUserPreset:(NSString *)presetId to:(NSString *)name;
+/* Removes the preset. Every profile that used it, and newDeviceDefaultPresetId
+ * if it pointed at it, loses that key and so falls back to the new-device
+ * default. NO when the id is not a stored user preset. */
+- (BOOL)deleteUserPreset:(NSString *)presetId;
+
+/* The filter dicts of a built-in (ten PK dicts at the ISO bands) or a user
+ * preset (its stored dicts). nil for a nil or unknown id. */
+- (nullable NSArray<NSDictionary *> *)filterDictsForPresetId:(nullable NSString *)presetId;
+
+#pragma mark - Corrections (app)
+
+/* Stores `correction` (source, model, rig, fetchedAt, preampDb, filters) as the
+ * device's correction; nil clears it. A correction whose filters decode to
+ * nothing is refused (logged) and the stored one is kept. An empty deviceId is
+ * a no-op. */
+- (void)setCorrection:(nullable NSDictionary *)correction
+          forDeviceId:(NSString *)deviceId
+                 kind:(geq_device_kind)kind;
+/* The stored correction dict, or nil when the profile has no usable one. */
+- (nullable NSDictionary *)correctionDictForDeviceId:(NSString *)deviceId;
+
+#pragma mark - Remembered outputs (app)
+
+/* Devices SpringBoard has seen, as {deviceId, kind, displayName, lastSeen},
+ * newest first. A device the user forgot stays out until it is seen again
+ * after it was hidden. */
+- (NSArray<NSDictionary *> *)seenDevices;
+/* Removes profile.<id> and hides the device (hiddenDevices[<id>] = now). The
+ * app cannot delete seen.*, which belongs to SpringBoard. */
+- (void)forgetDeviceId:(NSString *)deviceId;
+
+#pragma mark - Globals (app)
+
+/* Each setter stores its value clamped to the range in docs/STORE.md. A
+ * non-finite preamp is refused. */
+- (void)setEnabled:(BOOL)enabled;
+- (void)setAutoPreamp:(BOOL)autoPreamp;
+- (void)setPreamp:(double)preampDb;
+- (void)setTarget:(NSInteger)target;
+- (void)setAudiomxd:(BOOL)on;
+- (void)setMediaserverd:(BOOL)on;
+- (void)setVerbose:(BOOL)on;
+/* A blank id is refused. */
+- (void)setNewDeviceDefaultPresetId:(NSString *)presetId;
 
 /* Records that a device was seen. Writes only seen.<deviceId> (SpringBoard
  * must never touch anything else). YES if the device was new. An empty

@@ -1,21 +1,23 @@
 # Settings store schema
 
 The settings store is the preference domain `com.timbreeq.prefs`. This page is
-the contract: the tweak, the Settings pane and the Swift app all read and write
-exactly these keys. The Objective-C implementation is `Shared/TMBStore.{h,m}`.
+the contract: the tweak, the Settings pane and the Swift app all read exactly these keys;
+who may write them is the next section. The Objective-C implementation is `Shared/TMBStore.{h,m}`.
 
 ```
 Domain  com.timbreeq.prefs
 Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6),
         target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO),
         newDeviceDefaultPresetId (string, "builtin.flat")
-profile.<deviceId>  dict, written by the pane and the app only:
+profile.<deviceId>  dict, written by the app only:
         enabled (bool), soundPresetId (string or absent),
         correction (dict or absent: source, model, rig strings; fetchedAt date;
         preampDb number; filters array of filter dicts)
 seen.<deviceId>     dict, written by SpringBoard only:
         kind (int, a geq_device_kind), displayName (string), lastSeen (date)
 presets.user        array of {id: "user.<uuid>", name, filters}
+hiddenDevices       dict deviceId -> date, written by the app only: devices the
+                    user removed from the list (see "hiddenDevices")
 Built-in IDs        builtin.<slug> from the geq_presets names (lowercase, spaces
                     as "-"); Flat is builtin.flat
 Filter dict         {type: "PK"|"LSC"|"HSC"|"LP"|"HP", freq, gain, q, enabled}
@@ -29,19 +31,19 @@ device's `user.custom.<deviceId>` preset (see below) and are never migrated.
 
 | Key                          | Writer                       |
 | ---------------------------- | ---------------------------- |
-| global keys                  | the pane and the app         |
-| `profile.<deviceId>`         | the pane and the app         |
-| `presets.user`               | the pane and the app         |
+| `enabled`                    | the pane and the app         |
+| other global keys            | the app only                 |
+| `profile.<deviceId>`         | the app only                 |
+| `presets.user`               | the app only                 |
+| `hiddenDevices`              | the app only                 |
 | `seen.<deviceId>`            | SpringBoard (the tweak) only |
 
-SpringBoard never writes `profile.*`, `presets.user` or a global key, so it
-can never overwrite an edit made in the pane or the app.
-
-Known limitation: the Settings pane and (plan 3) the app both write
-`profile.*` and `presets.user`. `saveCustomBands` does a read-modify-write of
-the whole `presets.user` array, so concurrent writers can lose updates. Plan 3
-must resolve this (a single writer, or one key per preset). SpringBoard still
-writes only `seen.*`.
+The app is the single writer of profiles and presets, so their
+read-modify-write updates (for example of the whole `presets.user` array) can
+never lose an update to a second writer. The Settings pane shows the playing
+output and its sound, opens the app, runs "Check my setup" and writes only the
+master switch `enabled`, a single scalar. SpringBoard writes only `seen.*`, so
+a route change can never overwrite an edit.
 
 ## Global keys
 
@@ -77,15 +79,25 @@ is rejected (readers return the default profile, writers do nothing).
 `kind` is a `geq_device_kind` (0 speaker, 1 Bluetooth, 2 wired, 3 USB, 4 other),
 `displayName` a string, `lastSeen` a date. It feeds the app's device list.
 
+## `hiddenDevices`
+
+A dict `deviceId -> date`. When the user removes an output from the app's list,
+the app deletes `profile.<id>` and records the time here, because it cannot
+delete `seen.<id>` (SpringBoard owns it). A device is left out of the list
+while its `seen.<id>.lastSeen` is not newer than its hide time, so it comes
+back the next time it connects.
+
 ## `presets.user`
 
-An array of `{id, name, filters}`. `id` is `user.<uuid>`; the pane's graphic
-EQ stores one preset per device with id `user.custom.<deviceId>` and name
-`Custom`: 10 PK filters at the ISO band frequencies (32, 64, 125, 250, 500, 1k,
-2k, 4k, 8k, 16k Hz) with Q 1.41, so the graphic EQ can recognise it again.
-A preset is a "ten-band" preset only if it is exactly those 10 PK filters
-(frequency within 0.5 Hz, Q within 0.01); otherwise the app shows it as a
-parametric preset. Entries with a malformed id or without a `filters` array are
+An array of `{id, name, filters}`. `id` is `user.<uuid>`. Deleting a preset
+removes `soundPresetId` from every profile that used it (and
+`newDeviceDefaultPresetId` if it pointed at it), so they fall back to the
+new-device default.
+A preset is a "ten-band" preset (shown by the app as a graphic EQ) only if it
+is exactly 10 PK filters at the ISO band frequencies (32, 64, 125, 250, 500,
+1k, 2k, 4k, 8k, 16k Hz; frequency within 0.5 Hz) with Q 1.41 (within 0.01);
+otherwise the app shows it as a parametric preset. The Plan-2 pane's
+`user.custom.<deviceId>` presets are ordinary entries now. Entries with a malformed id or without a `filters` array are
 skipped. Built-in IDs may not appear here.
 
 ## Built-in preset IDs

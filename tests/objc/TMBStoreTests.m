@@ -64,7 +64,6 @@ static void testSpeakerDefaultsDisabled(void)
 	TMBProfile *empty = [gStore profileForDeviceId:@"" kind:GEQ_DEVICE_USB];
 	CHECK(empty.enabled);
 	[gStore setProfileEnabled:NO forDeviceId:@"" kind:GEQ_DEVICE_USB];
-	CHECK([gStore saveCustomBands:(int[GEQ_NUM_BANDS]){0} forDeviceId:@""] == nil);
 	CHECK(![gStore recordSeenDeviceId:@"" kind:GEQ_DEVICE_USB name:@"x"]);
 	CHECK([gDefaults persistentDomainForName:gSuiteName].count ==
 	      1); /* only the key set above */
@@ -81,27 +80,25 @@ static void testSpeakerDefaultsDisabled(void)
 static void testBuiltinPresetIdsResolve(void)
 {
 	setUpSuite();
-	int gains[GEQ_NUM_BANDS];
 	geq_filter_set set;
 	CHECK([gStore soundFilters:&set forPresetId:@"builtin.bass-boost"]);
 	CHECK(set.count == GEQ_NUM_BANDS);
-	CHECK([gStore tenBandGains:gains forPresetId:@"builtin.bass-boost"]);
 	int found = 0;
 	for (int i = 0; i < geq_preset_count; i++) {
 		if (strcmp(geq_presets[i].name, "Bass Boost") != 0) continue;
 		found = 1;
 		for (int b = 0; b < GEQ_NUM_BANDS; b++)
-			CHECK(gains[b] == geq_presets[i].gains_db[b]);
+			CHECK_NEAR(set.filters[b].gain_db, geq_presets[i].gains_db[b], 1e-9);
 	}
 	CHECK(found);
 
 	/* Every built-in resolves under its slug, with hyphenated names too. */
-	CHECK([gStore tenBandGains:gains forPresetId:@"builtin.hip-hop"]);
-	CHECK([gStore tenBandGains:gains forPresetId:@"builtin.v-shape"]);
-	CHECK([gStore tenBandGains:gains forPresetId:@"builtin.spoken-word"]);
-	CHECK([gStore tenBandGains:gains forPresetId:@"builtin.flat"]);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		CHECK(gains[b] == 0);
+	CHECK([gStore soundFilters:&set forPresetId:@"builtin.hip-hop"]);
+	CHECK([gStore soundFilters:&set forPresetId:@"builtin.v-shape"]);
+	CHECK([gStore soundFilters:&set forPresetId:@"builtin.spoken-word"]);
+	CHECK([gStore soundFilters:&set forPresetId:@"builtin.flat"]);
+	for (int b = 0; b < set.count; b++)
+		CHECK_NEAR(set.filters[b].gain_db, 0, 1e-9);
 	tearDownSuite();
 }
 
@@ -110,61 +107,10 @@ static void testUnknownPresetIdIsNo(void)
 	setUpSuite();
 	geq_filter_set set;
 	set.count = 77;
-	int gains[GEQ_NUM_BANDS];
 	CHECK(![gStore soundFilters:&set forPresetId:@"builtin.nope"]);
 	CHECK(![gStore soundFilters:&set forPresetId:nil]);
 	CHECK(![gStore soundFilters:&set forPresetId:@"user.missing"]);
 	CHECK(set.count == 77);
-	CHECK(![gStore tenBandGains:gains forPresetId:@"builtin.nope"]);
-	CHECK(![gStore tenBandGains:gains forPresetId:nil]);
-	tearDownSuite();
-}
-
-static void testCustomBandsRoundTrip(void)
-{
-	setUpSuite();
-	const int in[GEQ_NUM_BANDS] = {1, -2, 3, -4, 5, -6, 7, -8, 9, -10};
-	NSString *pid = [gStore saveCustomBands:in forDeviceId:@"dev1"];
-	CHECK([pid isEqualToString:@"user.custom.dev1"]);
-
-	int out[GEQ_NUM_BANDS];
-	CHECK([gStore tenBandGains:out forPresetId:pid]);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		CHECK(out[b] == in[b]);
-
-	geq_filter_set set;
-	CHECK([gStore soundFilters:&set forPresetId:pid]);
-	CHECK(set.count == GEQ_NUM_BANDS);
-	CHECK(set.filters[0].type == GEQ_FILTER_PEAK);
-	CHECK_NEAR(set.filters[0].q, GEQ_BAND_Q, 1e-9);
-
-	/* Upsert: still one entry, new gains. */
-	const int again[GEQ_NUM_BANDS] = {12, 12, 12, 12, 12, 12, 12, 12, 12, 12};
-	CHECK([[gStore saveCustomBands:again forDeviceId:@"dev1"] isEqualToString:pid]);
-	[gStore saveCustomBands:in forDeviceId:@"dev2"];
-	NSArray *user = [gDefaults arrayForKey:@"presets.user"];
-	CHECK(user.count == 2);
-	CHECK([gStore tenBandGains:out forPresetId:pid]);
-	CHECK(out[0] == 12);
-	NSDictionary *first = user[0];
-	CHECK([first[@"name"] isEqualToString:@"Custom"]);
-
-	/* Usable as the sound preset. */
-	[gStore setSoundPresetId:pid forDeviceId:@"dev1" kind:GEQ_DEVICE_BLUETOOTH];
-	CHECK([[gStore profileForDeviceId:@"dev1"
-	                             kind:GEQ_DEVICE_BLUETOOTH].soundPresetId isEqualToString:pid]);
-
-	/* A user preset that is not 10 ISO peaks is not a graphic EQ. */
-	[gDefaults setObject:@[
-		@{@"id" : @"user.abc",
-		  @"name" : @"Odd",
-		  @"filters" : @[ pk(100, 3) ]}
-	]
-	              forKey:@"presets.user"];
-	CHECK(![gStore tenBandGains:out forPresetId:@"user.abc"]);
-	geq_filter_set odd;
-	CHECK([gStore soundFilters:&odd forPresetId:@"user.abc"]);
-	CHECK(odd.count == 1);
 	tearDownSuite();
 }
 
@@ -297,8 +243,9 @@ static void testCorruptProfileIsSkippedNotFatal(void)
 	[gDefaults setObject:@"nope" forKey:@"presets.user"];
 	CHECK(![gStore soundFilters:&set forPresetId:@"user.good"]);
 	/* ...and saving over it recovers. */
-	CHECK([gStore saveCustomBands:(int[GEQ_NUM_BANDS]){0} forDeviceId:@"d"] != nil);
-	CHECK([gStore soundFilters:&set forPresetId:@"user.custom.d"]);
+	NSString *recovered = [gStore addUserPresetNamed:@"R" filters:@[ pk(100, 1) ]];
+	CHECK(recovered != nil);
+	CHECK([gStore soundFilters:&set forPresetId:recovered]);
 	tearDownSuite();
 }
 
@@ -438,13 +385,6 @@ static void testFixRound1Hardening(void)
 	              forKey:@"profile.z2"];
 	CHECK(![gStore profileForDeviceId:@"z2" kind:GEQ_DEVICE_WIRED].hasCorrection);
 
-	/* saveCustomBands: clamps and NULL gains. */
-	const int wild[GEQ_NUM_BANDS] = {13, -13, 100, -100, 0, 0, 0, 0, 0, 12};
-	NSString *pid = [gStore saveCustomBands:wild forDeviceId:@"c"];
-	int out[GEQ_NUM_BANDS];
-	CHECK([gStore tenBandGains:out forPresetId:pid]);
-	CHECK(out[0] == 12 && out[1] == -12 && out[2] == 12 && out[3] == -12 && out[9] == 12);
-	CHECK([gStore saveCustomBands:NULL forDeviceId:@"c"] == nil);
 	tearDownSuite();
 
 	/* A store with no suite reads defaults and ignores writes. */
@@ -454,19 +394,282 @@ static void testFixRound1Hardening(void)
 	CHECK([none globalInput].enabled == 1);
 }
 
+#pragma mark - app-facing API
+
+static NSString *gFlatBuiltinId = @"builtin.flat";
+
+static void testAddRenameDeleteUserPreset(void)
+{
+	setUpSuite();
+	NSString *pid = [gStore addUserPresetNamed:@"Late night"
+	                                   filters:@[ pk(100, 3), pk(1000, -2) ]];
+	CHECK([pid hasPrefix:@"user."]);
+	NSArray *list = [gStore userPresets];
+	CHECK(list.count == 1);
+	CHECK([list[0][@"id"] isEqualToString:pid]);
+	CHECK([list[0][@"name"] isEqualToString:@"Late night"]);
+	CHECK([list[0][@"filters"] count] == 2);
+
+	CHECK([gStore renameUserPreset:pid to:@"  Day  "]);
+	CHECK([[gStore userPresets][0][@"name"] isEqualToString:@"Day"]);
+	CHECK(![gStore renameUserPreset:pid to:@" "]);
+	CHECK(![gStore renameUserPreset:@"user.nope" to:@"x"]);
+	CHECK(![gStore renameUserPreset:@"builtin.flat" to:@"x"]);
+	CHECK([[gStore userPresets][0][@"name"] isEqualToString:@"Day"]);
+
+	/* The preset is usable as a sound. */
+	geq_filter_set set;
+	CHECK([gStore soundFilters:&set forPresetId:pid]);
+	CHECK(set.count == 2);
+
+	CHECK([gStore deleteUserPreset:pid]);
+	CHECK([gStore userPresets].count == 0);
+	CHECK(![gStore deleteUserPreset:pid]);
+	CHECK(![gStore deleteUserPreset:@"builtin.rock"]);
+	tearDownSuite();
+}
+
+static void testAddUserPresetRejectsEmptyNameAndBadFilters(void)
+{
+	setUpSuite();
+	CHECK([gStore addUserPresetNamed:@"  " filters:@[ pk(100, 3) ]] == nil);
+	CHECK([gStore addUserPresetNamed:@"" filters:@[ pk(100, 3) ]] == nil);
+	CHECK([gStore addUserPresetNamed:@"Bad" filters:@[ @{@"type" : @"XX"} ]] == nil);
+	CHECK([gStore addUserPresetNamed:@"Empty" filters:@[]] == nil);
+	CHECK([gDefaults persistentDomainForName:gSuiteName].count == 0);
+	CHECK([gStore userPresets].count == 0);
+	tearDownSuite();
+}
+
+static void testDeletePresetResetsProfilesUsingIt(void)
+{
+	setUpSuite();
+	NSString *pid = [gStore addUserPresetNamed:@"Mine" filters:@[ pk(100, 3) ]];
+	NSString *other = [gStore addUserPresetNamed:@"Other" filters:@[ pk(200, 3) ]];
+	[gStore setSoundPresetId:pid forDeviceId:@"a" kind:GEQ_DEVICE_WIRED];
+	[gStore setSoundPresetId:other forDeviceId:@"b" kind:GEQ_DEVICE_WIRED];
+	[gStore setSoundPresetId:pid forDeviceId:@"c" kind:GEQ_DEVICE_WIRED];
+	[gStore setProfileEnabled:NO forDeviceId:@"c" kind:GEQ_DEVICE_WIRED];
+	CHECK([gStore deleteUserPreset:pid]);
+
+	/* The key is removed, so the profile resolves to the new-device default. */
+	CHECK([[gDefaults dictionaryForKey:@"profile.a"] objectForKey:@"soundPresetId"] == nil);
+	CHECK([[gStore profileForDeviceId:@"a" kind:GEQ_DEVICE_WIRED].soundPresetId
+	        isEqualToString:gFlatBuiltinId]);
+	/* Others are untouched, including a profile's other keys. */
+	CHECK([[gStore profileForDeviceId:@"b"
+	                             kind:GEQ_DEVICE_WIRED].soundPresetId isEqualToString:other]);
+	CHECK(![gStore profileForDeviceId:@"c" kind:GEQ_DEVICE_WIRED].enabled);
+
+	/* The fallback follows newDeviceDefaultPresetId. */
+	[gStore setSoundPresetId:other forDeviceId:@"d" kind:GEQ_DEVICE_WIRED];
+	[gStore setNewDeviceDefaultPresetId:@"builtin.rock"];
+	CHECK([gStore deleteUserPreset:other]);
+	CHECK([[gStore profileForDeviceId:@"d" kind:GEQ_DEVICE_WIRED].soundPresetId
+	        isEqualToString:@"builtin.rock"]);
+	tearDownSuite();
+}
+
+static void testSetCorrectionRoundTripAndClear(void)
+{
+	setUpSuite();
+	NSDictionary *c = @{
+		@"source" : @"oratory1990",
+		@"model" : @"Model X",
+		@"rig" : @"GRAS",
+		@"fetchedAt" : [NSDate date],
+		@"preampDb" : @(-4.2),
+		@"filters" : @[ pk(100, 3), pk(1000, -2), pk(5000, 1) ],
+	};
+	[gStore setCorrection:c forDeviceId:@"bt.x" kind:GEQ_DEVICE_BLUETOOTH];
+	TMBProfile *p = [gStore profileForDeviceId:@"bt.x" kind:GEQ_DEVICE_BLUETOOTH];
+	CHECK(p.hasCorrection);
+	CHECK(p.correction.count == 3);
+	CHECK_NEAR(p.correction.preamp_db, -4.2, 1e-9);
+	NSDictionary *back = [gStore correctionDictForDeviceId:@"bt.x"];
+	CHECK([back[@"model"] isEqualToString:@"Model X"]);
+	CHECK([back[@"filters"] count] == 3);
+	CHECK([gStore correctionDictForDeviceId:@"other"] == nil);
+
+	/* A correction that decodes to nothing is refused; the old one stays. */
+	[gStore setCorrection:@{
+		@"filters" : @[ @{@"type" : @"XX"} ]
+	}
+	          forDeviceId:@"bt.x"
+	                 kind:GEQ_DEVICE_BLUETOOTH];
+	CHECK([gStore profileForDeviceId:@"bt.x" kind:GEQ_DEVICE_BLUETOOTH].correction.count == 3);
+
+	[gStore setCorrection:nil forDeviceId:@"bt.x" kind:GEQ_DEVICE_BLUETOOTH];
+	CHECK(![gStore profileForDeviceId:@"bt.x" kind:GEQ_DEVICE_BLUETOOTH].hasCorrection);
+	CHECK([gStore correctionDictForDeviceId:@"bt.x"] == nil);
+	/* Clearing keeps the other profile keys. */
+	CHECK([gDefaults dictionaryForKey:@"profile.bt.x"][@"enabled"] != nil);
+
+	/* An empty device id writes nothing. */
+	[gStore setCorrection:c forDeviceId:@"" kind:GEQ_DEVICE_BLUETOOTH];
+	CHECK([gStore correctionDictForDeviceId:@""] == nil);
+	tearDownSuite();
+}
+
+static void testSeenDevicesNewestFirstAndForget(void)
+{
+	setUpSuite();
+	/* SpringBoard's writer; lastSeen is backdated so ordering and "newer than
+	 * the hide time" are deterministic. */
+	NSDate *t0 = [NSDate dateWithTimeIntervalSinceNow:-300];
+	[gDefaults setObject:@{
+		@"kind" : @1,
+		@"displayName" : @"A",
+		@"lastSeen" : t0
+	}
+	              forKey:@"seen.A"];
+	[gDefaults setObject:@{
+		@"kind" : @2,
+		@"displayName" : @"B",
+		@"lastSeen" : [t0 dateByAddingTimeInterval:60]
+	}
+	              forKey:@"seen.B"];
+	[gDefaults setObject:@"junk" forKey:@"seen.C"];
+	NSArray *seen = [gStore seenDevices];
+	CHECK(seen.count == 2);
+	CHECK([seen[0][@"deviceId"] isEqualToString:@"B"]);
+	CHECK([seen[1][@"deviceId"] isEqualToString:@"A"]);
+	CHECK([seen[0][@"displayName"] isEqualToString:@"B"]);
+	CHECK([seen[0][@"kind"] intValue] == 2);
+	CHECK([seen[0][@"lastSeen"] isKindOfClass:[NSDate class]]);
+
+	[gStore setProfileEnabled:NO forDeviceId:@"A" kind:GEQ_DEVICE_BLUETOOTH];
+	[gStore forgetDeviceId:@"A"];
+	seen = [gStore seenDevices];
+	CHECK(seen.count == 1);
+	CHECK([seen[0][@"deviceId"] isEqualToString:@"B"]);
+	CHECK([gDefaults objectForKey:@"profile.A"] == nil);
+	CHECK([gDefaults dictionaryForKey:@"hiddenDevices"][@"A"] != nil);
+	/* SpringBoard's record is not ours to delete. */
+	CHECK([gDefaults dictionaryForKey:@"seen.A"] != nil);
+
+	/* It comes back the next time it connects. */
+	[gStore recordSeenDeviceId:@"A" kind:GEQ_DEVICE_BLUETOOTH name:@"A"];
+	seen = [gStore seenDevices];
+	CHECK(seen.count == 2);
+	CHECK([seen[0][@"deviceId"] isEqualToString:@"A"]);
+	CHECK([seen[1][@"deviceId"] isEqualToString:@"B"]);
+
+	[gStore forgetDeviceId:@""]; /* no-op */
+	CHECK([gStore seenDevices].count == 2);
+	tearDownSuite();
+}
+
+static void testGlobalSettersClamp(void)
+{
+	setUpSuite();
+	[gStore setPreamp:99];
+	CHECK_NEAR([gStore globalInput].manual_preamp_db, 6.0, 1e-9);
+	[gStore setPreamp:-99];
+	CHECK_NEAR([gStore globalInput].manual_preamp_db, -24.0, 1e-9);
+	[gStore setPreamp:-3.5];
+	CHECK_NEAR([gStore globalInput].manual_preamp_db, -3.5, 1e-9);
+	[gStore setPreamp:NAN]; /* not written */
+	CHECK_NEAR([gStore globalInput].manual_preamp_db, -3.5, 1e-9);
+
+	[gStore setTarget:9];
+	CHECK([[gDefaults objectForKey:@"target"] intValue] == 0);
+	[gStore setTarget:3];
+	CHECK([gStore globalInput].target == GEQ_TARGET_ALL);
+	[gStore setTarget:-1];
+	CHECK([[gDefaults objectForKey:@"target"] intValue] == 0);
+
+	[gStore setAutoPreamp:NO];
+	[gStore setAudiomxd:NO];
+	[gStore setMediaserverd:NO];
+	[gStore setVerbose:YES];
+	[gStore setEnabled:NO];
+	geq_profile_input in = [gStore globalInput];
+	CHECK(!in.auto_preamp && !in.process_audiomxd && !in.process_mediaserverd);
+	CHECK(in.verbose && !in.enabled);
+
+	[gStore setNewDeviceDefaultPresetId:@"builtin.rock"];
+	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
+	        isEqualToString:@"builtin.rock"]);
+	[gStore setNewDeviceDefaultPresetId:@""]; /* refused */
+	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
+	        isEqualToString:@"builtin.rock"]);
+	tearDownSuite();
+}
+
+static void testFilterDictsForBuiltinAndUser(void)
+{
+	setUpSuite();
+	NSArray *bass = [gStore filterDictsForPresetId:@"builtin.bass-boost"];
+	CHECK(bass.count == GEQ_NUM_BANDS);
+	for (int b = 0; b < GEQ_NUM_BANDS && bass.count == GEQ_NUM_BANDS; b++) {
+		CHECK([bass[b][@"type"] isEqualToString:@"PK"]);
+		CHECK_NEAR([bass[b][@"freq"] doubleValue], geq_band_freqs[b], 1e-9);
+		CHECK_NEAR([bass[b][@"q"] doubleValue], GEQ_BAND_Q, 1e-9);
+	}
+	CHECK([bass[0][@"gain"] doubleValue] > 0);
+
+	NSString *pid = [gStore addUserPresetNamed:@"U" filters:@[ pk(100, 3), pk(1000, -2) ]];
+	NSArray *user = [gStore filterDictsForPresetId:pid];
+	CHECK(user.count == 2);
+	CHECK_NEAR([user[1][@"gain"] doubleValue], -2.0, 1e-9);
+
+	CHECK([gStore filterDictsForPresetId:@"builtin.nope"] == nil);
+	CHECK([gStore filterDictsForPresetId:@"user.nope"] == nil);
+	CHECK([gStore filterDictsForPresetId:nil] == nil);
+	tearDownSuite();
+}
+
+/* The pane is read-only except for the master switch: a source-level guard so
+ * the single-writer rule of docs/STORE.md cannot regress. */
+static void testPaneWritesOnlyEnabled(void)
+{
+	NSString *dir =
+	        [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
+	NSString *path =
+	        [dir stringByAppendingPathComponent:@"../../Prefs/GEQRootListController.m"];
+	NSString *src = [NSString stringWithContentsOfFile:path
+	                                          encoding:NSUTF8StringEncoding
+	                                             error:NULL];
+	CHECK(src.length > 0);
+	for (NSString *banned in @[
+		     @"setProfileEnabled", @"setSoundPresetId", @"saveCustomBands",
+		     @"addUserPreset", @"setCorrection", @"forgetDeviceId", @"setPreamp",
+		     @"setTarget"
+	     ])
+		CHECK([src rangeOfString:banned].location == NSNotFound);
+
+	/* The plist binds no key but the master switch. */
+	NSString *plistPath =
+	        [dir stringByAppendingPathComponent:@"../../Prefs/Resources/Root.plist"];
+	NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+	CHECK(root != nil);
+	NSMutableSet *keys = [NSMutableSet set];
+	for (NSDictionary *item in root[@"items"])
+		if (item[@"key"]) [keys addObject:item[@"key"]];
+	CHECK([keys isEqualToSet:[NSSet setWithObject:@"enabled"]]);
+}
+
 int main(void)
 {
 	@autoreleasepool {
 		RUN(testSpeakerDefaultsDisabled);
 		RUN(testBuiltinPresetIdsResolve);
 		RUN(testUnknownPresetIdIsNo);
-		RUN(testCustomBandsRoundTrip);
 		RUN(testCorrectionDecodes);
 		RUN(testCorruptProfileIsSkippedNotFatal);
 		RUN(testDisabledFilterSkipped);
 		RUN(testRecordSeenIsNewOnlyOnce);
 		RUN(testGlobalInputDefaultsAndClamps);
 		RUN(testFixRound1Hardening);
+		RUN(testAddRenameDeleteUserPreset);
+		RUN(testAddUserPresetRejectsEmptyNameAndBadFilters);
+		RUN(testDeletePresetResetsProfilesUsingIt);
+		RUN(testSetCorrectionRoundTripAndClear);
+		RUN(testSeenDevicesNewestFirstAndForget);
+		RUN(testGlobalSettersClamp);
+		RUN(testFilterDictsForBuiltinAndUser);
+		RUN(testPaneWritesOnlyEnabled);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

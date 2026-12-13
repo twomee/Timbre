@@ -1,7 +1,7 @@
 /*
  * TMBPaneSupport - the small pure-Foundation rules behind the Settings pane,
  * kept out of the UI controller so they are host-tested: the no-route ->
- * speaker fallback, generic output names, and slider-range clamping.
+ * speaker fallback, generic output names, and preset names.
  */
 #import <Foundation/Foundation.h>
 
@@ -34,10 +34,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)displayNameForOutput:(TMBOutput *)output;
 + (NSString *)genericNameForKind:(geq_device_kind)kind;
 
-/* Fills GEQ_NUM_BANDS slider values for the profile's sound preset: its
- * ten-band gains clamped to the slider range -12..+12 (hand-edited presets may
- * hold up to +-24), or all 0 when it is not a ten-band preset. */
-+ (void)sliderGains:(int *)out forPresetId:(nullable NSString *)presetId store:(TMBStore *)store;
+/* The name the pane shows for a sound preset: a built-in's geq_presets name or
+ * a user preset's own name. nil or an unknown id sounds flat, so it reads
+ * "Flat". Never nil. */
++ (NSString *)soundNameForPresetId:(nullable NSString *)presetId store:(TMBStore *)store;
 
 @end
 

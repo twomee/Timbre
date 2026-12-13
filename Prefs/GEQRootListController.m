@@ -28,16 +28,6 @@ static os_log_t PaneLog(void)
 	return log;
 }
 
-/* The band sliders carry the ids band0..band9 (see scripts/gen_root_plist.py).
- * Returns the band index, or -1 for any other specifier. */
-static int BandIndexForSpecifier(PSSpecifier *specifier)
-{
-	NSString *identifier = specifier.identifier;
-	if (![identifier hasPrefix:@"band"]) return -1;
-	NSInteger band = [[identifier substringFromIndex:4] integerValue];
-	return (band >= 0 && band < GEQ_NUM_BANDS) ? (int)band : -1;
-}
-
 /* The audio daemons that answer "Check my setup". */
 #define DAEMON_COUNT 2
 static NSArray<NSString *> *DaemonNames(void)
@@ -168,13 +158,12 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	NSArray<TMBDaemonSample *> *_baseline;
 	/* Main queue only. The failure alert is shown once per failure streak. */
 	BOOL _failureAlertShown;
-	/* The output being edited (never nil once read; no route = the speaker). */
+	/* The output being shown (never nil once read; no route = the speaker). */
 	TMBOutput *_output;
 	/* "Changes apply after the call." while the output is a call route. */
 	NSString *_callFooter;
-	/* What the ten band sliders show, in whole dB. The slider handler writes
-	 * these back, so a change never re-reads the specifiers. */
-	int _gains[GEQ_NUM_BANDS];
+	/* The name of the sound preset of the output being shown (read-only). */
+	NSString *_soundName;
 	id _routeObserver;
 }
 
@@ -193,17 +182,18 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	return _specifiers;
 }
 
-/* Re-reads the playing output and the sliders' gains. The current output is a
+/* Re-reads the playing output and its sound's name. The current output is a
  * cheap property read of the audio session, so it runs on the main queue. */
 - (void)refreshOutput
 {
 	TMBOutput *current = [TMBOutputs currentOutput];
-	/* During a call on the earpiece the speaker profile is edited. */
+	/* During a call on the earpiece the speaker profile is shown. */
 	_output = [TMBPaneSupport editableOutputForCurrent:current];
 	_callFooter = [TMBPaneSupport callFooterForOutput:current];
 	TMBProfile *profile = [TMBStore.shared profileForDeviceId:_output.deviceId
 	                                                     kind:_output.kind];
-	[TMBPaneSupport sliderGains:_gains forPresetId:profile.soundPresetId store:TMBStore.shared];
+	_soundName = [TMBPaneSupport soundNameForPresetId:profile.soundPresetId
+	                                            store:TMBStore.shared];
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -251,6 +241,11 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	return [TMBPaneSupport displayNameForOutput:_output];
 }
 
+- (id)currentSoundName:(PSSpecifier *)specifier
+{
+	return _soundName;
+}
+
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
@@ -259,52 +254,14 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	[self publish];
 }
 
-- (id)readPreferenceValue:(PSSpecifier *)specifier
-{
-	int band = BandIndexForSpecifier(specifier);
-	if (band >= 0) return @(_gains[band]);
-	if ([specifier.identifier isEqualToString:@"profileEnabled"])
-		return @([TMBStore.shared profileForDeviceId:_output.deviceId kind:_output.kind]
-		                 .enabled);
-	return [super readPreferenceValue:specifier];
-}
-
+/* The master switch is the only specifier bound to a key (plist `key` +
+ * `defaults`): the superclass writes it. Everything else on this page is
+ * read-only; the Timbre app is the single writer of profiles and presets
+ * (docs/STORE.md). */
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier
 {
-	/* Sliders deliver fractional values; the engine works in whole dB. */
-	if ([value isKindOfClass:[NSNumber class]] &&
-	    [[specifier propertyForKey:@"cell"] isEqualToString:@"PSSliderCell"])
-		value = @(lround([value doubleValue]));
-
-	int band = BandIndexForSpecifier(specifier);
-	if (band >= 0) {
-		[self setBand:band gain:[value intValue]];
-	} else if ([specifier.identifier isEqualToString:@"profileEnabled"]) {
-		[TMBStore.shared setProfileEnabled:[value boolValue]
-		                       forDeviceId:_output.deviceId
-		                              kind:_output.kind];
-	} else {
-		[super setPreferenceValue:value specifier:specifier];
-	}
+	[super setPreferenceValue:value specifier:specifier];
 	[self publish];
-}
-
-/* A slider moved: the device's "Custom" preset now holds all ten values. */
-- (void)setBand:(int)band gain:(int)gain
-{
-	_gains[band] = gain < -12 ? -12 : (gain > 12 ? 12 : gain);
-	[self saveGainsAsCustomPreset];
-}
-
-- (void)saveGainsAsCustomPreset
-{
-	NSString *presetId = [TMBStore.shared saveCustomBands:_gains forDeviceId:_output.deviceId];
-	if (!presetId) {
-		os_log_error(PaneLog(), "could not save custom bands for %{private}@",
-		             _output.deviceId);
-		return;
-	}
-	[TMBStore.shared setSoundPresetId:presetId forDeviceId:_output.deviceId kind:_output.kind];
 }
 
 /* Never blocks the UI: TMBPublisher publishes on its own queue (it may wait
@@ -338,48 +295,33 @@ static NSArray<TMBDaemonSample *> *CollectSamples(void)
 	[self presentViewController:alert animated:YES completion:nil];
 }
 
-/* A preset was chosen for the current output: select it, show its gains. */
-- (void)applyPresetId:(NSString *)presetId
+/* "Open Timbre" button: the app owns every other setting. */
+- (void)openTimbre:(PSSpecifier *)sender
 {
-	[TMBStore.shared setSoundPresetId:presetId forDeviceId:_output.deviceId kind:_output.kind];
-	[TMBPaneSupport sliderGains:_gains forPresetId:presetId store:TMBStore.shared];
-	[self reloadSpecifiers];
-	[self publish];
+	__weak GEQRootListController *weakSelf = self;
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"timbre://"]
+	                                   options:@{}
+	                         completionHandler:^(BOOL success) {
+		                         if (success) return;
+		                         os_log_error(PaneLog(), "could not open the Timbre app");
+		                         dispatch_async(dispatch_get_main_queue(), ^{
+			                         [weakSelf showOpenFailure];
+		                         });
+	                         }];
 }
 
-- (void)showPresets:(PSSpecifier *)sender
+/* Main queue. */
+- (void)showOpenFailure
 {
-	UIAlertController *sheet =
-	        [UIAlertController alertControllerWithTitle:@"Presets"
-	                                            message:nil
-	                                     preferredStyle:UIAlertControllerStyleActionSheet];
-
-	for (int i = 0; i < geq_preset_count; i++) {
-		const geq_preset *preset = &geq_presets[i];
-		[sheet addAction:
-		                [UIAlertAction
-		                        actionWithTitle:@(preset->name)
-		                                  style:UIAlertActionStyleDefault
-		                                handler:^(UIAlertAction *action) {
-			                                [self applyPresetId:
-			                                                [TMBStore
-			                                                        builtinPresetIdForName:
-			                                                                preset->
-			                                                                name]];
-		                                }]];
-	}
-	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel"
-	                                          style:UIAlertActionStyleCancel
+	if (!self.isViewLoaded || !self.view.window) return;
+	UIAlertController *alert = [UIAlertController
+	        alertControllerWithTitle:@"Timbre"
+	                         message:@"Could not open the Timbre app. Is it installed?"
+	                  preferredStyle:UIAlertControllerStyleAlert];
+	[alert addAction:[UIAlertAction actionWithTitle:@"OK"
+	                                          style:UIAlertActionStyleDefault
 	                                        handler:nil]];
-
-	/* iPad needs an anchor for action sheets. */
-	UIPopoverPresentationController *popover = sheet.popoverPresentationController;
-	if (popover) {
-		popover.sourceView = self.view;
-		popover.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds),
-		                                CGRectGetMidY(self.view.bounds), 1, 1);
-	}
-	[self presentViewController:sheet animated:YES completion:nil];
+	[self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - Check my setup

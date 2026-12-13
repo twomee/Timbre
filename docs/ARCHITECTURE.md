@@ -46,7 +46,7 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
-| `Shared/TMBStore.*` | Settings pane, SpringBoard | typed access to `com.timbreeq.prefs` (`profile.*`, `seen.*`, presets); schema in [STORE.md](STORE.md) |
+| `Shared/TMBStore.*` | Settings pane, SpringBoard, the app | typed access to `com.timbreeq.prefs` (`profile.*`, `seen.*`, presets); the app is the only writer of profiles and presets; schema in [STORE.md](STORE.md) |
 | `Shared/TMBPublisher.*` | Settings pane, SpringBoard | current output's profile -> merged config -> notifyd (Objective-C; the only publisher) |
 | `Shared/TMBOutput.*` | Settings pane, SpringBoard | an output port's strings -> stable device id (host-tested) |
 | `Shared/TMBOutputs.*` | Settings pane, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
@@ -92,17 +92,15 @@ The EQ follows the output that is playing. Data flow:
 4. Each daemon applies `geq_config_limit_gain` to what it read (below), then
    crossfades to it and renders.
 
-Who writes which prefs key: the Settings pane (and the app) write `profile.*`,
-`presets.user` and the globals; SpringBoard writes `seen.*` only. One writer
-per key means a route change can never overwrite an edit in progress
-([STORE.md](STORE.md)). That rule is per key, not per process: the pane and
-(plan 3) the app both write `profile.*` and `presets.user`, and
-`saveCustomBands` does a read-modify-write of the whole `presets.user` array,
-so two concurrent writers can lose an update. Plan 3 must resolve this (a
-single writer, or one key per preset). SpringBoard still writes only `seen.*`. The pane edits the profile of whatever is playing
-and shows "Now playing through: ..."; with no route it falls back to the
-speaker. The speaker profile starts with the EQ off; every other new device
-starts on.
+Who writes which prefs key: the Timbre app is the single writer of `profile.*`,
+`presets.user`, `hiddenDevices` and every global except the master switch; the
+Settings pane writes only `enabled` (one scalar); SpringBoard writes `seen.*`
+only. With one writer per key, the app's read-modify-write of a whole profile
+or of the `presets.user` array can never lose an update, and a route change can
+never overwrite an edit in progress ([STORE.md](STORE.md)). The pane shows the
+profile of whatever is playing ("Now playing through: ...", "Sound: ...";
+with no route it falls back to the speaker) and opens the app to change it.
+The speaker profile starts with the EQ off; every other new device starts on.
 
 Call routes (BluetoothHFP, Receiver) never switch the playback EQ: the
 watcher ignores them and the publisher skips publishing for them

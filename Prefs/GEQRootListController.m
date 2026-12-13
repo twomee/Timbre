@@ -38,6 +38,7 @@ static int BandIndexForSpecifier(PSSpecifier *specifier)
 }
 
 /* The audio daemons that answer "Check my setup". */
+#define DAEMON_COUNT 2
 static NSArray<NSString *> *DaemonNames(void)
 {
 	return @[ @"audiomxd", @"mediaserverd" ];
@@ -46,31 +47,116 @@ static NSArray<NSString *> *DaemonNames(void)
 /* How long the daemons get to answer a status request. */
 static const int64_t kCheckReplyWaitNs = 300 * NSEC_PER_MSEC;
 
-/* Registers a check-only token for `name`: notifyd then lets us read the name's
- * state without a callback. Returns whether it worked. */
-static BOOL RegisterCheckToken(NSString *name, int *token)
+/* "Check my setup" plumbing, one per process (not per controller): the notify
+ * tokens are registered exactly once, so reopening the pane never leaks
+ * tokens, and the state words are shared by every instance. All of it is used
+ * from sCheckQueue only, except the reply handlers, which only signal
+ * sReplySems under sReplyLock. */
+static dispatch_queue_t sCheckQueue;
+static dispatch_queue_t sReplyQueue;
+static int sStatusTokens[DAEMON_COUNT];
+static int sCpuTokens[DAEMON_COUNT];
+static BOOL sStatusReady[DAEMON_COUNT];
+static BOOL sCpuReady[DAEMON_COUNT];
+static dispatch_semaphore_t sReplySems[DAEMON_COUNT];
+static NSLock *sReplyLock;
+
+static void SignalReply(NSUInteger index)
 {
-	return notify_register_check(name.UTF8String, token) == NOTIFY_STATUS_OK;
+	[sReplyLock lock];
+	dispatch_semaphore_t sem = sReplySems[index];
+	[sReplyLock unlock];
+	if (sem) dispatch_semaphore_signal(sem);
 }
 
-static uint64_t ReadState(int token, BOOL registered)
+/* Once per process, on sCheckQueue. Status names use a dispatch registration
+ * (its handler wakes the waiter when the daemon posts); the CPU name is a
+ * check token (the daemon posts it just before the status name, so reading it
+ * after the status post is enough). */
+static void RegisterCheckTokensOnce(void)
+{
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		sReplyLock = [[NSLock alloc] init];
+		sReplyQueue =
+		        dispatch_queue_create("com.timbreeq.prefs.reply", DISPATCH_QUEUE_SERIAL);
+		NSArray<NSString *> *names = DaemonNames();
+		for (NSUInteger i = 0; i < names.count; i++) {
+			NSString *status =
+			        [@GEQ_NOTIFY_STATUS_PREFIX stringByAppendingString:names[i]];
+			NSString *cpu = [@GEQ_NOTIFY_CPU_PREFIX stringByAppendingString:names[i]];
+			sStatusReady[i] =
+			        notify_register_dispatch(status.UTF8String, &sStatusTokens[i],
+			                                 sReplyQueue, ^(int unused) {
+				                                 (void)unused;
+				                                 SignalReply(i);
+			                                 }) == NOTIFY_STATUS_OK;
+			sCpuReady[i] = notify_register_check(cpu.UTF8String, &sCpuTokens[i]) ==
+			               NOTIFY_STATUS_OK;
+			if (!sStatusReady[i])
+				os_log_error(
+				        PaneLog(),
+				        "check: could not register the status name for %{public}@",
+				        names[i]);
+		}
+	});
+}
+
+static uint64_t ReadState(int token, BOOL ready)
 {
 	uint64_t state = 0;
-	if (!registered || notify_get_state(token, &state) != NOTIFY_STATUS_OK) return 0;
+	if (!ready || notify_get_state(token, &state) != NOTIFY_STATUS_OK) return 0;
 	return state;
 }
 
+/* notifyd keeps a name's last state, so zero both words before asking: a
+ * daemon that does not answer in time then reads as "not responding" instead
+ * of showing its previous answer. */
+static void ClearReplies(void)
+{
+	for (NSUInteger i = 0; i < DAEMON_COUNT; i++) {
+		if (sStatusReady[i]) notify_set_state(sStatusTokens[i], 0);
+		if (sCpuReady[i]) notify_set_state(sCpuTokens[i], 0);
+	}
+}
+
+/* Runs on sCheckQueue. Posts one request and waits for both daemons' status
+ * posts or the timeout, whichever comes first. Never touches the main thread. */
+static NSArray<TMBDaemonSample *> *CollectSamples(void)
+{
+	RegisterCheckTokensOnce();
+	ClearReplies();
+
+	dispatch_semaphore_t sems[DAEMON_COUNT];
+	[sReplyLock lock];
+	for (NSUInteger i = 0; i < DAEMON_COUNT; i++) {
+		sems[i] = dispatch_semaphore_create(0);
+		sReplySems[i] = sems[i];
+	}
+	[sReplyLock unlock];
+
+	notify_post(GEQ_NOTIFY_STATUS_REQUEST);
+	const dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, kCheckReplyWaitNs);
+	for (NSUInteger i = 0; i < DAEMON_COUNT; i++)
+		if (sStatusReady[i]) dispatch_semaphore_wait(sems[i], deadline);
+
+	NSMutableArray<TMBDaemonSample *> *samples = [NSMutableArray array];
+	NSArray<NSString *> *names = DaemonNames();
+	const NSTimeInterval uptime = NSProcessInfo.processInfo.systemUptime;
+	for (NSUInteger i = 0; i < names.count; i++) {
+		[samples addObject:[[TMBDaemonSample alloc]
+		                           initWithName:names[i]
+		                             statusWord:ReadState(sStatusTokens[i], sStatusReady[i])
+		                                cpuWord:ReadState(sCpuTokens[i], sCpuReady[i])
+		                                 uptime:uptime]];
+	}
+	return samples;
+}
+
 @implementation GEQRootListController {
-	/* "Check my setup": tokens are registered once, on _checkQueue only. */
-	dispatch_queue_t _checkQueue;
-	int _statusTokens[2];
-	int _cpuTokens[2];
-	BOOL _statusRegistered[2];
-	BOOL _cpuRegistered[2];
-	BOOL _tokensReady;
-	/* Main queue only: the previous check, for the "since last check" line. */
-	NSArray<TMBDaemonSample *> *_lastSamples;
-	NSDate *_lastCheckTime;
+	/* Main queue only: the last good CPU sample per daemon, the baseline for
+	 * the "since last check" line. */
+	NSArray<TMBDaemonSample *> *_baseline;
 	/* Main queue only. The failure alert is shown once per failure streak. */
 	BOOL _failureAlertShown;
 	/* The output being edited (never nil once read; no route = the speaker). */
@@ -289,56 +375,18 @@ static uint64_t ReadState(int token, BOOL registered)
 
 #pragma mark - Check my setup
 
-/* Runs on _checkQueue: registers the reply names once. */
-- (void)registerCheckTokensIfNeeded
-{
-	if (_tokensReady) return;
-	NSArray<NSString *> *names = DaemonNames();
-	for (NSUInteger i = 0; i < names.count; i++) {
-		_statusRegistered[i] = RegisterCheckToken(
-		        [@GEQ_NOTIFY_STATUS_PREFIX stringByAppendingString:names[i]],
-		        &_statusTokens[i]);
-		_cpuRegistered[i] = RegisterCheckToken(
-		        [@GEQ_NOTIFY_CPU_PREFIX stringByAppendingString:names[i]], &_cpuTokens[i]);
-		if (!_statusRegistered[i])
-			os_log_error(PaneLog(),
-			             "check: could not register the status name for %{public}@",
-			             names[i]);
-	}
-	_tokensReady = YES;
-}
-
 /* Tap handler. Main thread: only builds the UI. The notifyd work and the wait
  * for the daemons' replies happen on a background queue. */
 - (void)checkSetup:(PSSpecifier *)sender
 {
-	if (!_checkQueue)
-		_checkQueue =
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		sCheckQueue =
 		        dispatch_queue_create("com.timbreeq.prefs.check", DISPATCH_QUEUE_SERIAL);
+	});
 	__weak GEQRootListController *weakSelf = self;
-	dispatch_async(_checkQueue, ^{
-		GEQRootListController *strongSelf = weakSelf;
-		if (!strongSelf) return;
-		[strongSelf registerCheckTokensIfNeeded];
-		/* Tokens exist before the request goes out. The replies are plain
-		 * state reads, so a short timed wait on a semaphore nobody signals
-		 * (a sleep that never spins) gives the daemons time to answer. */
-		notify_post(GEQ_NOTIFY_STATUS_REQUEST);
-		dispatch_semaphore_t sleeper = dispatch_semaphore_create(0);
-		dispatch_semaphore_wait(sleeper,
-		                        dispatch_time(DISPATCH_TIME_NOW, kCheckReplyWaitNs));
-
-		NSMutableArray<TMBDaemonSample *> *samples = [NSMutableArray array];
-		NSArray<NSString *> *names = DaemonNames();
-		for (NSUInteger i = 0; i < names.count; i++) {
-			const uint64_t status = ReadState(strongSelf->_statusTokens[i],
-			                                  strongSelf->_statusRegistered[i]);
-			const uint64_t cpu =
-			        ReadState(strongSelf->_cpuTokens[i], strongSelf->_cpuRegistered[i]);
-			[samples addObject:[[TMBDaemonSample alloc] initWithName:names[i]
-			                                              statusWord:status
-			                                                 cpuWord:cpu]];
-		}
+	dispatch_async(sCheckQueue, ^{
+		NSArray<TMBDaemonSample *> *samples = CollectSamples();
 		dispatch_async(dispatch_get_main_queue(), ^{
 			[weakSelf showCheckResult:samples];
 		});
@@ -348,14 +396,8 @@ static uint64_t ReadState(int token, BOOL registered)
 /* Main queue. */
 - (void)showCheckResult:(NSArray<TMBDaemonSample *> *)samples
 {
-	NSDate *now = [NSDate date];
-	const NSTimeInterval elapsed =
-	        _lastCheckTime ? [now timeIntervalSinceDate:_lastCheckTime] : 0;
-	NSString *message = [TMBDiagnostics messageForSamples:samples
-	                                             previous:_lastSamples
-	                                       elapsedSeconds:elapsed];
-	_lastSamples = samples;
-	_lastCheckTime = now;
+	NSString *message = [TMBDiagnostics messageForSamples:samples previous:_baseline];
+	_baseline = [TMBDiagnostics baselineAfterCheck:samples previous:_baseline];
 	if (!self.isViewLoaded || !self.view.window) return;
 
 	UIAlertController *alert =

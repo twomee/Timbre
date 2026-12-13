@@ -285,16 +285,20 @@ Each daemon counts the wall time spent in Timbre's own code only: the
 `AudioUnitRender` hook from entry to just before `%orig` plus from just after
 `%orig` to return (so the audio server's own work, including nested renders,
 is excluded; the early return with no config is not timed), and `pull_settings`
-on the settings queue. That is a `gTimbreTicks` counter in mach ticks and a
-`gTimbreRenders` count. On a request the daemon adds `getrusage(RUSAGE_SELF)`
+on the settings queue. That is a `ticks` counter in mach ticks and a
+`renders` count (one `gTimbreMeter` struct on its own cache line). On a request the daemon adds `getrusage(RUSAGE_SELF)`
 (user + system) and sets a second word, `geq_cpu_pack` (process ms in the high
 32 bits, Timbre ms in the low 32), on `com.timbreeq.v2.cpu.<process name>`,
 posted before the status name. It is event-driven: nothing runs unless asked,
 and the render thread pays about three timestamp reads (the hook's own entry
-read is reused) and two relaxed atomic adds per render. No locks, syscalls or
-logging there. The pane's "Check my setup" button reads both words; two
+read is reused) and two relaxed atomic adds per render. The meter adds no locks,
+syscalls or logging there. The pane's "Check my setup" button reads both words; two
 checks give the share of one core in between (`geq_cpu_share_percent`; a
-counter that went backwards means the daemon restarted).
+counter that went backwards means the daemon restarted). Before each request
+the pane zeroes both reply words, then waits for both status posts (300 ms
+timeout), so a daemon that does not answer shows as "not responding" rather
+than with its previous answer. Timbre's figure is wall time, an upper bound on
+its CPU cost.
 
 ## Registry memory
 

@@ -16,9 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, copy) NSString *name;
 @property(nonatomic, readonly) uint64_t statusWord;
 @property(nonatomic, readonly) uint64_t cpuWord;
+/* When the words were read (NSProcessInfo systemUptime, seconds). */
+@property(nonatomic, readonly) NSTimeInterval uptime;
 - (instancetype)initWithName:(NSString *)name
                   statusWord:(uint64_t)statusWord
-                     cpuWord:(uint64_t)cpuWord NS_DESIGNATED_INITIALIZER;
+                     cpuWord:(uint64_t)cpuWord
+                      uptime:(NSTimeInterval)uptime NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @end
 
@@ -34,12 +37,18 @@ NS_ASSUME_NONNULL_BEGIN
  * "audiomxd: not responding" (status word 0). */
 + (NSString *)daemonLineForName:(NSString *)name statusWord:(uint64_t)statusWord;
 
-/* The alert text: a status line per daemon, the CPU totals since daemon start,
- * and, when `previous` (same daemons, an earlier check) is given, the share of
- * one core over `elapsedSeconds`. */
+/* The alert text: a status line per daemon, the CPU totals since daemon start
+ * and, for each daemon with a good earlier sample in `previous` taken at least
+ * 10 s before, the share of one core over the time between the two samples
+ * ("over 45 s" under a minute, else "over 10 min"). */
 + (NSString *)messageForSamples:(NSArray<TMBDaemonSample *> *)samples
-                       previous:(nullable NSArray<TMBDaemonSample *> *)previous
-                 elapsedSeconds:(NSTimeInterval)elapsedSeconds;
+                       previous:(nullable NSArray<TMBDaemonSample *> *)previous;
+
+/* The baseline for the next check: per daemon in `current`, itself when it
+ * carried CPU numbers, else its sample from `previous` (the last good one),
+ * else nothing. */
++ (NSArray<TMBDaemonSample *> *)baselineAfterCheck:(NSArray<TMBDaemonSample *> *)current
+                                          previous:(nullable NSArray<TMBDaemonSample *> *)previous;
 
 @end
 

@@ -5,12 +5,14 @@
 - (instancetype)initWithName:(NSString *)name
                   statusWord:(uint64_t)statusWord
                      cpuWord:(uint64_t)cpuWord
+                      uptime:(NSTimeInterval)uptime
 {
 	self = [super init];
 	if (self) {
 		_name = [name copy];
 		_statusWord = statusWord;
 		_cpuWord = cpuWord;
+		_uptime = uptime;
 	}
 	return self;
 }
@@ -56,9 +58,24 @@
 	                                  [self ageTextForBucket:status.last_render]];
 }
 
+/* The shortest window worth a percentage: the daemons count in whole ms. */
+static const NSTimeInterval kMinDeltaSeconds = 10;
+
+static TMBDaemonSample *SampleNamed(NSString *name, NSArray<TMBDaemonSample *> *samples)
+{
+	for (TMBDaemonSample *candidate in samples)
+		if ([candidate.name isEqualToString:name]) return candidate;
+	return nil;
+}
+
++ (NSString *)windowTextForSeconds:(NSTimeInterval)seconds
+{
+	if (seconds < 60) return [NSString stringWithFormat:@"%.0f s", seconds];
+	return [NSString stringWithFormat:@"%.0f min", seconds / 60.0];
+}
+
 + (NSString *)messageForSamples:(NSArray<TMBDaemonSample *> *)samples
                        previous:(NSArray<TMBDaemonSample *> *)previous
-                 elapsedSeconds:(NSTimeInterval)elapsedSeconds
 {
 	NSMutableArray<NSString *> *lines = [NSMutableArray array];
 	for (TMBDaemonSample *sample in samples)
@@ -81,35 +98,47 @@
 
 	NSMutableArray<NSString *> *deltas = [NSMutableArray array];
 	for (TMBDaemonSample *sample in samples) {
-		TMBDaemonSample *earlier = nil;
-		for (TMBDaemonSample *candidate in previous)
-			if ([candidate.name isEqualToString:sample.name]) earlier = candidate;
+		TMBDaemonSample *earlier = SampleNamed(sample.name, previous);
 		if (!earlier || earlier.cpuWord == 0 || sample.cpuWord == 0) continue;
+		const NSTimeInterval elapsed = sample.uptime - earlier.uptime;
+		if (elapsed < kMinDeltaSeconds) continue;
 
 		geq_cpu_report before, after;
 		geq_cpu_unpack(earlier.cpuWord, &before);
 		geq_cpu_unpack(sample.cpuWord, &after);
 		double processPercent = -1;
 		const double timbrePercent =
-		        geq_cpu_share_percent(&before, &after, elapsedSeconds, &processPercent);
+		        geq_cpu_share_percent(&before, &after, elapsed, &processPercent);
 		if (timbrePercent < 0)
 			[deltas addObject:[NSString stringWithFormat:@"%@ daemon restarted",
 			                                             sample.name]];
 		else
-			[deltas addObject:[NSString stringWithFormat:
-			                                    @"%@ %@ of one core, Timbre %@",
-			                                    sample.name,
-			                                    [self percentText:processPercent],
-			                                    [self percentText:timbrePercent]]];
+			[deltas addObject:[NSString
+			                          stringWithFormat:
+			                                  @"%@ %@ of one core, Timbre %@ (over %@)",
+			                                  sample.name,
+			                                  [self percentText:processPercent],
+			                                  [self percentText:timbrePercent],
+			                                  [self windowTextForSeconds:elapsed]]];
 	}
-	if (deltas.count) {
-		const long minutes = MAX(1L, lround(elapsedSeconds / 60.0));
-		[lines addObject:[NSString
-		                         stringWithFormat:@"Since last check (%ld min): %@",
-		                                          minutes,
-		                                          [deltas componentsJoinedByString:@"; "]]];
-	}
+	if (deltas.count)
+		[lines addObject:[@"Since last check: "
+		                         stringByAppendingString:
+		                                 [deltas componentsJoinedByString:@"; "]]];
+	if (totals.count) [lines addObject:@"Timbre's figure is an upper bound (wall time)."];
 	return [lines componentsJoinedByString:@"\n"];
+}
+
++ (NSArray<TMBDaemonSample *> *)baselineAfterCheck:(NSArray<TMBDaemonSample *> *)current
+                                          previous:(NSArray<TMBDaemonSample *> *)previous
+{
+	NSMutableArray<TMBDaemonSample *> *baseline = [NSMutableArray array];
+	for (TMBDaemonSample *sample in current) {
+		TMBDaemonSample *keep =
+		        sample.cpuWord != 0 ? sample : SampleNamed(sample.name, previous);
+		if (keep && keep.cpuWord != 0) [baseline addObject:keep];
+	}
+	return baseline;
 }
 
 @end

@@ -102,8 +102,12 @@ static int gStatusToken = NOTIFY_TOKEN_INVALID;
  * outside %orig, plus pull_settings), in mach ticks, and how many renders were
  * timed. Written with relaxed adds; read on gSettingsQueue for the status
  * reply. Diagnostics only: nothing orders against them. */
-static _Atomic uint64_t gTimbreTicks;
-static _Atomic uint64_t gTimbreRenders;
+static struct {
+	/* Own cache line(s): every render thread adds here, so keep it off the
+	 * line of the other hot globals. */
+	_Alignas(128) _Atomic uint64_t ticks;
+	_Atomic uint64_t renders;
+} gTimbreMeter;
 static char gCpuName[96]; /* GEQ_NOTIFY_CPU_PREFIX + process name */
 static int gCpuToken = NOTIFY_TOKEN_INVALID;
 
@@ -208,7 +212,7 @@ static void pull_settings(void)
 {
 	const uint64_t start = mach_absolute_time();
 	apply_settings();
-	atomic_fetch_add_explicit(&gTimbreTicks, mach_absolute_time() - start,
+	atomic_fetch_add_explicit(&gTimbreMeter.ticks, mach_absolute_time() - start,
 				  memory_order_relaxed);
 }
 
@@ -232,12 +236,12 @@ static void answer_cpu_request(void)
 {
 	const geq_cpu_report report = {
 		geq_cpu_ms_from_ns(process_cpu_ns()),
-		geq_cpu_ms_from_ns(ns_from_ticks(atomic_load_explicit(&gTimbreTicks,
+		geq_cpu_ms_from_ns(ns_from_ticks(atomic_load_explicit(&gTimbreMeter.ticks,
 								      memory_order_relaxed)))};
 	/* Public numbers only: no identifiers. One line per user-initiated check. */
 	os_log(gLog, "[%{public}s] cpu: process %u ms, timbre %u ms, renders %llu", gProcessName,
 	       (unsigned)report.process_cpu_ms, (unsigned)report.timbre_cpu_ms,
-	       (unsigned long long)atomic_load_explicit(&gTimbreRenders, memory_order_relaxed));
+	       (unsigned long long)atomic_load_explicit(&gTimbreMeter.renders, memory_order_relaxed));
 
 	if (gCpuToken == NOTIFY_TOKEN_INVALID) return;
 	uint32_t rc = notify_set_state(gCpuToken, geq_cpu_pack(&report));
@@ -465,10 +469,10 @@ static OSStatus finish_render(OSStatus status, AudioUnitRenderActionFlags *ioAct
 	const OSStatus result =
 		finish_render(status, ioActionFlags, ioData, inNumberFrames, s, role, &frame, t);
 
-	atomic_fetch_add_explicit(&gTimbreTicks,
+	atomic_fetch_add_explicit(&gTimbreMeter.ticks,
 				  (t_before - t0) + (mach_absolute_time() - t_after),
 				  memory_order_relaxed);
-	atomic_fetch_add_explicit(&gTimbreRenders, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&gTimbreMeter.renders, 1, memory_order_relaxed);
 	return result;
 }
 

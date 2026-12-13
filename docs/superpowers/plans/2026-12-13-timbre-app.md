@@ -367,7 +367,13 @@ tests), Theos `application.mk`, ObjC/C shared code, `swift format`, GitHub Actio
   - posts the request;
   - waits 300 ms asynchronously (`Task.sleep`), never blocking the main actor;
   - reads the words through `notify_get_state`;
-  - is the same protocol as the pane's diagnostics (status and CPU names).
+  - is the same protocol as the pane's diagnostics (status and CPU names):
+    clear the reply words, post, then wait for the replies with a 300 ms
+    deadline;
+  - shows "Another check is running" rather than clearing replies while a
+    check is in flight. Two askers, the pane and the app, clear each other's
+    replies. Use a cross-process lock or a flag in the store; record which
+    as a ruling.
 
 **Advice texts:**
 - `audiomxd is processing through 2 mixers ✓`.

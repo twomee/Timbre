@@ -26,10 +26,10 @@ static void test_device_bluetooth_uses_uid(void)
 {
 	char id[GEQ_DEVICE_ID_MAX];
 	geq_device_kind k;
-	CHECK(identify("BluetoothA2DPOutput", "AA:BB-tacl", "Buds", id, &k) == 1);
-	CHECK(strcmp(id, "bt.AA:BB-tacl") == 0 && k == GEQ_DEVICE_BLUETOOTH);
-	CHECK(identify("BluetoothLE", "AA:BB-tacl", "Buds", id, &k) == 1);
-	CHECK(strcmp(id, "bt.AA:BB-tacl") == 0 && k == GEQ_DEVICE_BLUETOOTH);
+	CHECK(identify("BluetoothA2DPOutput", "AA:BB", "Buds", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BB") == 0 && k == GEQ_DEVICE_BLUETOOTH);
+	CHECK(identify("BluetoothLE", "AA:BB", "Buds", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BB") == 0 && k == GEQ_DEVICE_BLUETOOTH);
 	CHECK(identify("BluetoothA2DPOutput", "", "Buds", id, &k) == 1);
 	CHECK(strcmp(id, "bt.name.Buds") == 0 && k == GEQ_DEVICE_BLUETOOTH);
 	CHECK(identify("BluetoothA2DPOutput", "", "", id, &k) == 1);
@@ -38,11 +38,47 @@ static void test_device_bluetooth_uses_uid(void)
 
 static void test_device_hfp_shares_bluetooth_id(void)
 {
-	char a[GEQ_DEVICE_ID_MAX], h[GEQ_DEVICE_ID_MAX];
-	geq_device_kind ka, kh;
-	CHECK(identify("BluetoothA2DPOutput", "AA:BB", "Buds", a, &ka) == 1);
-	CHECK(identify("BluetoothHFP", "AA:BB", "Buds", h, &kh) == 1);
-	CHECK(strcmp(a, h) == 0 && ka == kh && kh == GEQ_DEVICE_BLUETOOTH);
+	char a[GEQ_DEVICE_ID_MAX], h[GEQ_DEVICE_ID_MAX], l[GEQ_DEVICE_ID_MAX];
+	geq_device_kind ka, kh, kl;
+	CHECK(identify("BluetoothA2DPOutput", "AA:BB:CC:DD:EE:FF-tacl", "Buds", a, &ka) == 1);
+	CHECK(identify("BluetoothHFP", "AA:BB:CC:DD:EE:FF-tsco", "Buds", h, &kh) == 1);
+	CHECK(identify("BluetoothLE", "AA:BB:CC:DD:EE:FF", "Buds", l, &kl) == 1);
+	CHECK(strcmp(a, "bt.AA:BB:CC:DD:EE:FF") == 0);
+	CHECK(strcmp(a, h) == 0 && strcmp(a, l) == 0);
+	CHECK(ka == kh && kh == kl && kl == GEQ_DEVICE_BLUETOOTH);
+}
+
+static void test_device_bluetooth_suffix_edges(void)
+{
+	char id[GEQ_DEVICE_ID_MAX];
+	geq_device_kind k;
+	/* Case-insensitive. */
+	CHECK(identify("BluetoothA2DPOutput", "AA:BB-TACL", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BB") == 0);
+	CHECK(identify("BluetoothHFP", "AA:BB-TsCo", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BB") == 0);
+	/* Only one suffix is stripped. */
+	CHECK(identify("BluetoothHFP", "AA:BB-tacl-tsco", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BB-tacl") == 0);
+	/* A uid that is only the suffix falls back like an empty uid. */
+	CHECK(identify("BluetoothA2DPOutput", "-tacl", "Buds", id, &k) == 1);
+	CHECK(strcmp(id, "bt.name.Buds") == 0);
+	CHECK(identify("BluetoothHFP", "-tsco", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.unknown") == 0);
+	/* "tacl" elsewhere, or without the dash, is untouched. */
+	CHECK(identify("BluetoothA2DPOutput", "tacl-AA:BB", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.tacl-AA:BB") == 0);
+	CHECK(identify("BluetoothA2DPOutput", "AA:BBtacl", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA:BBtacl") == 0);
+	CHECK(identify("BluetoothA2DPOutput", "AA-tacl:BB", "", id, &k) == 1);
+	CHECK(strcmp(id, "bt.AA-tacl:BB") == 0);
+	/* Only Bluetooth ports are normalised. */
+	CHECK(identify("USBAudio", "dac-tacl", "", id, &k) == 1);
+	CHECK(strcmp(id, "usb.dac-tacl") == 0);
+}
+
+static void test_device_call_routes(void)
+{
 	CHECK(geq_device_is_call_route("BluetoothHFP") == 1);
 	CHECK(geq_device_is_call_route("Receiver") == 1);
 	CHECK(geq_device_is_call_route("BluetoothA2DPOutput") == 0);
@@ -116,6 +152,8 @@ void run_device_tests(void)
 	RUN(test_device_speaker_and_wired);
 	RUN(test_device_bluetooth_uses_uid);
 	RUN(test_device_hfp_shares_bluetooth_id);
+	RUN(test_device_bluetooth_suffix_edges);
+	RUN(test_device_call_routes);
 	RUN(test_device_usb_without_uid_or_name);
 	RUN(test_device_other_ports);
 	RUN(test_device_truncates_long_ids);

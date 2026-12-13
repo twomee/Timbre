@@ -2,6 +2,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 static const char *or_empty(const char *s)
 {
@@ -16,11 +19,24 @@ static int is_one_of(const char *s, const char *const *list, size_t n)
 	return 0;
 }
 
+/* A headset reports one Bluetooth address with a transport suffix that differs
+ * per profile ("AA:BB:CC:DD:EE:FF-tacl" on A2DP, "...-tsco" on HFP, plain on
+ * LE). Returns the length of `uid` without one trailing such suffix
+ * (case-insensitive). The suffix is only stripped at the very end. */
+static size_t bt_uid_base_len(const char *uid)
+{
+	static const char *const suffixes[] = {"-tacl", "-tsco"};
+	size_t len = strlen(uid);
+	for (size_t i = 0; i < COUNT(suffixes); i++) {
+		size_t n = strlen(suffixes[i]);
+		if (len >= n && strncasecmp(uid + len - n, suffixes[i], n) == 0) return len - n;
+	}
+	return len;
+}
+
 static const char *const k_wired[] = {"Headphones", "LineOut"};
 static const char *const k_bluetooth[] = {"BluetoothA2DPOutput", "BluetoothLE", "BluetoothHFP"};
 static const char *const k_call[] = {"BluetoothHFP", "Receiver"};
-
-#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 int geq_device_identify(const char *port_type, const char *uid, const char *name,
                         char id_out[GEQ_DEVICE_ID_MAX], geq_device_kind *kind_out)
@@ -39,8 +55,9 @@ int geq_device_identify(const char *port_type, const char *uid, const char *name
 		snprintf(id_out, GEQ_DEVICE_ID_MAX, "wired");
 	} else if (is_one_of(port, k_bluetooth, COUNT(k_bluetooth))) {
 		kind = GEQ_DEVICE_BLUETOOTH;
-		if (uid[0])
-			snprintf(id_out, GEQ_DEVICE_ID_MAX, "bt.%s", uid);
+		const size_t uid_len = bt_uid_base_len(uid);
+		if (uid_len > 0)
+			snprintf(id_out, GEQ_DEVICE_ID_MAX, "bt.%.*s", (int)uid_len, uid);
 		else if (name[0])
 			snprintf(id_out, GEQ_DEVICE_ID_MAX, "bt.name.%s", name);
 		else

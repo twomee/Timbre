@@ -17,7 +17,11 @@ typedef enum {
  * AVAudioSessionPort string value (e.g. "Speaker", "Headphones",
  * "BluetoothA2DPOutput", "BluetoothLE", "BluetoothHFP", "USBAudio", "Receiver",
  * "AirPlay", "CarAudio", "HDMIOutput", "LineOut"), matched exactly. NULL
- * strings are treated as "". Writes a NUL-terminated ID (truncated to
+ * strings are treated as "". For Bluetooth ports one trailing "-tacl" or
+ * "-tsco" (case-insensitive) is stripped from `uid` first, so a headset's
+ * A2DP ("...-tacl"), HFP ("...-tsco") and LE (plain) UIDs give the same ID;
+ * if that leaves nothing, the name/unknown fallback applies as for an empty
+ * uid. Writes a NUL-terminated ID (truncated to
  * GEQ_DEVICE_ID_MAX - 1 bytes, never empty) and the kind. Returns 0 only when
  * port_type is NULL/empty (outputs are then left untouched). */
 int geq_device_identify(const char *port_type, const char *uid, const char *name,

@@ -33,12 +33,23 @@ static os_log_t TMBOutputsLog(void)
 	return log;
 }
 
-/* Logs a missing piece of AVAudioSession once per process: if it is missing
- * it stays missing, and the route is read on every route change. */
-static void TMBLogUnavailableOnce(const char *what)
+/* Why AVAudioSession could not be read. A plain empty route (no outputs,
+ * normal early in boot) is not one of them and is never logged. */
+typedef enum {
+	TMBUnavailableClass = 0,
+	TMBUnavailableSharedInstance,
+	TMBUnavailableCurrentRoute,
+	TMBUnavailableOutputs,
+	TMBUnavailablePort,
+	TMBUnavailableCount,
+} TMBUnavailableReason;
+
+/* Logs each reason once per process: if a piece is missing it stays
+ * missing, and the route is read on every route change. */
+static void TMBLogUnavailableOnce(TMBUnavailableReason reason, const char *what)
 {
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
+	static dispatch_once_t once[TMBUnavailableCount];
+	dispatch_once(&once[reason], ^{
 		os_log_error(TMBOutputsLog(),
 		             "AVAudioSession unavailable (%{public}s); "
 		             "publishing the speaker profile",
@@ -75,27 +86,33 @@ static NSString *TMBStringOrEmpty(id value)
 {
 	id<TMBAudioSessionClass> cls = (id<TMBAudioSessionClass>)TMBAudioSessionClass();
 	if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) {
-		TMBLogUnavailableOnce("class");
+		TMBLogUnavailableOnce(TMBUnavailableClass, "no AVAudioSession class");
 		return nil;
 	}
 	id<TMBAudioSession> session = [cls sharedInstance];
 	if (![session respondsToSelector:@selector(currentRoute)]) {
-		TMBLogUnavailableOnce("sharedInstance");
+		TMBLogUnavailableOnce(TMBUnavailableSharedInstance, "no shared session");
 		return nil;
 	}
 	id<TMBAudioRoute> route = [session currentRoute];
+	if (!route) return nil; /* no route: normal early in boot */
 	if (![route respondsToSelector:@selector(outputs)]) {
-		TMBLogUnavailableOnce("currentRoute");
+		TMBLogUnavailableOnce(TMBUnavailableCurrentRoute, "route has no outputs selector");
 		return nil;
 	}
 	id outputs = [route outputs];
-	if (![outputs isKindOfClass:[NSArray class]] || [outputs count] == 0) return nil;
+	if (!outputs) return nil;
+	if (![outputs isKindOfClass:[NSArray class]]) {
+		TMBLogUnavailableOnce(TMBUnavailableOutputs, "route outputs is not an array");
+		return nil;
+	}
+	if ([outputs count] == 0) return nil;
 
 	id<TMBAudioPort> port = [outputs firstObject];
 	if (![port respondsToSelector:@selector(portType)] ||
 	    ![port respondsToSelector:@selector(UID)] ||
 	    ![port respondsToSelector:@selector(portName)]) {
-		TMBLogUnavailableOnce("port description");
+		TMBLogUnavailableOnce(TMBUnavailablePort, "port description selectors missing");
 		return nil;
 	}
 	return [TMBOutput outputWithPortType:TMBStringOrEmpty([port portType])

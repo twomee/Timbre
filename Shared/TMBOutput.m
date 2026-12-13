@@ -58,6 +58,8 @@ static NSString *TMBStringFromDeviceId(const char *cId)
 	                          isCallRoute:geq_device_is_call_route(cType) != 0];
 }
 
+/* Contains device identifiers (Bluetooth UID, the user's device name): log it
+ * only as %{private}@, never %{public}@. */
 - (NSString *)description
 {
 	return [NSString stringWithFormat:@"<TMBOutput %@ kind=%d \"%@\"%@>", self.deviceId,

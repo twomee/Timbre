@@ -42,20 +42,27 @@ NSString *TMBKeyForBand(int band);
  * serial queue. Coalesced: while a publish is queued and not yet started,
  * further calls are absorbed by it (it reads the current output and the
  * store when it runs, so the last route and the latest settings win) and
- * their completions are dropped. `completion` (optional) runs on the main
- * queue with the result of the publish this call queued. */
+ * their completions are dropped. If the current output is a call route
+ * (BluetoothHFP, Receiver) nothing is published (logged at debug) and the
+ * result is YES: a call never switches the playback EQ. `completion`
+ * (optional) runs on the main queue with the result of the publish this call
+ * queued. */
 + (void)publishForCurrentOutputAsync:(nullable void (^)(BOOL ok))completion;
 
-/* Thin wrappers kept for existing callers: the same as publishForOutput: with
- * the current output, and publishForCurrentOutputAsync:. */
+/* Wrappers kept for existing callers. publishFromPreferences is the blocking
+ * form of publishForCurrentOutputAsync: (same call-route skip, YES when
+ * skipped); publishFromPreferencesAsync: is publishForCurrentOutputAsync:.
+ * publishForOutput: has no skip: it publishes whatever output it is given. */
 + (BOOL)publishFromPreferences;
 + (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion;
 
 /* The config publishForOutput: would send, without publishing. A nil output
  * resolves the speaker profile. An unknown sound preset id means no sound
- * layer (logged); SOUND_DROPPED (logged) when correction + sound exceed the
- * 24-filter budget and the correction is sent alone. A NULL `out` is a
- * programmer error (logged, nothing written). Any thread. */
+ * layer (logged once per process, not once per id); SOUND_DROPPED (logged)
+ * when correction + sound exceed the 24-filter budget and the correction is
+ * sent alone. A NULL `out` is a programmer error: logged, nothing written,
+ * and GEQ_PROFILE_OK returned (the enum has no error value). A nil store
+ * resolves a disabled default config. Any thread. */
 + (geq_profile_status)resolveConfig:(geq_config *)out
                           forOutput:(nullable TMBOutput *)output
                               store:(TMBStore *)store;

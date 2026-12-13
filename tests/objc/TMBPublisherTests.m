@@ -273,6 +273,85 @@ static void testPublishForOutputUsesHook(void)
 	tearDownSuite();
 }
 
+/* Ruling R10/R11: publishing for the CURRENT output skips call routes. */
+static void checkCurrentCallRouteSkipped(TMBOutput *call)
+{
+	__block int calls = 0;
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		(void)c;
+		calls++;
+		return NO; /* would fail if it ran */
+	}];
+	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
+		return call;
+	}];
+
+	/* Async: no publish, completion YES on main. */
+	__block int completions = 0;
+	__block BOOL result = NO;
+	__block BOOL onMain = NO;
+	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
+		completions++;
+		result = ok;
+		onMain = [NSThread isMainThread];
+	}];
+	CHECK(runMainUntil(
+	        ^BOOL {
+		        return completions == 1;
+	        },
+	        5.0));
+	CHECK(result);
+	CHECK(onMain);
+	CHECK(calls == 0);
+
+	/* The async wrapper too. */
+	completions = 0;
+	result = NO;
+	[TMBPublisher publishFromPreferencesAsync:^(BOOL ok) {
+		completions++;
+		result = ok;
+	}];
+	CHECK(runMainUntil(
+	        ^BOOL {
+		        return completions == 1;
+	        },
+	        5.0));
+	CHECK(result);
+	CHECK(calls == 0);
+
+	/* Sync wrapper (SpringBoard's boot path): YES, nothing published. */
+	CHECK([TMBPublisher publishFromPreferences]);
+	CHECK(calls == 0);
+
+	/* An explicit publishForOutput: is unconditional. */
+	CHECK(![TMBPublisher publishForOutput:call]);
+	CHECK(calls == 1);
+}
+
+static void testCurrentCallRoutesAreSkipped(void)
+{
+	setUpSuite();
+	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"u1" name:@"Buds"];
+	TMBOutput *receiver = [TMBOutput outputWithPortType:@"Receiver" uid:@"" name:@"Receiver"];
+	CHECK(hfp.isCallRoute && receiver.isCallRoute);
+	checkCurrentCallRouteSkipped(hfp);
+	checkCurrentCallRouteSkipped(receiver);
+
+	/* A playback route on the same device still publishes. */
+	__block int calls = 0;
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		(void)c;
+		calls++;
+		return YES;
+	}];
+	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
+		return [TMBOutput outputWithPortType:@"BluetoothA2DPOutput" uid:@"u1" name:@"Buds"];
+	}];
+	CHECK([TMBPublisher publishFromPreferences]);
+	CHECK(calls == 1);
+	tearDownSuite();
+}
+
 static void testPublishForCurrentOutputCoalesces(void)
 {
 	setUpSuite();
@@ -372,6 +451,7 @@ int main(void)
 		RUN(testResolveBluetoothWithCorrectionAndSound);
 		RUN(testResolveOverBudgetDropsSound);
 		RUN(testPublishForOutputUsesHook);
+		RUN(testCurrentCallRoutesAreSkipped);
 		RUN(testPublishForCurrentOutputCoalesces);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);

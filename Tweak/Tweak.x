@@ -500,7 +500,10 @@ static void daemon_init(void)
 		} else if ([name isEqualToString:@"SpringBoard"]) {
 			/* notifyd state does not survive a reboot. Off the main
 			 * thread: publishing may wait up to ~2 s for the publish
-			 * lock, and the constructor runs before SpringBoard's UI. */
+			 * lock, and the constructor runs before SpringBoard's UI.
+			 * Early in boot the route may still be empty: that publishes
+			 * the speaker profile until the route watcher (Task 6)
+			 * republishes for the real output. */
 			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
 				if (![TMBPublisher publishFromPreferences])
 					os_log_error(gLog, "[SpringBoard] failed to publish settings");

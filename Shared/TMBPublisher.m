@@ -225,6 +225,23 @@ static atomic_bool gUnknownPresetLogged;
 
 @implementation TMBPublisher
 
+/* The one place the current output is turned into a config, for both the
+ * sync (SpringBoard boot) and async (pane) paths. NO when the current output
+ * is a call route (BluetoothHFP, Receiver): nothing is published, so a call
+ * never switches the playback EQ; the daemons keep the previous config and
+ * the route watcher republishes when the call ends. Any thread. */
++ (BOOL)resolveCurrentOutputConfig:(geq_config *)config
+{
+	TMBOutput *output = TMBCurrentOutput();
+	if (output.isCallRoute) {
+		os_log_debug(TMBLog(), "current output is a call route (kind %d); not publishing",
+		             (int)output.kind);
+		return NO;
+	}
+	[self resolveConfig:config forOutput:output store:TMBCurrentStore()];
+	return YES;
+}
+
 + (geq_profile_status)resolveConfig:(geq_config *)out
                           forOutput:(nullable TMBOutput *)output
                               store:(TMBStore *)store
@@ -256,17 +273,19 @@ static atomic_bool gUnknownPresetLogged;
 	if ([store soundFilters:&sound forPresetId:profile.soundPresetId]) {
 		in.sound = &sound;
 	} else if (!atomic_exchange(&gUnknownPresetLogged, true)) {
+		/* Ids are private: they embed Bluetooth UIDs and device names. */
 		os_log_error(TMBLog(),
-		             "profile %{public}@: unknown sound preset %{public}@; no sound layer",
-		             device.deviceId, profile.soundPresetId ?: @"(none)");
+		             "profile %{private}@ (kind %d): unknown sound preset %{private}@; "
+		             "no sound layer",
+		             device.deviceId, (int)device.kind, profile.soundPresetId ?: @"(none)");
 	}
 
 	const geq_profile_status status = geq_profile_resolve(&in, out);
 	if (status == GEQ_PROFILE_SOUND_DROPPED)
 		os_log_error(TMBLog(),
-		             "profile %{public}@: correction + sound exceed %d filters; "
+		             "profile %{private}@ (kind %d): correction + sound exceed %d filters; "
 		             "sending the correction alone",
-		             device.deviceId, GEQ_MAX_FILTERS);
+		             device.deviceId, (int)device.kind, GEQ_MAX_FILTERS);
 	return status;
 }
 
@@ -304,8 +323,10 @@ static atomic_bool gUnknownPresetLogged;
 		atomic_store(&gAsyncQueued, false);
 
 		geq_config config;
-		[self resolveConfig:&config forOutput:TMBCurrentOutput() store:TMBCurrentStore()];
-		const BOOL ok = TMBPublishResolvedOnQueue(&config);
+		/* A skipped call route is a success: nothing needed publishing. */
+		const BOOL ok = [self resolveCurrentOutputConfig:&config]
+		                        ? TMBPublishResolvedOnQueue(&config)
+		                        : YES;
 		if (completion)
 			dispatch_async(dispatch_get_main_queue(), ^{
 				completion(ok);
@@ -315,7 +336,9 @@ static atomic_bool gUnknownPresetLogged;
 
 + (BOOL)publishFromPreferences
 {
-	return [self publishForOutput:TMBCurrentOutput()];
+	geq_config config;
+	if (![self resolveCurrentOutputConfig:&config]) return YES; /* call route: skipped */
+	return [self publishConfig:&config];
 }
 
 + (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion

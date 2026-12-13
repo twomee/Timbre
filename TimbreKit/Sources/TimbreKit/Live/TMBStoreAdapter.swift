@@ -1,5 +1,7 @@
 import Foundation
-import TimbreStoreObjC
+#if canImport(TimbreStoreObjC)
+    import TimbreStoreObjC
+#endif
 
 /// `SettingsStoring` over the Objective-C TMBStore.
 ///

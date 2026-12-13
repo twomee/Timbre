@@ -1,5 +1,7 @@
 import Foundation
-import GEQCore
+#if canImport(GEQCore)
+    import GEQCore
+#endif
 
 /// Runs the C engine to get the curve that will actually play: the same
 /// `geq_profile_resolve` the publisher uses, then the configured chain's response.

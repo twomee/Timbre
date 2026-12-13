@@ -1,5 +1,9 @@
-import GEQCore
-import TimbreStoreObjC
+#if canImport(GEQCore)
+    import GEQCore
+#endif
+#if canImport(TimbreStoreObjC)
+    import TimbreStoreObjC
+#endif
 
 extension OutputKind {
     init(_ kind: geq_device_kind) {

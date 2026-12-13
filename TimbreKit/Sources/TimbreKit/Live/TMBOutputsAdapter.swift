@@ -1,5 +1,7 @@
 import Foundation
-import TimbreStoreObjC
+#if canImport(TimbreStoreObjC)
+    import TimbreStoreObjC
+#endif
 
 /// `OutputProviding` over TMBOutputs: the current route, mapped to the output
 /// the app edits (`OutputInfo(editableFor:)`), and a callback on every

@@ -1,5 +1,7 @@
 import Foundation
-import TimbreStoreObjC
+#if canImport(TimbreStoreObjC)
+    import TimbreStoreObjC
+#endif
 
 /// `Publishing` over `+[TMBPublisher publishForCurrentOutputAsync:]`: it runs
 /// on the publisher's serial queue (never blocking the main thread), reads

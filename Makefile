@@ -24,7 +24,7 @@ Timbre_FRAMEWORKS = AudioToolbox Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += Prefs
+SUBPROJECTS += Prefs App
 include $(THEOS_MAKE_PATH)/aggregate.mk
 endif
 

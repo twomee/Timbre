@@ -46,7 +46,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_26.6.app
           swift --version
       - name: Format check
-        run: swift format lint --strict --recursive Package.swift TimbreKit
+        run: swift format lint --strict --recursive Package.swift TimbreKit App
       - name: Tests
         run: swift test --enable-code-coverage
       - name: Coverage gate (TimbreKit >= 80%)
@@ -74,14 +74,49 @@ jobs:
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Objective-C store tests
         run: make objc-test
+      # The app is Swift/SwiftUI built against Theos' 16.5 SDK for iOS 15 with
+      # the runner's Xcode; print it so a toolchain change is visible in the log.
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
       - name: Build rootless package
         run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
-      # Both binaries load into arm64e processes (the daemons / SpringBoard and
-      # the Settings app); dyld silently refuses either one with the old ABI.
+      # Every binary loads into an arm64e process (the daemons, the Settings
+      # app, the app itself); dyld silently refuses one with the old ABI. Found
+      # by magic number, so a new binary is covered without editing this step.
+      # Three today: the tweak dylib, the Prefs bundle and the app.
       - name: Verify arm64e slices use the ptrauth ABI
+        run: python3 scripts/check_arm64e_abi.py --tree .theos/_ --min-count 3
+      - name: Verify the package contents
         run: |
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs
+          DEB=$(ls packages/*.deb)
+          WORK=$(mktemp -d)
+          (cd "$WORK" && ar -x "$GITHUB_WORKSPACE/$DEB")
+          tar -tf "$WORK"/data.tar.* | sed 's|^\./||' | sort > contents.txt
+          for f in var/jb/Applications/Timbre.app/Timbre \
+                   var/jb/Applications/Timbre.app/Info.plist \
+                   var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib \
+                   var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs; do
+            grep -qx "$f" contents.txt || { echo "missing from $DEB: $f"; cat contents.txt; exit 1; }
+          done
+      - name: Verify the app entitlements
+        run: |
+          APP=.theos/_/var/jb/Applications/Timbre.app/Timbre
+          ldid -e "$APP" > ent.plist
+          cat ent.plist
+          python3 - <<'PY'
+          import plistlib, re
+          # ldid prints one plist per slice; every slice must carry exactly these.
+          want = {"platform-application", "com.apple.private.security.no-container",
+                  "com.apple.private.security.no-sandbox"}
+          docs = re.findall(rb"<\?xml.*?</plist>", open("ent.plist", "rb").read(), re.S)
+          assert docs, "no entitlements"
+          for doc in docs:
+              got = plistlib.loads(doc)
+              assert set(got) == want and all(v is True for v in got.values()), got
+          print(f"{len(docs)} slice(s): exactly {sorted(want)}")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Timbre-rootless

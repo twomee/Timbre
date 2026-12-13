@@ -3,4 +3,11 @@
 # audio drops for about a second. Rootless: /bin/sh does not exist on stock iOS.
 PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
 killall -9 audiomxd mediaserverd >/dev/null 2>&1 || true
+
+# Register the app with SpringBoard so its icon appears. A failure only means
+# the icon shows after the next respring or `uicache`, so it never fails the
+# install.
+if ! uicache -p /var/jb/Applications/Timbre.app >/dev/null 2>&1; then
+	echo "Timbre: uicache failed; respring or run 'uicache -a' to show the app icon" >&2
+fi
 exit 0

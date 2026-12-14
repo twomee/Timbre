@@ -578,9 +578,9 @@ public final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    public func applyCorrection(_ parsed: ParsedCorrection, source: String, model: String)
-        -> ApplyOutcome
-    {
+    public func applyCorrection(
+        _ parsed: ParsedCorrection, source: String, model: String, rig: String? = nil
+    ) -> ApplyOutcome {
         writeUnwritten()
         guard parsed.filters.contains(where: \.enabled) else {
             return refuseCorrection(Message.correctionUnusable)
@@ -589,7 +589,8 @@ public final class AppModel: ObservableObject {
             return refuseCorrection(message)
         }
         let imported = Correction(
-            source: source, model: model, fetchedAt: Date(), preampDb: parsed.preampDb,
+            source: source, model: model, rig: rig, fetchedAt: Date(),
+            preampDb: parsed.preampDb,
             filters: parsed.filters)
         guard store.setCorrection(imported, deviceId: output.deviceId, kind: output.kind) else {
             return refuseCorrection(Message.correctionUnusable)

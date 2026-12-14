@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// What was parsed, ready to apply: the correction's curve alone, its filter
-/// count and preamp, and the two fields stored with it. It only displays; the
+/// count and preamp, and the fields stored with it (the rig, for an AutoEq
+/// result, is shown but not editable). It only displays; the
 /// curve is computed off the main thread by `CurveModel`, like the EQ screen's.
 struct ImportPreview: View {
     let parsed: ParsedCorrection
     @Binding var modelName: String
     @Binding var source: String
+    let rig: String?
     let applyTitle: String
     let apply: () -> Void
 
@@ -25,6 +27,9 @@ struct ImportPreview: View {
                 "Model name (optional)",
                 text: $modelName.limited(to: TextLimits.correctionText))
             field("Source", text: $source.limited(to: TextLimits.correctionText))
+            if let rig {
+                Text("Measured on \(rig)").font(.system(size: 11)).opacity(0.6)
+            }
             Button(action: apply) {
                 Text(applyTitle)
                     .font(.system(size: 15, weight: .semibold))

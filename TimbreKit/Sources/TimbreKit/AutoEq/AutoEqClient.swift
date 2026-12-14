@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What search can offer right now.
 public enum AutoEqIndexState: Equatable, Sendable {
@@ -27,11 +28,22 @@ public enum AutoEqError: Error, Equatable, Sendable {
 ///   accepted, since AutoEq may legitimately prune it;
 /// - a cache dated in the future (the clock was wrong) counts as stale, and a
 ///   negative `refreshIfOlderThan` means 0 (always refresh);
-/// - concurrent callers share one refresh.
-public actor AutoEqClient {
+/// - concurrent callers share one refresh;
+/// - a failed refresh (network or HTTP error, oversized or unreadable body)
+///   starts a 5-minute back-off: until it ends, `entries` answers with the
+///   last good index, or the same failure, without a request. So no caller,
+///   however often it asks, can turn a persistent failure into a download
+///   loop. The back-off is in memory only; a relaunch may try at once.
+///
+/// Every parse logs its count of skipped lines (never the lines), so upstream
+/// format drift shows in the log.
+public actor AutoEqClient: AutoEqLoading {
     public static let maxIndexBytes = 5 * 1024 * 1024
     public static let maxCorrectionBytes = ParametricEQParser.maxBytes
     public static let refreshInterval: TimeInterval = 86400
+    public static let retryBackOff: TimeInterval = 300
+
+    private static let log = Logger(subsystem: "com.timbreeq", category: "autoeq")
 
     private struct Snapshot {
         var entries: [AutoEqEntry]
@@ -46,6 +58,9 @@ public actor AutoEqClient {
     private var current: Snapshot?
     private var loadedCache = false
     private var refresh: Task<AutoEqIndexState, Never>?
+    /// The last failed refresh: when, and what it answered.
+    private var lastFailure: (at: Date, state: AutoEqIndexState)?
+    private let logSkipped: @Sendable (Int) -> Void
 
     /// The number of malformed index lines skipped by the last parse.
     public private(set) var lastSkipped = 0
@@ -53,8 +68,10 @@ public actor AutoEqClient {
     public init(
         fetcher: Fetching, cache: IndexCaching,
         clock: @escaping @Sendable () -> Date = { Date() },
-        base: URL = AutoEqPath.base
+        base: URL = AutoEqPath.base,
+        logSkipped: @escaping @Sendable (Int) -> Void = AutoEqClient.logSkippedLines
     ) {
+        self.logSkipped = logSkipped
         self.fetcher = fetcher
         self.cache = cache
         self.clock = clock
@@ -70,11 +87,24 @@ public actor AutoEqClient {
             let age = clock().timeIntervalSince(current.fetchedAt)
             if age >= 0, age < max(maxAge, 0) { return .ready(current.entries) }
         }
+        if let failure = lastFailure {
+            // A clock set backwards ends the back-off rather than extending it.
+            let since = clock().timeIntervalSince(failure.at)
+            if since >= 0, since < Self.retryBackOff { return keepLastGood(or: failure.state) }
+        }
         let task = Task { await self.refreshIndex() }
         refresh = task
         let state = await task.value
         refresh = nil
         return state
+    }
+
+    /// The index already on this device (memory or the cache file), never
+    /// fetched: for the credits, which must not cost a request. Empty when
+    /// there is none.
+    public func cachedEntries() -> [AutoEqEntry] {
+        loadCacheOnce()
+        return current?.entries ?? []
     }
 
     public func correction(for entry: AutoEqEntry) async throws -> ParsedCorrection {
@@ -91,7 +121,7 @@ public actor AutoEqClient {
         guard !loadedCache else { return }
         loadedCache = true
         guard let stored = cache.load() else { return }
-        let parsed = AutoEqIndex.parse(stored.data)
+        let parsed = parse(stored.data)
         // An unreadable cache is as good as none; its ETag must not be sent.
         guard !parsed.entries.isEmpty else { return }
         lastSkipped = parsed.skipped
@@ -99,20 +129,38 @@ public actor AutoEqClient {
     }
 
     private func refreshIndex() async -> AutoEqIndexState {
+        switch await fetchIndex() {
+        case .success(let entries):
+            lastFailure = nil
+            return .ready(entries)
+        case .failure(let failure):
+            lastFailure = (clock(), failure.state)
+            return keepLastGood(or: failure.state)
+        }
+    }
+
+    /// Why a refresh failed: what to answer when there is no last good index.
+    private struct RefreshFailure: Error {
+        let state: AutoEqIndexState
+        static func failed(_ message: String) -> RefreshFailure { .init(state: .failed(message)) }
+    }
+
+    /// One refresh: the new (or kept, on 304) entries, or why it failed.
+    private func fetchIndex() async -> Result<[AutoEqEntry], RefreshFailure> {
         let now = clock()
         let result: FetchResult
         do {
             result = try await fetcher.fetch(
                 AutoEqPath.indexURL(base: base), etag: current?.etag, maxBytes: Self.maxIndexBytes)
         } catch {
-            return keepLastGood(
-                or: error as? FetchError == .network
-                    ? .needsConnection : .failed(Self.describe(error)))
+            return .failure(
+                error as? FetchError == .network
+                    ? RefreshFailure(state: .needsConnection) : .failed(Self.describe(error)))
         }
 
         switch result {
         case .notModified:
-            guard var kept = current else { return .failed(Self.unreadable) }
+            guard var kept = current else { return .failure(.failed(Self.unreadable)) }
             kept.fetchedAt = now
             if let stored = cache.load() {
                 cache.save(stored.data, etag: kept.etag, at: now)
@@ -122,18 +170,28 @@ public actor AutoEqClient {
                 kept.etag = nil
             }
             current = kept
-            return .ready(kept.entries)
+            return .success(kept.entries)
         case .data(let data, let etag):
             guard data.count <= Self.maxIndexBytes else {
-                return keepLastGood(or: .failed(Self.describe(FetchError.tooLarge)))
+                return .failure(.failed(Self.describe(FetchError.tooLarge)))
             }
-            let parsed = AutoEqIndex.parse(data)
-            guard !parsed.entries.isEmpty else { return keepLastGood(or: .failed(Self.unreadable)) }
+            let parsed = parse(data)
+            guard !parsed.entries.isEmpty else { return .failure(.failed(Self.unreadable)) }
             lastSkipped = parsed.skipped
             current = Snapshot(entries: parsed.entries, etag: etag, fetchedAt: now)
             cache.save(data, etag: etag, at: now)
-            return .ready(parsed.entries)
+            return .success(parsed.entries)
         }
+    }
+
+    private func parse(_ data: Data) -> (entries: [AutoEqEntry], skipped: Int) {
+        let parsed = AutoEqIndex.parse(data)
+        logSkipped(parsed.skipped)
+        return parsed
+    }
+
+    public static let logSkippedLines: @Sendable (Int) -> Void = { skipped in
+        log.info("AutoEq index parsed; \(skipped, privacy: .public) malformed lines skipped")
     }
 
     private func keepLastGood(or fallback: AutoEqIndexState) -> AutoEqIndexState {

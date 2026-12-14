@@ -288,6 +288,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(publisher.published, [.airPods])
     }
 
+    func testApplyCorrectionStoresTheRig() {
+        outputs.output = .airPods
+        let model = makeModel()
+        let parsed = ParsedCorrection(preampDb: -2, filters: peaks(2))
+
+        model.applyCorrection(parsed, source: "AutoEq · crinacle", model: "Zeta", rig: "711")
+
+        let stored = store.correction(deviceId: "bt.AA-BB")
+        XCTAssertEqual(stored?.source, "AutoEq · crinacle")
+        XCTAssertEqual(stored?.rig, "711")
+        XCTAssertEqual(stored?.model, "Zeta")
+    }
+
     func testNoRouteShowsSpeaker() {
         outputs.output = OutputInfo(editableFor: nil)
         let model = makeModel()

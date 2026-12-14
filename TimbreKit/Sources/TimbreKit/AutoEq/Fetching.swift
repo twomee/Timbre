@@ -30,3 +30,14 @@ public protocol IndexCaching: Sendable {
     func load() -> (data: Data, etag: String?, fetchedAt: Date)?
     func save(_ data: Data, etag: String?, at: Date)
 }
+
+/// What Find needs from AutoEq: the index and one correction. The live one is
+/// `AutoEqClient`; `FindModel` tests script it.
+public protocol AutoEqLoading: Sendable {
+    /// The index, refreshed when older than `maxAge` (see `AutoEqClient`).
+    func entries(refreshIfOlderThan maxAge: TimeInterval) async -> AutoEqIndexState
+    /// The index already on this device, with no request.
+    func cachedEntries() async -> [AutoEqEntry]
+    /// Downloads and parses one model's correction.
+    func correction(for entry: AutoEqEntry) async throws -> ParsedCorrection
+}

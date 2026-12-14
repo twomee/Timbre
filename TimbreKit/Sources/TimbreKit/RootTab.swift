@@ -12,11 +12,38 @@ public enum RootTab: Hashable, CaseIterable {
     /// The URL scheme registered in the app's Info.plist (`CFBundleURLTypes`).
     public static let urlScheme = "timbre"
 
-    /// `timbre://` (with any host or path) opens the app on the EQ tab.
-    /// Returns nil for any other scheme.
+    /// The host of the Find deep link, `timbre://find?q=<text>`.
+    public static let findHost = "find"
+    /// The longest query a link can fill in, in characters and in Unicode
+    /// scalars (so a grapheme stacked with marks cannot hide a long string).
+    public static let maxFindQuery = 128
+
+    /// `timbre://find` (any query) opens Find; any other `timbre://` URL
+    /// (with any host or path) opens the app on the EQ tab. Returns nil for
+    /// any other scheme.
     public init?(url: URL) {
         guard url.scheme?.lowercased() == Self.urlScheme else { return nil }
-        self = .eq
+        self = url.host?.lowercased() == Self.findHost ? .find : .eq
+    }
+
+    /// The text of `q` in a `timbre://find` link, for the search field:
+    /// control characters removed, trimmed, at most `maxFindQuery` scalars;
+    /// "" when the link has none. Nil for any other URL.
+    public static func findQuery(in url: URL) -> String? {
+        guard RootTab(url: url) == .find else { return nil }
+        let raw =
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "q" }?.value ?? ""
+        var scalars = String.UnicodeScalarView()
+        scalars.append(
+            contentsOf: raw.unicodeScalars.filter {
+                !CharacterSet.controlCharacters.contains($0) || $0 == "\n"
+            })
+        let cleaned = String(scalars).replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        var clipped = String.UnicodeScalarView()
+        clipped.append(contentsOf: cleaned.unicodeScalars.prefix(maxFindQuery))
+        return String(clipped).trimmingCharacters(in: .whitespaces)
     }
 
     public var title: String {

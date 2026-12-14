@@ -358,6 +358,120 @@ final class AutoEqClientTests: XCTestCase {
         XCTAssertEqual(names(state), ["Zeta One", "Zeta Two", "Zeta Three"])
         XCTAssertEqual(fetcher.requests.count, 1)
     }
+
+    // MARK: - Back-off after a failed refresh (R5) and the skipped-line log (R4)
+
+    func testFailedRefreshWithoutCacheBacksOffFiveMinutes() async {
+        let fetcher = FakeFetcher([
+            .failure(FetchError.network), .success(.data(newerIndex, etag: nil)),
+        ])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        let first = await client.entries()
+        XCTAssertEqual(first, .needsConnection)
+        clock.now = start.addingTimeInterval(299)
+        let during = await client.entries()
+        XCTAssertEqual(during, .needsConnection, "the same answer, without a request")
+        XCTAssertEqual(fetcher.requests.count, 1)
+        clock.now = start.addingTimeInterval(300)
+        let after = await client.entries()
+        XCTAssertEqual(names(after), fresh)
+        XCTAssertEqual(fetcher.requests.count, 2)
+    }
+
+    func testFailedRefreshServesLastGoodDuringBackOff() async {
+        let replies: [Result<FetchResult, Error>] = [
+            .failure(FetchError.http(503)),
+            .failure(FetchError.tooLarge),
+            .success(.data(Data("nothing here".utf8), etag: "\"bad\"")),
+        ]
+        for reply in replies {
+            let fetcher = FakeFetcher([reply])
+            let cache = FakeIndexCache((goodIndex, "\"v1\"", start))
+            let clock = FakeWallClock(start.addingTimeInterval(2 * 86_400))
+            let client = client(fetcher, cache, clock)
+            _ = await client.entries()
+            clock.now = clock.now.addingTimeInterval(60)
+            let state = await client.entries()
+            XCTAssertEqual(names(state), ["Zeta One", "Zeta Two", "Zeta Three"], "\(reply)")
+            XCTAssertEqual(fetcher.requests.count, 1, "no request during the back-off: \(reply)")
+        }
+    }
+
+    func testFailedRefreshKeepsItsMessageDuringBackOff() async {
+        let fetcher = FakeFetcher([.failure(FetchError.http(500))])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        let first = await client.entries()
+        clock.now = start.addingTimeInterval(10)
+        let second = await client.entries()
+        guard case .failed = first else { return XCTFail("got \(first)") }
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(fetcher.requests.count, 1)
+    }
+
+    func testBackOffEndsIfTheClockGoesBackwards() async {
+        let fetcher = FakeFetcher([.failure(FetchError.network), .failure(FetchError.network)])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        _ = await client.entries()
+        clock.now = start.addingTimeInterval(-3_600)
+        _ = await client.entries()
+        XCTAssertEqual(fetcher.requests.count, 2, "a clock set back must not extend the back-off")
+    }
+
+    func testSuccessfulRefreshClearsTheBackOff() async {
+        let fetcher = FakeFetcher([
+            .failure(FetchError.network), .success(.data(newerIndex, etag: nil)),
+        ])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        _ = await client.entries()
+        clock.now = start.addingTimeInterval(300)
+        _ = await client.entries()
+        // A later forced refresh is not held back by the old failure.
+        let forced = await client.entries(refreshIfOlderThan: -1)
+        XCTAssertEqual(names(forced), fresh)
+        XCTAssertEqual(fetcher.requests.count, 3)
+    }
+
+    func testSkippedCountIsLoggedOncePerParse() async {
+        let withBad = Data(
+            "- [Fresh](./Lab/Fresh) by Lab\n- [Bad](./Lab/..) by Lab\n- [Worse]() by Lab\n".utf8)
+        let fetcher = FakeFetcher([.success(.data(withBad, etag: nil))])
+        let cache = FakeIndexCache((newerIndex, nil, start))
+        let clock = FakeWallClock(start)
+        let logged = LockedList<Int>()
+        let client = AutoEqClient(
+            fetcher: fetcher, cache: cache, clock: { clock.now },
+            logSkipped: { logged.append($0) })
+        _ = await client.entries()  // parses the cache: 0 skipped
+        _ = await client.entries()  // fresh: no parse, nothing logged
+        clock.now = start.addingTimeInterval(86_400)
+        _ = await client.entries()  // a refresh: 2 skipped
+        XCTAssertEqual(logged.items, [0, 2])
+        let skipped = await client.lastSkipped
+        XCTAssertEqual(skipped, 2)
+    }
+
+    func testCachedEntriesNeverFetch() async {
+        let fetcher = FakeFetcher()
+        let stale = FakeIndexCache((goodIndex, "\"v1\"", start))
+        let clock = FakeWallClock(start.addingTimeInterval(10 * 86_400))
+        let cached = await client(fetcher, stale, clock).cachedEntries()
+        XCTAssertEqual(cached.map(\.name), ["Zeta One", "Zeta Two", "Zeta Three"])
+        let none = await client(fetcher, FakeIndexCache(), clock).cachedEntries()
+        XCTAssertEqual(none, [])
+        XCTAssertEqual(fetcher.requests, [])
+    }
+}
+
+/// A thread-safe list, for callbacks that may run off the test's thread.
+final class LockedList<Element>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Element] = []
+    var items: [Element] { lock.withLock { stored } }
+    func append(_ item: Element) { lock.withLock { stored.append(item) } }
 }
 
 /// A cache whose file disappears after the first read, as when iOS purges Caches.

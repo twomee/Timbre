@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The Settings tab: the master switch, the preamp, "Check my setup", Advanced and About.
+/// The Settings tab: the master switch, the preamp, AutoEq search, "Check my
+/// setup", Advanced and About.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var check: CheckSetupModel
+    @ObservedObject var find: FindModel
 
     var body: some View {
         NavigationView {
@@ -14,6 +16,8 @@ struct SettingsView: View {
                         MasterSwitchCard(model: model)
                         SectionLabel("Preamp")
                         PreampCard(model: model)
+                        SectionLabel("Find")
+                        AutoEqSearchCard(find: find)
                         SectionLabel("Help")
                         LinkCard(title: "Check my setup", systemImage: "stethoscope") {
                             CheckSetupView(model: model, check: check)
@@ -21,7 +25,7 @@ struct SettingsView: View {
                         SectionLabel("Advanced")
                         AdvancedCard(model: model)
                         LinkCard(title: "About Timbre", systemImage: "info.circle") {
-                            AboutView()
+                            AboutView(find: find)
                         }
                         .padding(.top, 6)
                         if let status = model.status {
@@ -59,6 +63,28 @@ private struct MasterSwitchCard: View {
                         .font(.system(size: 11))
                         .foregroundColor(Theme.secondaryAccent)
                 }
+            }
+        }
+        .tint(Theme.accent)
+        .padding(12)
+        .timbreCard()
+    }
+}
+
+/// "AutoEq search": app-local, on by default. Off hides the search field and
+/// makes no request; importing still works.
+private struct AutoEqSearchCard: View {
+    @ObservedObject var find: FindModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { find.searchEnabled }, set: find.setSearchEnabled)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("AutoEq search").font(.system(size: 14, weight: .semibold))
+                Text(
+                    "Looks up corrections on AutoEq's GitHub. Nothing is sent but the file names."
+                )
+                .font(.system(size: 11))
+                .opacity(0.65)
             }
         }
         .tint(Theme.accent)

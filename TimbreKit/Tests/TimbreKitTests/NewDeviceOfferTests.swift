@@ -29,13 +29,57 @@ final class NewDeviceOfferTests: XCTestCase {
             store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock)
     }
 
-    func testEmptyCorrectionRowPrefillsOutputName() {
+    // MARK: - What the empty CORRECTION row searches for
+
+    func testSearchQueryIsNamedHeadphonesOnUSB() {
+        let model = makeModel()
+        XCTAssertTrue(model.addHeadphones(named: "Truthear Zero"))
+        XCTAssertEqual(model.correctionSearchQuery, "Truthear Zero")
+    }
+
+    func testSearchQueryIsDeviceNameOnBluetooth() {
+        outputs.output = OutputInfo(
+            deviceId: "bt.AA", kind: .bluetooth, displayName: "WH-1000XM5", isCallRoute: false)
+        XCTAssertEqual(makeModel().correctionSearchQuery, "WH-1000XM5")
+    }
+
+    func testSearchQueryIsEmptyForUSBWithDefault() {
+        // An adapter's name is the adapter's, not the headphones'.
+        XCTAssertEqual(makeModel().correctionSearchQuery, "")
+    }
+
+    func testSearchQueryIsEmptyForSpeaker() {
+        outputs.output = .speaker
+        XCTAssertEqual(makeModel().correctionSearchQuery, "")
+    }
+
+    func testSearchQueryIsEmptyForWired() {
+        outputs.output = OutputInfo(
+            deviceId: "wired", kind: .wired, displayName: "Headphones", isCallRoute: false)
+        XCTAssertEqual(makeModel().correctionSearchQuery, "")
+    }
+
+    func testSearchQueryIsEmptyForOther() {
+        outputs.output = OutputInfo(
+            deviceId: "other.AirPlay.x", kind: .other, displayName: "Living Room",
+            isCallRoute: false)
+        XCTAssertEqual(makeModel().correctionSearchQuery, "")
+    }
+
+    func testEmptyCorrectionRowOpensFindWithTheSearchQuery() {
+        outputs.output = OutputInfo(
+            deviceId: "bt.AA", kind: .bluetooth, displayName: "WH-1000XM5", isCallRoute: false)
         let model = makeModel()
         let before = model.openFindRequests
         XCTAssertEqual(model.correctionRowTapped(), .openFind)
         XCTAssertEqual(model.openFindRequests, before + 1)
-        XCTAssertEqual(model.takePendingFind(), "Moondrop Dongle")
+        XCTAssertEqual(model.takePendingFind(), "WH-1000XM5")
         XCTAssertNil(model.takePendingFind(), "taken once")
+
+        // USB with Default: Find opens to the plain list.
+        outputs.routeChanged(to: Self.dongle)
+        model.correctionRowTapped()
+        XCTAssertEqual(model.takePendingFind(), "")
 
         // The correction sheet's "Replace from Find" opens Find with no query.
         model.requestFind()
@@ -46,7 +90,7 @@ final class NewDeviceOfferTests: XCTestCase {
         // A system name can hold anything: cleaned and capped as a link's query.
         let hostile = "\u{202E}Evil\nDAC\u{0007} " + String(repeating: "x", count: 300)
         outputs.output = OutputInfo(
-            deviceId: "usb/h", kind: .usb, displayName: hostile, isCallRoute: false)
+            deviceId: "bt.h", kind: .bluetooth, displayName: hostile, isCallRoute: false)
         let model = makeModel()
         model.correctionRowTapped()
         let query = model.takePendingFind() ?? ""

@@ -18,7 +18,7 @@ struct RootView: View {
             }
         }
         // Every "open Find" goes through the model (the EQ screen's empty
-        // CORRECTION row with the output's name, a timbre://find link or a
+        // CORRECTION row with AppModel.correctionSearchQuery, a timbre://find link or a
         // notification tap), with the search text when it has one. A request
         // made before this view existed (a cold launch) is taken on appear.
         .onChange(of: model.openFindRequests) { _ in openPendingFind() }

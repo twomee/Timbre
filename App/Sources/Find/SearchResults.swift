@@ -27,9 +27,13 @@ struct AutoEqSearchSection: View {
                 }
                 .timbreCard()
             } else if showsNoMatches {
-                Text("No AutoEq match for “\(find.query)”")
-                    .font(.system(size: 12))
-                    .opacity(0.6)
+                // The field stays above, so the query can be edited.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No AutoEq match for “\(find.query)”")
+                    Text("Try the headphones' model name.")
+                }
+                .font(.system(size: 12))
+                .opacity(0.6)
             }
         }
     }

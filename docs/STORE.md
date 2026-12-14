@@ -94,12 +94,16 @@ Known limitations:
   is offered too ("Find a correction for My Car?").
 - "Once ever" includes sightings before permission was granted: headphones
   first connected before the user allowed notifications are never offered by
-  notification. The EQ tab's empty CORRECTION row still opens Find with the
-  output's name. Test the notification with a device never connected before.
+  notification. The EQ tab's empty CORRECTION row still opens Find. Test the
+  notification with a device never connected before.
 
 The setting covers only the notification. In the app, the empty CORRECTION
-row ("Add a correction") opens Find with the playing output's name as the
-search text; there is no separate banner. The permission card's "Not now" is
+row ("Add a correction") opens Find searching for
+`AppModel.correctionSearchQuery`: the active named headphones' name, else a
+Bluetooth device's name, else nothing (a USB, wired or other output's name is
+the adapter's or port's, so Find opens to the plain list). There is no
+separate banner. A USB notification still uses the device's name: USB-C
+earbuds report their own. The permission card's "Not now" is
 app-local (`UserDefaults.standard`, `notificationCardDismissed`), not in this
 domain.
 

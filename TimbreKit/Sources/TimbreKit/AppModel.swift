@@ -747,10 +747,20 @@ public final class AppModel: ObservableObject {
         status = globals.offerCorrectionForNewDevices == on ? nil : .failure(Message.saveFailed)
     }
 
+    /// What the empty CORRECTION row searches Find for. Only a name that is
+    /// the headphones' own: the active named headphones (not Default), else a
+    /// Bluetooth device's name. A USB, wired or other output's name is the
+    /// adapter's or the port's ("USB-C to 3.5mm", "Headphones", a TV), so
+    /// those, and the speaker, open Find to the plain list ("").
+    public var correctionSearchQuery: String {
+        if activeHeadphonesId != nil { return activeHeadphonesName }
+        return output.kind == .bluetooth ? output.displayName : ""
+    }
+
     /// What the CORRECTION row does when tapped: there is nothing to edit or
-    /// remove without a correction, so it goes to Find, searching for the
-    /// output's name; with one it opens the correction's sheet. This row is
-    /// the app's one place to start finding a correction.
+    /// remove without a correction, so it goes to Find, searching for
+    /// `correctionSearchQuery`; with one it opens the correction's sheet. This
+    /// row is the app's one place to start finding a correction.
     public enum CorrectionRowIntent: Equatable {
         case openFind
         case showCorrectionSheet
@@ -761,14 +771,14 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func correctionRowTapped() -> CorrectionRowIntent {
         guard correction != nil else {
-            requestFind(query: output.displayName)
+            requestFind(query: correctionSearchQuery)
             return .openFind
         }
         return .showCorrectionSheet
     }
 
-    /// The one trigger for "open Find": the empty CORRECTION row (with the
-    /// output's name), the sheet's "Replace from Find" (the old correction
+    /// The one trigger for "open Find": the empty CORRECTION row (with
+    /// `correctionSearchQuery`), the sheet's "Replace from Find" (the old correction
     /// stays until a new one is applied) and a `timbre://find?q=` link or
     /// SpringBoard's new-device notification. The search text is cleaned by
     /// the link's rule (`RootTab.cleanFindQuery`).

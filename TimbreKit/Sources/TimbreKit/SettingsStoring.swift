@@ -1,13 +1,37 @@
 import Foundation
 
 /// A device profile as the store resolves it, defaults applied (docs/STORE.md).
+/// `enabled` is the output's; the Sound is the active headphones'.
 public struct ProfileState: Equatable {
     public var enabled: Bool
     public var soundPresetId: String
+    /// The active headphones entry; nil for Default (none, or a stale id).
+    public var headphonesId: String?
 
-    public init(enabled: Bool, soundPresetId: String) {
+    public init(enabled: Bool, soundPresetId: String, headphonesId: String? = nil) {
         self.enabled = enabled
         self.soundPresetId = soundPresetId
+        self.headphonesId = headphonesId
+    }
+}
+
+/// One of an output's named headphones. `id` nil is Default: the profile's
+/// own Sound and Correction, which is not a stored entry.
+public struct HeadphonesInfo: Equatable, Identifiable {
+    public static let defaultName = "Default"
+    public static let `default` = HeadphonesInfo(id: nil, name: defaultName)
+
+    public var id: String?
+    public var name: String
+
+    public init(id: String?, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    /// Default first, then the stored entries in their order.
+    static func list(_ entries: [HeadphonesInfo]) -> [HeadphonesInfo] {
+        [.default] + entries.filter { $0.id != nil }
     }
 }
 
@@ -27,21 +51,28 @@ public struct RememberedOutput: Equatable {
 }
 
 /// A remembered output with its profile, for the Outputs list and detail.
+/// The Sound and Correction are the active headphones'.
 public struct RememberedOutputState: Equatable, Identifiable {
     public var output: RememberedOutput
     public var enabled: Bool
     public var soundPresetName: String
     public var correction: Correction?
+    /// Default first, then the stored entries.
+    public var headphones: [HeadphonesInfo]
+    public var activeHeadphonesId: String?
 
     public var id: String { output.deviceId }
 
     public init(
-        output: RememberedOutput, enabled: Bool, soundPresetName: String, correction: Correction?
+        output: RememberedOutput, enabled: Bool, soundPresetName: String, correction: Correction?,
+        headphones: [HeadphonesInfo] = [.default], activeHeadphonesId: String? = nil
     ) {
         self.output = output
         self.enabled = enabled
         self.soundPresetName = soundPresetName
         self.correction = correction
+        self.headphones = headphones
+        self.activeHeadphonesId = activeHeadphonesId
     }
 }
 
@@ -118,6 +149,18 @@ public protocol SettingsStoring: AnyObject {
     func renameUserPreset(_ presetId: String, to name: String) -> Bool
     /// Profiles that used the preset fall back to Flat.
     func deleteUserPreset(_ presetId: String) -> Bool
+
+    // Headphones (the active one's id is `ProfileState.headphonesId`)
+    /// The stored entries in order, without Default.
+    func headphones(deviceId: String) -> [HeadphonesInfo]
+    /// Adds an entry (Flat, no correction) and makes it active. Its id; nil
+    /// for a blank name or an empty device id.
+    func addHeadphones(named name: String, deviceId: String, kind: OutputKind) -> String?
+    func renameHeadphones(_ id: String, to name: String, deviceId: String) -> Bool
+    /// Also deletes its Custom preset; Default becomes active if it was.
+    func deleteHeadphones(_ id: String, deviceId: String) -> Bool
+    /// nil selects Default. False for an id that names no entry.
+    func setActiveHeadphones(_ id: String?, deviceId: String, kind: OutputKind) -> Bool
 
     // Remembered outputs
     func rememberedOutputs() -> [RememberedOutput]

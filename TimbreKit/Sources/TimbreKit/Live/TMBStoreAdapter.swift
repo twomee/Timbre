@@ -19,7 +19,8 @@ public final class TMBStoreAdapter: SettingsStoring {
     public func profile(deviceId: String, kind: OutputKind) -> ProfileState {
         let profile = store.profile(forDeviceId: deviceId, kind: kind.deviceKind)
         return ProfileState(
-            enabled: profile.enabled, soundPresetId: profile.soundPresetId ?? "builtin.flat")
+            enabled: profile.enabled, soundPresetId: profile.soundPresetId ?? "builtin.flat",
+            headphonesId: profile.headphonesId)
     }
 
     public func setProfileEnabled(_ enabled: Bool, deviceId: String, kind: OutputKind) {
@@ -77,6 +78,31 @@ public final class TMBStoreAdapter: SettingsStoring {
 
     public func deleteUserPreset(_ presetId: String) -> Bool {
         store.deleteUserPreset(presetId)
+    }
+
+    public func headphones(deviceId: String) -> [HeadphonesInfo] {
+        store.headphones(forDeviceId: deviceId).compactMap { entry in
+            guard let id = entry["id"] as? String, let name = entry["name"] as? String else {
+                return nil
+            }
+            return HeadphonesInfo(id: id, name: name)
+        }
+    }
+
+    public func addHeadphones(named name: String, deviceId: String, kind: OutputKind) -> String? {
+        store.addHeadphonesNamed(name, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
+    public func renameHeadphones(_ id: String, to name: String, deviceId: String) -> Bool {
+        store.renameHeadphones(id, to: name, forDeviceId: deviceId)
+    }
+
+    public func deleteHeadphones(_ id: String, deviceId: String) -> Bool {
+        store.deleteHeadphones(id, forDeviceId: deviceId)
+    }
+
+    public func setActiveHeadphones(_ id: String?, deviceId: String, kind: OutputKind) -> Bool {
+        store.setActiveHeadphones(id, forDeviceId: deviceId, kind: kind.deviceKind)
     }
 
     public func rememberedOutputs() -> [RememberedOutput] {

@@ -34,3 +34,13 @@ public enum SoundNaming {
         TMBStore.soundName(forPresetId: presetId, storedName: storedName)
     }
 }
+
+/// The id of a device's own Custom preset: TMBStore's builder
+/// (`+[TMBStore customPresetIdForDeviceId:headphonesId:]`), the one place the
+/// shape lives. A nil `headphonesId` is Default's. Never parse or prefix-match
+/// the result: a device id may contain "/".
+public enum CustomPresetId {
+    public static func make(deviceId: String, headphonesId: String?) -> String {
+        TMBStore.customPresetId(forDeviceId: deviceId, headphonesId: headphonesId)
+    }
+}

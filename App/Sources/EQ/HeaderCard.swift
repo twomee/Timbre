@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The output-first header: what is playing, its switch, and the two layers.
-/// Tapping a layer row selects that layer for editing on the curve.
+/// The output-first header: what is playing, which headphones (for outputs
+/// that hold several), its switch, and the two layers. Tapping a layer row
+/// selects that layer for editing on the curve.
 struct HeaderCard: View {
     @ObservedObject var model: AppModel
 
@@ -19,6 +20,9 @@ struct HeaderCard: View {
                         .font(.system(size: 19, weight: .bold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                    if model.showsHeadphonesSwitcher {
+                        HeadphonesSwitcher(model: model)
+                    }
                 }
                 Spacer(minLength: 12)
                 Toggle("EQ for this output", isOn: enabledBinding)

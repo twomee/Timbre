@@ -13,7 +13,7 @@ struct SoundChipsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("SOUND · applies to \(model.output.displayName)")
+            Text("SOUND · applies to \(model.targetName)")
                 .font(.system(size: 11))
                 .opacity(0.6)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -26,7 +26,7 @@ struct SoundChipsRow: View {
                 .padding(.vertical, 2)
             }
             .sheet(item: $renaming) { target in
-                PresetNameSheet(
+                NameSheet(
                     title: "Rename Sound", actionTitle: "Rename", initialName: target.name
                 ) { name in
                     // Closes either way; a refusal or failure shows on the status line.
@@ -36,7 +36,7 @@ struct SoundChipsRow: View {
             }
         }
         .sheet(isPresented: $naming) {
-            PresetNameSheet(title: "Save Sound as", actionTitle: "Save", initialName: "") {
+            NameSheet(title: "Save Sound as", actionTitle: "Save", initialName: "") {
                 name in
                 if model.saveSoundAs(name: name) { return nil }
                 let message = model.status?.message
@@ -50,7 +50,7 @@ struct SoundChipsRow: View {
         ) { target in
             Button("Delete", role: .destructive) { model.deletePreset(target.id) }
         } message: { _ in
-            Text("Outputs that use it go back to the new-device Sound. This can't be undone.")
+            Text("Outputs and headphones that use it go back to Flat. This can't be undone.")
         }
     }
 
@@ -121,63 +121,5 @@ private struct Chip: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-/// Asks for a preset's name: a new one ("Save as") or a new name (Rename).
-/// A sheet, because a text field in an alert is iOS 16+. `commit` returns nil
-/// when done (the sheet closes) or a message, shown in the sheet, which stays
-/// open. The name is cut to `TextLimits.presetName` as it is typed.
-private struct PresetNameSheet: View {
-    let title: String
-    let actionTitle: String
-    let commit: (String) -> String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var error: String?
-
-    init(
-        title: String, actionTitle: String, initialName: String,
-        commit: @escaping (String) -> String?
-    ) {
-        self.title = title
-        self.actionTitle = actionTitle
-        self.commit = commit
-        _name = State(initialValue: initialName)
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section {
-                    TextField("Name", text: $name.limited(to: TextLimits.presetName))
-                        .submitLabel(.done)
-                        .onSubmit(done)
-                } footer: {
-                    if let error {
-                        Text(error).foregroundColor(Theme.warning)
-                    }
-                }
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(actionTitle, action: done).disabled(isBlank)
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private var isBlank: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    private func done() {
-        guard !isBlank else { return }
-        error = commit(name)
-        if error == nil { dismiss() }
     }
 }

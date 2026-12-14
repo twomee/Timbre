@@ -9,6 +9,7 @@ Affects every app because it filters audio inside the system audio server
 * Parametric filters, up to 24, with an auto preamp that prevents clipping when boosting
 * Built-in sounds and your own saved sounds
 * Per-device EQ that follows the playing output (AirPods, wired, USB, speaker); the speaker starts with the EQ off
+* Several headphones on one adapter: a USB-C to 3.5 mm adapter (or a wired or other output) is one output whatever is plugged into it, so name your earphones and pick the one you are using from **Listening on:** on the EQ tab. Each keeps its own Sound and correction, and the last choice is remembered
 * Check my setup: tells you in plain words whether the EQ is applied, and shows an upper bound of its CPU share
 
 Every setting is in the app; there is no Settings → Timbre pane. If the app

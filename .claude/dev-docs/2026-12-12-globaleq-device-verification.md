@@ -115,15 +115,18 @@ Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
 ## Device feedback (feat/timbre-feedback) - pending device verification
 
 Branch feat/timbre-feedback. Install the CI artifact over the `1.0.0~app1`
-package (an upgrade, not a fresh install), then check each item. Until Task 4
-bumps the version to `1.0.0~app2`, both builds say `1.0.0~app1`, so Sileo/apt
-will not offer it as an upgrade: install it with `dpkg -i` (or Filza), which
-reinstalls and still removes the old pane's files.
+package (an upgrade, not a fresh install), then check each item. The build is
+`1.0.0~app2`, so `dpkg -i` (or Filza) installs it as an upgrade over
+`1.0.0~app1` and removes the old pane's files. (Builds of this branch before
+Task 4 still said `1.0.0~app1`.)
 
 - [ ] 1. No Settings > Timbre entry after the upgrade. Close the Settings app from the app switcher first: a Settings app left running keeps its old list until it restarts. `ls /var/jb/Library/PreferenceBundles /var/jb/Library/PreferenceLoader/Preferences` shows no Timbre files.
 - [ ] 2. The master switch at the top of the app's Settings tab turns the EQ off and on with music playing, and Check my setup agrees.
 - [ ] 3. Quick action, warm: with the app open in the background, touch and hold the icon. It offers "Turn EQ off" while the EQ is on; choosing it silences the EQ at once and the app's switch shows off. The icon then offers "Turn EQ on", which brings it back.
 - [ ] 4. Quick action, cold: close the app from the switcher, then use "Turn EQ off" from the icon. The EQ goes off before the app's UI appears, exactly once (Console, `com.timbreeq` / `quick-actions`: "shortcut delivered at scene connection", one "quick action ... (cold): published", then "model built"). Repeat with "Turn EQ on" (shown only while the EQ is off).
-- [ ] 4a. Kept session (ADR 0004): after the upgrade, open the app by tapping the icon, then `killall Timbre` over SSH (do not swipe it away), then use "Turn EQ off" from the icon. It works, and the launch log's "open session ... delegate ..." lines show whether a session was kept and with which delegate. Also try the warm path without ever swiping the app away.
+- [ ] 4a. Kept session (ADR 0004): after the upgrade, open the app by tapping the icon, then `killall Timbre` over SSH (do not swipe it away), then use "Turn EQ off" from the icon. It works, and the launch log's "open session ... delegate ..." lines show whether a session was kept and with which delegate. Also try the warm path without ever swiping the app away. A restored scene session must show the app's UI (the EQ tab), not a black screen: after the quick action, look at the app, then also open it again from the icon and check the UI draws.
 - [ ] 4b. Static item: right after the upgrade, before opening the app, touch and hold the icon: "Turn EQ off" is there. (On the Simulator it is there on a fresh install before the first launch.)
-- [ ] 5. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.
+- [ ] 5. Two earphones on one USB-C adapter keep separate EQs across replugs. Plug in the adapter with earphones A. On the EQ tab, "Listening on: Default ▾" shows under the output name; choose "Add headphones…", name it A, pick a Sound (for example Bass Boost) and import a correction in Find (the button reads "Apply to <adapter> · A"). Add B the same way with a different Sound and no correction. Unplug and replug the adapter: the last choice (B) is still active and plays B's Sound. Switch to A: A's Sound and correction play at once. Unplug, replug with A: A is still active and sounds like A. Both stay separate after a respring.
+- [ ] 5a. Headphones menu: "Rename…" and "Delete…" are absent while Default is active. Rename A; Delete B asks for confirmation, then Default (or the remaining choice) is active and plays its own Sound. The switcher is not shown for the speaker or for AirPods. Outputs > the adapter (when it is not playing) lists Default, A and B with the active one checked.
+- [ ] 5b. Switching headphones mid-drag: start dragging a point, and with the other hand switch headphones from the menu (or let go only after the switch). The curve shows the new headphones' Sound, and the drag did not change it.
+- [ ] 6. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.

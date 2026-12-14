@@ -91,6 +91,9 @@ The EQ follows the output that is playing. Data flow:
 3. `TMBPublisher` resolves the **current** output's profile
    (`profile.<deviceId>`: enabled flag, correction layer, sound preset) with
    `geq_profile_resolve` and publishes it on the wire as in the section above.
+   The correction and sound are the output's **active headphones'**
+   (below); `-[TMBStore profileForDeviceId:kind:]` is the one place that
+   resolves them, so the publisher and SpringBoard need no code of their own.
 4. Each daemon applies `geq_config_limit_gain` to what it read (below), then
    crossfades to it and renders.
 
@@ -102,6 +105,29 @@ change can never overwrite an edit in progress ([STORE.md](STORE.md)). The app
 shows the profile of whatever is playing (with no route it falls back to the
 speaker). The speaker profile starts with the EQ off; every other new device
 starts on.
+
+### Headphones on one output
+
+An analog plug has no chip and reports no identity: a USB-C to 3.5 mm adapter
+is the same output whichever earphones are plugged into it. So a wired, USB or
+other output holds a list of named **headphones**, and the user picks the
+active one; each has its own Sound and Correction (and its own Custom preset,
+`user.custom.<deviceId>/<hpId>`). "Default" is the profile's own keys and is
+not an entry. `enabled` always belongs to the output. A Bluetooth headset is
+already its own output and the speaker is fixed, so neither shows the
+switcher. Keys and rules: [STORE.md](STORE.md#headphones).
+
+In the app, the EQ header shows "Listening on: <name> ▾" (`HeadphonesSwitcher`)
+with the list, "Add headphones…", "Rename…" and "Delete…" (the last two not
+for Default; delete asks first). `AppModel.selectHeadphones(_:)`,
+`addHeadphones(named:)`, `renameHeadphones(_:to:)` and `deleteHeadphones(_:)`
+save, then publish through the coalescing publisher; a failure goes to the
+status line. Changing the active headphones is handled like an output change:
+a live gesture is cancelled and the selection cleared, so nothing of a drag
+lands on the new headphones. New headphones start Flat with no correction and
+become active; deleting the active ones falls back to Default. Find applies
+to "<output> · <headphones>", and an output's page in Outputs lists its
+headphones.
 
 Call routes (BluetoothHFP, Receiver) never switch the playback EQ: the
 watcher ignores them and the publisher skips publishing for them
@@ -309,6 +335,7 @@ words into advice, and it trusts the daemon over the store:
 |---|---|
 | Publish fails mid-drag | non-modal status text; the gesture goes on; the profile is already saved |
 | Output changes mid-drag | the gesture is cancelled, nothing is written to the new device |
+| Headphones switched mid-drag | the same: the drag so far stays on the old headphones, the rest is ignored |
 | A Sound that would make more than 24 filters | refused, with a message; nothing is saved |
 | Another check is running (another asker) | "Another check is running"; the words are not touched |
 | A daemon does not reply within 300 ms | shown as "not responding", never as its old answer |

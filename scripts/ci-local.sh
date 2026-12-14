@@ -44,6 +44,8 @@ job_test() {
 	make -C tests run
 	make -C tests sanitize
 	make -C tests coverage MIN_COVERAGE=80
+	step "repo index script tests"
+	python3 -m unittest discover -s tests/python -v
 }
 
 job_swift() {

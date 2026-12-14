@@ -32,6 +32,10 @@ jobs:
         run: make -C tests sanitize
       - name: Coverage gate (Shared/ >= 80%)
         run: make -C tests coverage MIN_COVERAGE=80
+      # The release workflow's repo-index builder (stdlib only, so the
+      # runner's python3 is enough; dpkg-deb is installed on Ubuntu).
+      - name: Repo index script tests
+        run: python3 -m unittest discover -s tests/python -v
 
   # The Swift package (TimbreKit): models, parser, curve math over the shared
   # C engine and Objective-C store. macOS because the store needs Foundation.

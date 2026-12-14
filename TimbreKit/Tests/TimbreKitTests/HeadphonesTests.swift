@@ -114,6 +114,16 @@ final class HeadphonesTests: XCTestCase {
         XCTAssertEqual(activeAtPublish, ["hp.kz", nil])
     }
 
+    func testHeadphonesSwitchWithoutCorrectionReturnsToSound() {
+        seedTwoHeadphones(active: "hp.kz")
+        let model = makeModel()
+        model.selectedLayer = .correction
+        XCTAssertTrue(model.showsLayerSwitch)
+        model.selectHeadphones(nil)  // Default has no correction
+        XCTAssertEqual(model.selectedLayer, .sound)
+        XCTAssertFalse(model.showsLayerSwitch)
+    }
+
     func testSelectingTheActiveOneDoesNothing() {
         seedTwoHeadphones(active: "hp.kz")
         let model = makeModel()

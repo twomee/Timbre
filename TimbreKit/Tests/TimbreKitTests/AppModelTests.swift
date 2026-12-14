@@ -36,24 +36,63 @@ final class AppModelTests: XCTestCase {
 
     // MARK: - The correction row
 
-    func testEmptyCorrectionTapRequestsFind() {
+    func testEmptyCorrectionRowOpensFind() {
         let model = makeModel()
         XCTAssertNil(model.correction)
         XCTAssertEqual(model.openFindRequests, 0)
-        model.selectCorrectionLayer()
+        XCTAssertEqual(model.correctionRowTapped(), .openFind)
         XCTAssertEqual(model.openFindRequests, 1, "an empty correction asks for Find")
         XCTAssertEqual(model.selectedLayer, .sound, "and does not select the empty layer")
-        model.selectCorrectionLayer()
+        XCTAssertEqual(model.correctionRowTapped(), .openFind)
         XCTAssertEqual(model.openFindRequests, 2, "every tap asks again")
     }
 
-    func testStoredCorrectionTapSelectsTheLayer() {
+    func testCorrectionRowWithCorrectionOpensSheet() {
         store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
         let model = makeModel()
         XCTAssertNotNil(model.correction)
-        model.selectCorrectionLayer()
-        XCTAssertEqual(model.selectedLayer, .correction)
-        XCTAssertEqual(model.openFindRequests, 0)
+        XCTAssertEqual(model.correctionRowTapped(), .showCorrectionSheet)
+        XCTAssertEqual(model.openFindRequests, 0, "the sheet, not Find")
+        XCTAssertEqual(model.selectedLayer, .sound, "the row no longer picks the layer")
+    }
+
+    func testReplaceFromFindAsksForFind() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.replaceCorrectionFromFind()
+        XCTAssertEqual(model.openFindRequests, 1)
+        XCTAssertNotNil(model.correction, "nothing is removed until the new one is applied")
+    }
+
+    // MARK: - The layer switch
+
+    func testLayerSwitchShownOnlyWithCorrection() {
+        let model = makeModel()
+        XCTAssertFalse(model.showsLayerSwitch)
+        model.applyCorrection(
+            ParsedCorrection(preampDb: 0, filters: peaks(2)), source: "AutoEq", model: "X")
+        XCTAssertTrue(model.showsLayerSwitch)
+        model.clearCorrection()
+        XCTAssertFalse(model.showsLayerSwitch)
+    }
+
+    func testRemovingCorrectionReturnsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.selectedFilterIndex = 0
+        XCTAssertTrue(model.clearCorrection())
+        XCTAssertEqual(model.selectedLayer, .sound)
+        XCTAssertNil(model.selectedFilterIndex)
+    }
+
+    func testOutputChangeWithoutCorrectionReturnsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        outputs.output = .airPods
+        model.reload()
+        XCTAssertEqual(model.selectedLayer, .sound)
     }
 
     // MARK: - Review focus

@@ -1,10 +1,13 @@
 import SwiftUI
 
 /// The output-first header: what is playing, which headphones (for outputs
-/// that hold several), its switch, and the two layers. Tapping a layer row
-/// selects that layer for editing on the curve.
+/// that hold several), its switch, and the two layers. Every action has one
+/// place: the SOUND row only displays (presets are the chips under the curve,
+/// the layer the curve edits is the "Editing" switch above it); the
+/// CORRECTION row opens Find, or the correction's sheet when there is one.
 struct HeaderCard: View {
     @ObservedObject var model: AppModel
+    @State private var showingCorrection = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -41,36 +44,23 @@ struct HeaderCard: View {
                     .padding(.bottom, 6)
             }
 
-            correctionRow
+            LayerRow(
+                tag: "CORRECTION", name: correctionName, detail: correctionDetail,
+                isSelected: model.selectedLayer == .correction, action: correctionTapped)
             LayerRow(
                 tag: "+ SOUND", name: model.soundPresetName,
-                detail: EQText.filterCount(FilterBudget.cost(model.soundFilters)) + " ›",
-                isSelected: model.selectedLayer == .sound
-            ) { model.selectedLayer = .sound }
+                detail: EQText.filterCount(FilterBudget.cost(model.soundFilters)),
+                isSelected: model.selectedLayer == .sound, action: nil)
         }
         .padding(12)
         .timbreCard()
+        .sheet(isPresented: $showingCorrection) {
+            CorrectionSheet(model: model)
+        }
     }
 
-    /// Selects the correction layer, or opens Find when there is none; a
-    /// stored correction also has a long-press menu with "Remove correction" (a failure shows on the status line).
-    @ViewBuilder
-    private var correctionRow: some View {
-        let row = LayerRow(
-            tag: "CORRECTION", name: correctionName,
-            detail: correctionDetail, isSelected: model.selectedLayer == .correction
-        ) { model.selectCorrectionLayer() }
-        if model.correction != nil {
-            row.contextMenu {
-                Button(role: .destructive) {
-                    model.clearCorrection()
-                } label: {
-                    Label("Remove correction", systemImage: "trash")
-                }
-            }
-        } else {
-            row
-        }
+    private func correctionTapped() {
+        if model.correctionRowTapped() == .showCorrectionSheet { showingCorrection = true }
     }
 
     private var enabledBinding: Binding<Bool> {
@@ -94,31 +84,45 @@ private struct LayerRow: View {
     let name: String
     let detail: String
     let isSelected: Bool
-    let select: () -> Void
+    /// Nil for a display-only row: it is not a button and does nothing.
+    let action: (() -> Void)?
 
     var body: some View {
-        Button(action: select) {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tag)
-                        .font(.system(size: 9))
-                        .tracking(0.7)
-                        .opacity(isSelected ? 0.9 : 0.5)
-                        .foregroundColor(isSelected ? Theme.secondaryAccent : .primary)
-                    Text(name)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Text(detail)
-                    .font(.system(size: 11))
-                    .opacity(0.6)
-            }
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
+        if let action {
+            Button(action: action) { content }
+                .buttonStyle(.plain)
+                .overlay(separator, alignment: .top)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        } else {
+            content
+                .overlay(separator, alignment: .top)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
-        .buttonStyle(.plain)
-        .overlay(Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1), alignment: .top)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var separator: some View {
+        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+    }
+
+    private var content: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tag)
+                    .font(.system(size: 9))
+                    .tracking(0.7)
+                    .opacity(isSelected ? 0.9 : 0.5)
+                    .foregroundColor(isSelected ? Theme.secondaryAccent : .primary)
+                Text(name)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text(detail)
+                .font(.system(size: 11))
+                .opacity(0.6)
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
     }
 }

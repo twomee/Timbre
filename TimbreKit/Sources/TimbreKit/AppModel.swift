@@ -177,6 +177,8 @@ public final class AppModel: ObservableObject {
             presets.first { $0.id == profile.soundPresetId }?.filters
             ?? store.filters(presetId: profile.soundPresetId) ?? []
         correction = store.correction(deviceId: output.deviceId)
+        // Without a correction there is no layer to edit but Sound.
+        if correction == nil { selectedLayer = .sound }
         if let index = selectedFilterIndex, !filters(of: selectedLayer).indices.contains(index) {
             selectedFilterIndex = nil
         }
@@ -729,15 +731,34 @@ public final class AppModel: ObservableObject {
         writeGlobal(.ended) { $0.setVerbose(on) }
     }
 
-    /// The CORRECTION row was tapped. With a correction it selects that layer
-    /// for editing; without one there is nothing to edit, so it asks for Find.
-    public func selectCorrectionLayer() {
-        if correction == nil {
-            openFindRequests += 1
-        } else {
-            selectedLayer = .correction
-        }
+    /// What the CORRECTION row does when tapped: there is nothing to edit or
+    /// remove without a correction, so it goes to Find; with one it opens
+    /// the correction's sheet.
+    public enum CorrectionRowIntent: Equatable {
+        case openFind
+        case showCorrectionSheet
     }
+
+    /// The CORRECTION row was tapped. Opening Find is done here (the root
+    /// view reacts to `openFindRequests`); the sheet is the view's to show.
+    @discardableResult
+    public func correctionRowTapped() -> CorrectionRowIntent {
+        guard correction != nil else {
+            openFindRequests += 1
+            return .openFind
+        }
+        return .showCorrectionSheet
+    }
+
+    /// "Replace from Find" in the correction sheet. The old correction stays
+    /// until a new one is applied.
+    public func replaceCorrectionFromFind() {
+        openFindRequests += 1
+    }
+
+    /// The "Editing: Correction | Sound" switch is shown only when the
+    /// playing output has a correction to edit.
+    public var showsLayerSwitch: Bool { correction != nil }
 
     /// What "Check my setup" needs to know about this app's settings.
     public var diagnosticsContext: DiagnosticsContext {

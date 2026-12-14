@@ -110,13 +110,13 @@ Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
 - [ ] 13. Uninstall removes the icon: `apt remove com.timbreeq.tweak` (or Sileo) leaves no Timbre icon on the home screen, and the install log shows no `uicache -u` error. Reinstall afterwards.
 - [ ] 14. Toggle the master switch (now in the app's Settings tab), then run Check my setup: its answer agrees with the switch (no false "your last change wasn't applied").
 - [ ] 15. Changes made in the app reach the daemons without a respring: drag a point, rename a preset's Sound, remove a correction, and hear each one at once (cfprefsd carries the writes; nothing calls `synchronize`).
-- [ ] 16. Rename and delete a user preset from its chip's long-press menu; delete asks first. Remove a correction from the Correction row's long-press menu; the dashed line goes away and the sound changes.
+- [ ] 16. Rename and delete a user preset from its chip's long-press menu; delete asks first. Remove a correction from the Correction row's sheet ("Remove correction"); the dashed line goes away and the sound changes.
 
 ## Device feedback (feat/timbre-feedback) - pending device verification
 
 Branch feat/timbre-feedback. Install the CI artifact over the `1.0.0~app1`
 package (an upgrade, not a fresh install), then check each item. The build is
-`1.0.0~app2`, so `dpkg -i` (or Filza) installs it as an upgrade over
+`1.0.0~app3`, so `dpkg -i` (or Filza) installs it as an upgrade over
 `1.0.0~app1` and removes the old pane's files. (Builds of this branch before
 Task 4 still said `1.0.0~app1`.)
 
@@ -135,4 +135,5 @@ fail for a reason unrelated to the code under test.
 - [ ] 5a. Headphones menu: "Rename…" and "Delete…" are absent while Default is active. Rename A; Delete B asks for confirmation, then Default (or the remaining choice) is active and plays its own Sound. The switcher is not shown for the speaker or for AirPods. Outputs > the adapter (when it is not playing) lists Default, A and B with the active one checked.
 - [ ] 5b. Switching headphones mid-drag: start dragging a point, and with the other hand switch headphones from the menu (or let go only after the switch). The curve shows the new headphones' Sound, and the drag did not change it.
 - [ ] 5c. Correction row, palette, Outputs: with no correction, tapping the empty CORRECTION row ("Add a correction") opens the Find tab. The app shows the blue-to-cyan colours. The Outputs tab has no "New devices start with" card.
+- [ ] 5d. One place per action: the SOUND row has no "›" and does nothing when tapped. A loaded correction's row opens its sheet (name, filter count, source and model), and both buttons work: "Replace from Find" closes the sheet and opens Find, "Remove correction" removes it. The "Editing: Correction | Sound" switch above the curve appears only when a correction is loaded, and switching it changes which points the curve shows; it disappears after the correction is removed.
 - [ ] 6. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.

@@ -2,8 +2,9 @@ import SwiftUI
 
 @main
 struct TimbreApp: App {
-    /// Owns the model (created before any UI, so a quick action can run at
-    /// launch) and the Home Screen quick actions.
+    /// Owns the Home Screen quick actions and the model. The model is lazy on
+    /// purpose: the first view builds it, after any cold quick action has run,
+    /// so a model-layer crash cannot stop that safety net.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var selectedTab: RootTab = .eq
     @StateObject private var check = CheckSetupModel(

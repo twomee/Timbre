@@ -295,7 +295,7 @@ public final class AppModel: ObservableObject {
         }
         refreshPresets()
         refreshProfile()
-        globals = store.globals()  // the new-device default may have fallen back
+        globals = store.globals()  // re-read the globals: the store may have changed them
         refreshRemembered()
         succeeded(.ended)
         return true

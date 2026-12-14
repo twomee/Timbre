@@ -7,7 +7,8 @@ import SwiftUI
 /// The menu lists the headphones (Default first, the active one checked),
 /// then "Add headphones…", and for anything but Default "Rename…" and
 /// "Delete…". Delete asks first: it is the one confirmation dialog, because it
-/// removes that entry's Sound and correction for good. Every failure goes to
+/// removes those headphones' correction and their own Custom sound for good
+/// (a named preset they used stays). Every failure goes to
 /// the EQ screen's status line.
 struct HeadphonesSwitcher: View {
     @ObservedObject var model: AppModel
@@ -51,8 +52,13 @@ struct HeadphonesSwitcher: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(Theme.secondaryAccent)
                 .lineLimit(1)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
-        .accessibilityLabel("Listening on \(model.activeHeadphonesName). Change headphones")
+        .accessibilityLabel("Listening on")
+        .accessibilityValue(model.activeHeadphonesName)
+        .accessibilityHint("Change headphones")
         .sheet(isPresented: $adding) {
             NameSheet(title: "Add headphones", actionTitle: "Add", initialName: "") { name in
                 // Closes either way; a refusal or failure shows on the status line.
@@ -79,7 +85,7 @@ struct HeadphonesSwitcher: View {
             Button("Delete", role: .destructive) { model.deleteHeadphones(target.id) }
         } message: { _ in
             Text(
-                "Its Sound and correction on this output are removed, and Default is used. This can't be undone."
+                "These headphones and their own Custom sound are removed, and Default is used. A named preset they used stays. This can't be undone."
             )
         }
     }

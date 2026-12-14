@@ -118,9 +118,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// The app's one model, over the live store, publisher and route.
     private static func makeModel() -> AppModel {
         let timing = MainQueueTiming()
+        var outputs: OutputProviding = TMBOutputsAdapter()
+        #if DEBUG && targetEnvironment(simulator)
+            outputs = SimulatedOutputs(
+                wrapping: outputs, environment: ProcessInfo.processInfo.environment)
+        #endif
         return AppModel(
             store: TMBStoreAdapter(), publisher: makePublisher(),
-            outputs: TMBOutputsAdapter(), clock: timing, scheduler: timing)
+            outputs: outputs, clock: timing, scheduler: timing)
     }
 
     private static func makePublisher() -> Publishing {

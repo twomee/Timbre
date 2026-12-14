@@ -22,6 +22,9 @@ struct HeaderCard: View {
                         .minimumScaleFactor(0.7)
                     if model.showsHeadphonesSwitcher {
                         HeadphonesSwitcher(model: model)
+                            // A new output is a new view: a sheet or dialog left open
+                            // across a replug closes instead of acting on it.
+                            .id(model.output.deviceId)
                     }
                 }
                 Spacer(minLength: 12)

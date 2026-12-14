@@ -50,7 +50,10 @@ native one first (`PATH=/opt/homebrew/bin:$PATH make package ...`).
 
 1. Copy the `.deb` to the phone and open it with Sileo (or `dpkg -i`).
 2. The post-install script restarts `audiomxd` and `mediaserverd` (audio drops for ~1 s).
-3. Open the Timbre app (it appears on the home screen) and pick a sound.
+3. **Respring after installing or upgrading.** SpringBoard keeps the old store
+   code loaded until it restarts, so an upgrade without a respring still
+   resolves headphones and new-device defaults the old way.
+4. Open the Timbre app (it appears on the home screen) and pick a sound.
    The master switch is at the top of the app's Settings tab.
 
 ## Verifying on the device

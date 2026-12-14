@@ -120,6 +120,11 @@ package (an upgrade, not a fresh install), then check each item. The build is
 `1.0.0~app1` and removes the old pane's files. (Builds of this branch before
 Task 4 still said `1.0.0~app1`.)
 
+**Respring after installing or upgrading, before item 1.** SpringBoard keeps
+the old store code loaded until it restarts: it ignores the active headphones
+and replays the old new-device default on every replug, so items 5 and 5a would
+fail for a reason unrelated to the code under test.
+
 - [ ] 1. No Settings > Timbre entry after the upgrade. Close the Settings app from the app switcher first: a Settings app left running keeps its old list until it restarts. `ls /var/jb/Library/PreferenceBundles /var/jb/Library/PreferenceLoader/Preferences` shows no Timbre files.
 - [ ] 2. The master switch at the top of the app's Settings tab turns the EQ off and on with music playing, and Check my setup agrees.
 - [ ] 3. Quick action, warm: with the app open in the background, touch and hold the icon. It offers "Turn EQ off" while the EQ is on; choosing it silences the EQ at once and the app's switch shows off. The icon then offers "Turn EQ on", which brings it back.
@@ -129,4 +134,5 @@ Task 4 still said `1.0.0~app1`.)
 - [ ] 5. Two earphones on one USB-C adapter keep separate EQs across replugs. Plug in the adapter with earphones A. On the EQ tab, "Listening on: Default ▾" shows under the output name; choose "Add headphones…", name it A, pick a Sound (for example Bass Boost) and import a correction in Find (the button reads "Apply to <adapter> · A"). Add B the same way with a different Sound and no correction. Unplug and replug the adapter: the last choice (B) is still active and plays B's Sound. Switch to A: A's Sound and correction play at once. Unplug, replug with A: A is still active and sounds like A. Both stay separate after a respring.
 - [ ] 5a. Headphones menu: "Rename…" and "Delete…" are absent while Default is active. Rename A; Delete B asks for confirmation, then Default (or the remaining choice) is active and plays its own Sound. The switcher is not shown for the speaker or for AirPods. Outputs > the adapter (when it is not playing) lists Default, A and B with the active one checked.
 - [ ] 5b. Switching headphones mid-drag: start dragging a point, and with the other hand switch headphones from the menu (or let go only after the switch). The curve shows the new headphones' Sound, and the drag did not change it.
+- [ ] 5c. Correction row, palette, Outputs: with no correction, tapping the empty CORRECTION row ("Add a correction") opens the Find tab. The app shows the blue-to-cyan colours. The Outputs tab has no "New devices start with" card.
 - [ ] 6. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.

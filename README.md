@@ -1,93 +1,109 @@
 # Timbre
 
-System-wide parametric equalizer for rootless jailbreaks (Dopamine on iOS 15–17,
-built for and targeting iPhone 15 Pro / iOS 17.1.1).
-Affects every app because it filters audio inside the system audio server
-(`audiomxd` / `mediaserverd`). Edit the sound in the **Timbre** app; changes apply live.
+A system-wide parametric equalizer for rootless jailbroken iPhones. Timbre
+filters audio inside the system audio server, so every app is affected: music,
+video, games, the browser. You shape the sound in the **Timbre** app and
+changes apply live.
 
-* The Timbre app: an EQ screen you drag, Find (import an AutoEq `ParametricEQ.txt` or paste its text as a correction), Outputs and Settings
-* Parametric filters, up to 24, with an auto preamp that prevents clipping when boosting
-* Built-in sounds and your own saved sounds
-* Per-device EQ that follows the playing output (AirPods, wired, USB, speaker); the speaker starts with the EQ off
-* Several headphones on one adapter: a USB-C to 3.5 mm adapter (or a wired or other output) is one output whatever is plugged into it, so name your earphones and pick the one you are using from **Listening on:** on the EQ tab. Each keeps its own Sound and correction, and the last choice is remembered
-* Check my setup: tells you in plain words whether the EQ is applied, and shows an upper bound of its CPU share
+Free and open source under the [MIT licence](LICENSE).
 
-Every setting is in the app; there is no Settings → Timbre pane. If the app
-ever fails to open, touch and hold its icon on the Home Screen and choose
-**Turn EQ off** (or **Turn EQ on**). Removing the package in Sileo always
-works too.
+## Requirements
 
-Design and rationale: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-[docs/adr/0001-hook-audio-server.md](docs/adr/0001-hook-audio-server.md),
-[docs/adr/0003-app-build-and-shared-engine.md](docs/adr/0003-app-build-and-shared-engine.md),
-[docs/adr/0004-app-is-the-only-settings-ui.md](docs/adr/0004-app-is-the-only-settings-ui.md).
+- A **rootless** jailbreak (for example Dopamine or palera1n rootless).
+- iOS 15 or later, on an arm64 / arm64e iPhone.
+- ElleKit (or another substrate the jailbreak provides).
 
-## Getting the .deb
-
-Use the build from CI (`ci` workflow → artifact `Timbre-rootless`). It is
-built on macOS because the daemons are arm64e and only Apple clang emits the
-arm64e ABI that iOS loads. **Do not install a package built on Linux**: its
-arm64e slice is rejected and the tweak silently never loads
-(`scripts/check_arm64e_abi.py` detects this).
-
-Building on a Mac with [Theos](https://theos.dev):
-
-```bash
-export THEOS=~/theos
-# CI uses Theos' 16.5 SDK. Without it, any iOS SDK works: the tweak links
-# public frameworks only (no patched SDK is needed since the Settings pane
-# was removed), and the app always uses Xcode's own SDK.
-make package FINALPACKAGE=1 TARGET=iphone:clang:$(xcrun --sdk iphoneos --show-sdk-version):15.0 \
-  SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)
-python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib
-```
-
-If packaging stops with `exec of lzma -c9 failed: Bad CPU type`, an x86_64
-`lzma` is first on `PATH` on an Apple-silicon Mac without Rosetta: put the
-native one first (`PATH=/opt/homebrew/bin:$PATH make package ...`).
+Tested on iOS 17.1.1 (Dopamine, iPhone 15 Pro). Other versions should work;
+please report how it goes on yours.
 
 ## Install
 
-1. Copy the `.deb` to the phone and open it with Sileo (or `dpkg -i`).
-2. The post-install script restarts `audiomxd` and `mediaserverd` (audio drops for ~1 s).
-3. **Respring after installing or upgrading.** SpringBoard keeps the old store
-   code loaded until it restarts, so an upgrade without a respring still
-   resolves headphones and new-device defaults the old way.
-4. Open the Timbre app (it appears on the home screen) and pick a sound.
-   The master switch is at the top of the app's Settings tab.
+1. In Sileo (or Zebra), add this repo:
 
-## Verifying on the device
-
-1. In the Timbre app, Settings tab: enable **Verbose logging**.
-2. Play music, then from a terminal on the phone (or Console.app on a Mac):
-   ```bash
-   oslog --process audiomxd | grep Timbre
    ```
-   You should see `Timbre loaded` and lines like
-   `unit 0x… bus 0 type aumx/… role 1 kind 1 rate 48000`.
-3. In the app, pick Bass Reducer: bass should clearly drop.
+   https://twomee.github.io/Timbre/
+   ```
 
-If you hear **no** effect: in the app's Settings tab, under Advanced, set Target to `Mixer`, then `Output`. If the effect
-sounds **doubled**: turn off one daemon there (`Process mediaserverd`). Please report
-the verbose lines; they tell exactly which unit carries the mix on your firmware.
+   In Sileo: Sources > Edit > +, paste the address, Add Source.
+2. Search for **Timbre EQ** and install it. Installing restarts the audio
+   daemons, so sound drops for about a second.
+3. **Respring** after installing or upgrading.
+4. Open the **Timbre** app from the Home Screen and pick a sound.
 
-## Development
+## Features
 
-```bash
-make test        # host unit tests (Linux/macOS, no SDK needed)
-make -C tests sanitize   # same tests under ASan/UBSan
-make coverage    # coverage gate, Shared/ >= 80%
-make objc-test   # the Objective-C store and publisher tests
-swift test --enable-code-coverage   # TimbreKit (the app logic), >= 80 %
-make lint        # pre-commit: clang-format, ruff, gitleaks
-pip install pre-commit && pre-commit install   # run hooks on every commit
-```
+- **An EQ you drag.** Up to 24 parametric filters on a curve you edit with
+  your finger, with an auto preamp that keeps boosts from clipping.
+- **Sounds.** Built-in sounds and your own saved ones.
+- **Per-device EQ.** Each output (AirPods, wired, USB, Bluetooth, speaker)
+  keeps its own sound and correction, and Timbre follows the one that is
+  playing. The speaker starts with the EQ off.
+- **Several headphones on one adapter.** A USB-C to 3.5 mm adapter is one
+  output whatever is plugged in, so name your earphones and pick the one you
+  are using under **Listening on:** on the EQ tab.
+- **Find a correction.** Search AutoEq's measurements by headphone model,
+  preview the correction and apply it. Or import an AutoEq
+  `ParametricEQ.txt` file, or paste its text.
+- **New headphones.** The first time new USB or Bluetooth headphones connect,
+  Timbre can send a notification offering to find a correction for them (you
+  can turn this off in Settings).
+- **Check my setup.** Tells you in plain words whether the EQ is applied, and
+  shows an upper bound of its CPU share.
 
-The app (`App/`, SwiftUI) is built by Theos with `application.mk`. It is
-arm64 only and builds against Xcode's iOS SDK (it needs Xcode). Its logic lives in `TimbreKit/`, a Swift package that also
-builds the engine and the store from `Shared/` through symlinks. See
-[ADR 0003](docs/adr/0003-app-build-and-shared-engine.md).
+## AutoEq data and credits
+
+Headphone corrections come from the [AutoEq](https://github.com/jaakkopasanen/AutoEq)
+project by Jaakko Pasanen. AutoEq's code is MIT licensed; the measurements
+belong to their sources.
+
+- Timbre does **not** include, mirror or host any AutoEq data. When you search,
+  the app downloads AutoEq's index straight from AutoEq's GitHub to your phone
+  (at most once a day), and when you choose a result it downloads that one
+  correction file. Nothing else is sent: no account, no analytics.
+- Every search result and every applied correction names its measurement
+  source (and rig, when there is one). Settings > About Timbre lists every
+  source.
+- Settings > **AutoEq search** turns this off completely: nothing is fetched,
+  and importing a file or pasting text still works.
+- Timbre is not affiliated with AutoEq or with any measurement source.
+
+## Troubleshooting
+
+- **Check my setup.** Settings > Check my setup asks the audio daemons how
+  they are doing and says what to try.
+- **No effect.** Respring once after installing. Then in Settings > Advanced,
+  set where Timbre processes audio to `Mixer`, then `Output`.
+- **The effect sounds doubled.** In Settings > Advanced, turn off one of the
+  two audio processes.
+- **Safe mode: turn the EQ off without the app.** If the app ever fails to
+  open, touch and hold its icon on the Home Screen and choose **Turn EQ off**
+  (or **Turn EQ on**). With the EQ off, every output passes through untouched.
+  If your jailbreak's own safe mode is active, tweaks do not load and Timbre
+  does nothing until you leave it.
+- **Still stuck?** Remove the package in Sileo: that always works. Please open
+  an issue with your iOS version, device and jailbreak; the steps for verbose
+  logs are in [CONTRIBUTING.md](CONTRIBUTING.md#testing-on-a-device).
+
+## Known limitations
+
+- **The settings channel is open.** The app talks to the audio daemons over an
+  unauthenticated system notification channel, so another installed app could
+  change or turn off the EQ. It cannot do anything the app itself could not
+  (every value is clamped); see the threat model in
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Rootless only**, and iOS 15 or later.
+- **Calls are not equalized.** Phone and Bluetooth call routes are left alone.
+- **AutoEq search needs a connection once.** After the index has been
+  downloaded, search works offline; downloading a correction needs a
+  connection.
 
 ## Uninstall
 
-Remove in Sileo. The post-remove script restarts the audio daemons.
+Remove **Timbre EQ** in Sileo. Removing it restarts the audio daemons, and
+sound is back to normal straight away. Respring to finish.
+
+## Building from source
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, tests and how the code is
+laid out. Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+the [ADRs](docs/adr).

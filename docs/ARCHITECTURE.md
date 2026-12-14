@@ -52,6 +52,8 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/TMBOutput.*` | the app, SpringBoard | an output port's strings -> stable device id (host-tested) |
 | `Shared/TMBOutputs.*` | the app, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
 | `Tweak/TMBRouteWatcher.*` | SpringBoard | route change / media-services reset -> record the device in `seen.*` -> republish |
+| `Tweak/TMBNewDeviceNotifier.*` | SpringBoard | first sight of a USB/Bluetooth output -> local notification "Find a correction for <name>?" opening `timbre://find?q=` |
+| `TimbreKit/.../AutoEq/` | the app | AutoEq client: path validation, index parser, ETag cache policy, search (pure, behind `Fetching`) |
 | `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
 | `TimbreKit/` | the app | Swift logic of the app (state, curve math, import, advice) plus `GEQCore` and `TimbreStoreObjC` SwiftPM targets over symlinks into `Shared/` |
 | `App/` | the app | the SwiftUI views and the Theos app build |
@@ -339,6 +341,55 @@ words into advice, and it trusts the daemon over the store:
 | A Sound that would make more than 24 filters | refused, with a message; nothing is saved |
 | Another check is running (another asker) | "Another check is running"; the words are not touched |
 | A daemon does not reply within 300 ms | shown as "not responding", never as its old answer |
+
+### AutoEq search (plan 4)
+
+Find searches AutoEq by model name and applies the chosen correction. The data
+is never in the repo: the app fetches it on demand from
+`https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/`
+(option A of the plan-4 design; see the README's "AutoEq data and credits").
+
+| Piece | Where | Does |
+|---|---|---|
+| `AutoEqPath` | TimbreKit | the only two URLs (`INDEX.md`, `<path>/<model> ParametricEQ.txt`); validates an index path (decoded, 2-3 segments, no `.`/`..`/`/`/`\`/control characters, <= 512) and re-encodes it, so no URL leaves the base |
+| `AutoEqIndex` | TimbreKit | parses `INDEX.md` bullets into entries (model, source, rig, path); a bad line is skipped and counted, never fetched |
+| `AutoEqClient` | TimbreKit | the cache policy: a cached index younger than 24 h is used as is; otherwise a conditional GET (`If-None-Match`); a 304 keeps the cache; a failed, oversized (> 5 MB) or empty refresh keeps the last good index and backs off 5 minutes; concurrent callers share one refresh |
+| `AutoEqSearch` | TimbreKit | local, synchronous search: every word must match, exact > prefix > rest, at most 50 results |
+| `URLSessionFetcher`, `FileIndexCache` | TimbreKit `Live/` | thin adapters: ephemeral session, 15 s timeout, no cookies, no redirects, `Timbre/<version>` user agent; the index cached in the app's caches folder |
+| Find (`App/Sources/Find`) | the app | debounced (150 ms) search field, result rows crediting `<source> · <rig>`, the existing import preview; only the latest preview shows |
+
+The "AutoEq search" setting is app-local (`UserDefaults.standard`) and defaults
+to on; off means nothing is fetched and import still works. An applied
+correction stores `source` = `AutoEq · <source>`, plus rig and model. Settings
+> About lists AutoEq and every source in the cached index.
+
+**Why a protocol boundary.** The index is untrusted input from the network.
+Keeping parsing, validation and the cache policy pure (scripted `Fetching`
+fakes in tests) means the hostile cases (`../`, an encoded `%2F`, a 10 KB
+line, a truncated body, a 5xx) are unit tested on macOS CI without a network.
+
+### The new-device notifier (plan 4)
+
+`TMBRouteWatcher` already records every output in `seen.*`, and
+`-[TMBStore recordSeenDeviceId:kind:name:]` reports whether the device is new.
+Only then does `TMBNewDeviceNotifier` run, so it fires once per device id ever
+(`seen.*` outlives resprings) and costs nothing otherwise: no timers, no
+polling.
+
+- It offers only for USB and Bluetooth outputs with a real id (not
+  `usb.unknown` / `bt.unknown`), never for a call route, and only while the
+  shared global `offerCorrectionForNewDevices` (default YES, written only by
+  the app) is on.
+- It posts a local notification for the app's bundle id through the private
+  `-[UNUserNotificationCenter initWithBundleIdentifier:]`, looked up at runtime
+  behind `respondsToSelector:` checks. UserNotifications is not linked: the
+  same dylib is injected into the audio daemons. If the API is missing, raises,
+  or the app has no notification permission, nothing is posted and one log
+  line is written, once.
+- Posting goes through `TMBNotificationPosting`, so the decision is
+  host-tested with a fake poster. The notification opens
+  `timbre://find?q=<name>` (query capped at 128 characters), which opens Find
+  with the name filled in.
 
 ## Wire format v2 and the seqlock read
 

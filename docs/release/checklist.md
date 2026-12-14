@@ -167,7 +167,10 @@ gh repo archive twomee/GlobalEQ --yes
   GitHub redirects the old URL.
 
 In every case, enable the checks again on the new repo: Settings > Branches
-(or Rules) > protect `main`, require the `ci` and `security` checks; and
+(or Rules) > protect `main`, require these status checks (the job names;
+there is no check called `ci` or `security`): `lint`, `test`, `swift` and
+`build` from ci.yml, and `secrets` and `vulnerabilities` from security.yml.
+They appear in the picker only after each has run once on the repo. Add
 optionally a tag rule so only you can create `v*` tags (release.yml also
 refuses a tag that is not on `main`).
 

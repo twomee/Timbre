@@ -1,4 +1,4 @@
-# GlobalEQ architecture
+# Timbre architecture
 
 ## Goal
 
@@ -394,7 +394,10 @@ polling.
   or the app has no notification permission, nothing is posted and one log
   line is written, once.
 - Posting goes through `TMBNotificationPosting`, so the decision is
-  host-tested with a fake poster. The notification opens
+  host-tested with a fake poster. The poster comes from a provider that is
+  called only after every check above passes, so the private API is never
+  started for an output that is not offered, nor with the setting off. The
+  `AUTOEQ_SEARCH=0` build compiles the live poster out and never offers. The notification opens
   `timbre://find?q=<name>` (query capped at 128 characters), which opens Find
   with the name filled in.
 

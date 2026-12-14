@@ -1,5 +1,11 @@
 # Timbre plan 4: AutoEq search, new-device prompt, release readiness
 
+> **Superseded in part.** The EQ-tab banner described here was removed during
+> implementation: it duplicated the empty CORRECTION row, which now opens Find
+> with the headphones' name filled in. The new-device notification remains,
+> for USB and Bluetooth outputs only. The shipped behaviour is in
+> `docs/ARCHITECTURE.md` and `docs/STORE.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Search AutoEq inside Find, offer a correction when new headphones connect, and prepare everything in the repo for the public open-source 1.0.

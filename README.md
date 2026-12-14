@@ -53,7 +53,10 @@ please report how it goes on yours.
   `ParametricEQ.txt` file, or paste its text.
 - **New headphones.** The first time new USB or Bluetooth headphones connect,
   Timbre can send a notification offering to find a correction for them (you
-  can turn this off in Settings).
+  can turn this off in Settings). It needs notification permission, which you
+  give with **Allow** in Settings > Find. Headphones that connected before
+  that never get the notification, but their empty **CORRECTION** row on the
+  EQ tab still opens Find with their name filled in.
 - **Check my setup.** Tells you in plain words whether the EQ is applied, and
   shows an upper bound of its CPU share.
 
@@ -65,8 +68,10 @@ belong to their sources.
 
 - Timbre does **not** include, mirror or host any AutoEq data. When you search,
   the app downloads AutoEq's index straight from AutoEq's GitHub to your phone
-  (at most once a day), and when you choose a result it downloads that one
-  correction file. Nothing else is sent: no account, no analytics.
+  (a good copy is refreshed at most once a day; after a failed attempt, opening
+  Find retries it, at most once every 5 minutes while the app keeps running),
+  and when you choose a result it
+  downloads that one correction file. Nothing else is sent: no account, no analytics.
 - Every search result and every applied correction names its measurement
   source (and rig, when there is one). Settings > About Timbre lists every
   source.

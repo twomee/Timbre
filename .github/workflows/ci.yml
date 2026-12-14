@@ -84,6 +84,11 @@ jobs:
       AUTOEQ_SEARCH: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The action is pinned, but it clones Theos (and theos/sdks) at their
+      # default branches at run time: that part of the release build is not
+      # pinned (accepted for 1.0). The action has no commit input; to pin,
+      # clone Theos at a commit into $GITHUB_WORKSPACE/theos before this step
+      # (the action skips its clone when that directory exists).
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Objective-C store tests
         run: make objc-test

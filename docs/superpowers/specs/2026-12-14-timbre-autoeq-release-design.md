@@ -1,5 +1,11 @@
 # Timbre plan 4: AutoEq search, new-device prompt, open-source release (design)
 
+> **Superseded in part.** The EQ-tab banner described here was removed during
+> implementation: it duplicated the empty CORRECTION row, which now opens Find
+> with the headphones' name filled in. The new-device notification remains,
+> for USB and Bluetooth outputs only. The shipped behaviour is in
+> `docs/ARCHITECTURE.md` and `docs/STORE.md`.
+
 Date: 2026-12-14. This document builds on the main spec,
 `docs/superpowers/specs/2026-12-12-globaleq-app-design.md` (§5.5, §5.6 Find,
 §5.8), and changes the parts listed below. The owner approved option A on

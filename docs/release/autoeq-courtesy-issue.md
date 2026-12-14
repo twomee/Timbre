@@ -29,8 +29,11 @@ can search AutoEq for a headphone model and apply the correction.
 **How it uses AutoEq.**
 
 - When the user searches, the app downloads `results/INDEX.md` straight from
-  this repository on raw.githubusercontent.com, at most once a day per phone,
-  with a conditional request (ETag), so an unchanged index costs a 304.
+  this repository on raw.githubusercontent.com. A successful copy is
+  refreshed at most once a day per phone, with a conditional request (ETag),
+  so an unchanged index costs a 304. After a failed attempt, opening the search
+  screen retries it, at most once every 5 minutes while the app keeps running
+  (a relaunch can retry at once).
 - When the user taps a result, it downloads that one model's
   `ParametricEQ.txt`. One file per user action, nothing in the background.
 - Nothing else is fetched, and requests carry only the `Timbre/<version>`

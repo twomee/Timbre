@@ -1,0 +1,156 @@
+#include "geq_publish.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <string.h>
+#include <sys/file.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PEAK_POINTS     192
+#define PEAK_FS         48000.0
+#define DROP_BELOW_DB   0.05
+#define LOCK_RETRY_NSEC (10L * 1000000L)
+
+static double clampd(double v, double lo, double hi)
+{
+	/* fmax/fmin return the non-NaN operand, so NaN collapses to a bound. */
+	return fmin(fmax(v, lo), hi);
+}
+
+static int is_droppable(const geq_filter *f)
+{
+	if (f->type != GEQ_FILTER_PEAK && f->type != GEQ_FILTER_LOW_SHELF &&
+	    f->type != GEQ_FILTER_HIGH_SHELF)
+		return 0;
+	return fabs(f->gain_db) < DROP_BELOW_DB;
+}
+
+static int clamped_count(const geq_filter_set *s)
+{
+	if (!s || s->count < 0) return 0;
+	return s->count > GEQ_MAX_FILTERS ? GEQ_MAX_FILTERS : s->count;
+}
+
+/* Appends the kept filters of `src`; returns 0, or -1 if `out` would overflow. */
+static int append_kept(geq_filter_set *out, const geq_filter_set *src)
+{
+	const int n = clamped_count(src);
+	for (int i = 0; i < n; i++) {
+		if (is_droppable(&src->filters[i])) continue;
+		if (out->count >= GEQ_MAX_FILTERS) return -1;
+		out->filters[out->count++] = src->filters[i];
+	}
+	return 0;
+}
+
+geq_merge_status geq_merge_layers(const geq_filter_set *correction, const geq_filter_set *sound,
+                                  geq_filter_set *out)
+{
+	memset(out, 0, sizeof(*out));
+	append_kept(out, correction); /* a correction alone never exceeds the budget */
+
+	const int correction_count = out->count;
+	if (append_kept(out, sound) != 0) {
+		memset(&out->filters[correction_count], 0,
+		       sizeof(geq_filter) * (size_t)(GEQ_MAX_FILTERS - correction_count));
+		out->count = correction_count;
+		return GEQ_MERGE_OVER_BUDGET;
+	}
+	return GEQ_MERGE_OK;
+}
+
+double geq_peak_gain_db(const geq_filter_set *set)
+{
+	if (!set) return 0.0;
+
+	geq_filter_set safe;
+	memset(&safe, 0, sizeof(safe));
+	const int n = clamped_count(set);
+	for (int i = 0; i < n; i++) {
+		geq_filter f = set->filters[i];
+		if ((int)f.type < 0 || (int)f.type >= GEQ_FILTER_TYPE_COUNT) continue;
+		f.freq_hz = clampd(f.freq_hz, 20.0, 20000.0);
+		f.gain_db = clampd(f.gain_db, -24.0, 24.0);
+		f.q = clampd(f.q, 0.1, 10.0);
+		safe.filters[safe.count++] = f;
+	}
+	safe.preamp_db = 0.0;
+
+	const double lo = log(20.0), hi = log(20000.0);
+	double peak = -INFINITY;
+	for (int i = 0; i < PEAK_POINTS; i++) {
+		const double f = exp(lo + (hi - lo) * i / (PEAK_POINTS - 1));
+		const double r = geq_filter_set_response_db(&safe, PEAK_FS, f);
+		if (r > peak) peak = r;
+	}
+	return isfinite(peak) ? peak : 0.0;
+}
+
+double geq_compute_preamp_db(const geq_filter_set *merged, int auto_preamp, double manual_db,
+                             double correction_preamp_db)
+{
+	double preamp;
+	if (auto_preamp)
+		preamp = -fmax(0.0, geq_peak_gain_db(merged));
+	else
+		preamp = correction_preamp_db + clampd(manual_db, -24.0, 6.0);
+	return clampd(preamp, -25.5, 25.5);
+}
+
+void geq_filters_from_bands(const int gains_db[GEQ_NUM_BANDS], geq_filter_set *out)
+{
+	memset(out, 0, sizeof(*out));
+	for (int i = 0; i < GEQ_NUM_BANDS; i++) {
+		geq_filter f = {GEQ_FILTER_PEAK, geq_band_freqs[i], (double)gains_db[i],
+		                GEQ_BAND_Q};
+		out->filters[out->count++] = f;
+	}
+}
+
+geq_wire_status geq_publish_write(const geq_wire_io *io, const geq_config *cfg,
+                                  uint16_t *written_generation)
+{
+	uint64_t header = 0;
+	if (!io->get(io->ctx, GEQ_WIRE_SLOT_HDR, &header)) return GEQ_WIRE_IO_ERROR;
+
+	/* Daemons only look for a generation different from the one they
+	 * applied, so a missing or invalid header simply starts from 0. */
+	geq_config current;
+	uint16_t generation = 0;
+	if (!geq_wire_unpack_header(header, &current, &generation)) generation = 0;
+
+	const uint16_t next = (uint16_t)(generation + 1); /* wraps by design */
+	const geq_wire_status status = geq_wire_write(io, cfg, next);
+	if (status == GEQ_WIRE_OK && written_generation) *written_generation = next;
+	return status;
+}
+
+int geq_publish_lock_timeout(const char *path, int max_tries)
+{
+	if (max_tries < 1) max_tries = 1;
+	const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+	if (fd < 0) return -1;
+	for (int attempt = 0; attempt < max_tries; attempt++) {
+		if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+		if (errno != EWOULDBLOCK && errno != EINTR) break;
+		if (attempt + 1 == max_tries) break; /* no pointless last sleep */
+		const struct timespec ts = {0, LOCK_RETRY_NSEC};
+		nanosleep(&ts, NULL);
+	}
+	close(fd);
+	return -1;
+}
+
+int geq_publish_lock(const char *path)
+{
+	return geq_publish_lock_timeout(path, GEQ_PUBLISH_LOCK_TRIES);
+}
+
+void geq_publish_unlock(int fd)
+{
+	if (fd < 0) return;
+	flock(fd, LOCK_UN);
+	close(fd);
+}

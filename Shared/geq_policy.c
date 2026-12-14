@@ -69,10 +69,16 @@ int geq_should_process_in_frame(geq_role role, geq_target target, int output_sta
 	return geq_frame_processing_ancestor(parent) == NULL;
 }
 
-int geq_process_enabled(const char *process_name, const geq_settings *s)
+int geq_process_enabled(const char *process_name, const geq_config *c)
 {
-	if (!process_name) return 0;
-	if (strcmp(process_name, "audiomxd") == 0) return s->process_audiomxd;
-	if (strcmp(process_name, "mediaserverd") == 0) return s->process_mediaserverd;
+	if (!process_name || !c) return 0;
+	if (strcmp(process_name, "audiomxd") == 0) return c->process_audiomxd;
+	if (strcmp(process_name, "mediaserverd") == 0) return c->process_mediaserverd;
 	return 0;
+}
+
+void geq_config_for_process(const char *process_name, geq_config *c)
+{
+	if (!c) return;
+	c->enabled = c->enabled && geq_process_enabled(process_name, c);
 }

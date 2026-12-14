@@ -1,6 +1,7 @@
 /*
- * Host-side unit tests for everything that does not need iOS: DSP accuracy,
- * the settings wire format, unit-selection policy and the stream registry.
+ * Host-side unit tests for everything that does not need iOS: the peaking
+ * design, presets, unit-selection policy and the stream registry (the filter
+ * chain, crossfade, wire format and publisher math have their own files).
  * Run: make -C tests run
  */
 #include <math.h>
@@ -8,70 +9,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../Shared/geq_config_slot.h"
 #include "../Shared/geq_dsp.h"
 #include "../Shared/geq_policy.h"
+#include "../Shared/geq_publish.h"
 #include "../Shared/geq_settings.h"
 #include "../Shared/geq_stream.h"
+#include "../Shared/geq_wire.h"
+#include "check.h"
 
-static int g_failures = 0;
-static int g_checks = 0;
-
-#define CHECK(cond)                                                                                \
-	do {                                                                                       \
-		g_checks++;                                                                        \
-		if (!(cond)) {                                                                     \
-			g_failures++;                                                              \
-			fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);          \
-		}                                                                                  \
-	} while (0)
-
-#define CHECK_NEAR(a, b, tol)                                                                      \
-	do {                                                                                       \
-		g_checks++;                                                                        \
-		const double _a = (a), _b = (b);                                                   \
-		if (fabs(_a - _b) > (tol)) {                                                       \
-			g_failures++;                                                              \
-			fprintf(stderr, "  FAIL %s:%d: %s = %f, expected %f (+-%g)\n", __FILE__,   \
-			        __LINE__, #a, _a, _b, (double)(tol));                              \
-		}                                                                                  \
-	} while (0)
-
-#define RUN(fn)                                                                                    \
-	do {                                                                                       \
-		fprintf(stderr, "- %s\n", #fn);                                                    \
-		fn();                                                                              \
-	} while (0)
+int g_failures = 0;
+int g_checks = 0;
 
 static geq_registry g_reg; /* large; keep off the stack */
+static geq_config_slot g_slot;
 
-static double to_db(double m)
+/* Publishes `c` as the daemon would: a fresh slot holding one generation. */
+static const geq_config_slot *publish(const geq_config *c)
 {
-	return 20.0 * log10(m);
+	geq_config_slot_init(&g_slot);
+	geq_config_slot_store(&g_slot, c);
+	return &g_slot;
 }
 
-static geq_params flat_params(void)
+/* A config whose whole effect is a preamp of `db` (no filters). */
+static geq_config preamp_config(double db)
 {
-	geq_params p;
-	memset(&p, 0, sizeof(p));
-	p.enabled = 1;
-	return p;
+	geq_config c;
+	geq_config_default(&c);
+	c.eq.preamp_db = db;
+	return c;
 }
 
-/* Measures the steady-state gain of a sine through channel 0 of `eq`. */
-static double measure_gain_db(geq_eq *eq, double freq, double fs)
+/* Runs the stream through the crossfade on silence so the next render sees
+ * the settled filters. Zeros in, zeros out: filter history stays zero. */
+static void finish_fade(geq_stream *s, const geq_config_slot *slot)
 {
-	enum { N = 48000 };
-	static float buf[N];
-	for (int i = 0; i < N; i++)
-		buf[i] = (float)(0.25 * sin(2.0 * M_PI * freq * i / fs));
-	geq_eq_reset(eq);
-	geq_eq_process_f32(eq, buf, N, 1, 0);
-
-	/* Skip the first half to let the filters settle. */
-	double peak = 0.0;
-	for (int i = N / 2; i < N; i++)
-		if (fabs(buf[i]) > peak) peak = fabs(buf[i]);
-	return to_db(peak / 0.25);
+	static int32_t scratch[4096]; /* enough bytes for 2048 frames of any kind */
+	memset(scratch, 0, sizeof scratch);
+	geq_audio_buffer ab = {1, sizeof scratch, scratch};
+	geq_stream_render(s, slot, &ab, 1, 2048);
 }
 
 /* ---------------------------------------------------------------- DSP */
@@ -88,253 +65,15 @@ static void test_peaking_hits_gain_at_center(void)
 	}
 }
 
-static void test_flat_is_inactive_and_bit_exact(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.auto_preamp = 1;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 0);
-
-	float buf[64];
-	for (int i = 0; i < 64; i++)
-		buf[i] = (float)i / 64.0f;
-	float copy[64];
-	memcpy(copy, buf, sizeof(buf));
-	geq_eq_process_f32(&eq, buf, 64, 1, 0);
-	CHECK(memcmp(buf, copy, sizeof(buf)) == 0);
-}
-
-static void test_disabled_is_bypass(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.enabled = 0;
-	p.gains_db[5] = 12;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 0);
-}
-
-static void test_band_boost_measured_by_signal(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 6; /* 1 kHz */
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 1);
-	CHECK_NEAR(measure_gain_db(&eq, 1000.0, 48000.0), 6.0, 0.15);
-	CHECK_NEAR(measure_gain_db(&eq, 100.0, 48000.0), 0.0, 0.3);
-}
-
-static void test_low_band_precision_at_44k1(void)
-{
-	/* 32 Hz is the numerically hardest band; double precision keeps it exact. */
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[0] = -9;
-	geq_eq_configure(&eq, &p, 44100.0);
-	CHECK_NEAR(to_db(geq_eq_magnitude(&eq, 32.0)), -9.0, 0.05);
-	CHECK_NEAR(measure_gain_db(&eq, 32.0, 44100.0), -9.0, 0.3);
-}
-
-static void test_auto_preamp_prevents_boost_above_0db(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.auto_preamp = 1;
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		p.gains_db[b] = 8;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	double peak = 0.0;
-	for (double f = 20.0; f < 20000.0; f *= 1.02) {
-		const double m = to_db(geq_eq_magnitude(&eq, f));
-		if (m > peak) peak = m;
-	}
-	CHECK(peak <= 0.1);
-	CHECK(peak > -1.0); /* and it does not over-attenuate */
-}
-
-static void test_manual_preamp_only(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK(eq.active == 1);
-	CHECK_NEAR(to_db(eq.output_gain), -6.0, 1e-9);
-}
-
-static void test_band_above_nyquist_guard_skipped(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[9] = 6; /* 16 kHz at 22.05 kHz: 16k > 0.45 * 22050 */
-	geq_eq_configure(&eq, &p, 22050.0);
-	CHECK(eq.band_active[9] == 0);
-	CHECK(eq.active == 0);
-}
-
-static void test_gain_clamped(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 40;
-	geq_eq_configure(&eq, &p, 48000.0);
-	CHECK_NEAR(to_db(geq_eq_magnitude(&eq, 1000.0)), 12.0, 0.01);
-}
-
-static void test_s16_saturates_instead_of_wrapping(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = 12;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	int16_t buf[4] = {30000, -30000, 100, -100};
-	geq_eq_process_s16(&eq, buf, 4, 1, 0);
-	CHECK(buf[0] == INT16_MAX);
-	CHECK(buf[1] == INT16_MIN);
-	CHECK(buf[2] > 390 && buf[2] < 410); /* +12 dB ~= x3.98 */
-	CHECK(buf[3] < -390 && buf[3] > -410);
-}
-
-static void test_s32_roundtrip_gain(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	int32_t buf[2] = {1 << 24, -(1 << 24)};
-	geq_eq_process_s32(&eq, buf, 2, 1, 0);
-	CHECK_NEAR((double)buf[0] / (1 << 24), pow(10.0, -6.0 / 20.0), 1e-6);
-	CHECK_NEAR((double)buf[1] / (1 << 24), -pow(10.0, -6.0 / 20.0), 1e-6);
-}
-
-static void test_interleaved_channels_independent(void)
-{
-	/* Left gets a 1 kHz tone, right is silent: right must stay silent. */
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.gains_db[5] = 6;
-	geq_eq_configure(&eq, &p, 48000.0);
-
-	enum { N = 512 };
-	float buf[N * 2];
-	for (int i = 0; i < N; i++) {
-		buf[2 * i] = (float)sin(2.0 * M_PI * 1000.0 * i / 48000.0);
-		buf[2 * i + 1] = 0.0f;
-	}
-	geq_eq_process_f32(&eq, buf, N, 2, 0);
-	geq_eq_process_f32(&eq, buf + 1, N, 2, 1);
-
-	int right_silent = 1;
-	for (int i = 0; i < N; i++)
-		if (buf[2 * i + 1] != 0.0f) right_silent = 0;
-	CHECK(right_silent);
-}
-
-static void test_reconfigure_keeps_state_finite(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	enum { N = 256 };
-	float buf[N];
-	for (int round = 0; round < 50; round++) {
-		for (int b = 0; b < GEQ_NUM_BANDS; b++)
-			p.gains_db[b] = ((round + b) % 25) - 12;
-		geq_eq_configure(&eq, &p, round % 2 ? 44100.0 : 48000.0);
-		for (int i = 0; i < N; i++)
-			buf[i] = (float)sin(i * 0.1);
-		geq_eq_process_f32(&eq, buf, N, 1, 0);
-	}
-	int finite = 1;
-	for (int i = 0; i < N; i++)
-		if (!isfinite(buf[i])) finite = 0;
-	CHECK(finite);
-}
-
-static void test_out_of_range_channel_ignored(void)
-{
-	geq_eq eq;
-	memset(&eq, 0, sizeof(eq));
-	geq_params p = flat_params();
-	p.preamp_db = -6;
-	geq_eq_configure(&eq, &p, 48000.0);
-	float v = 1.0f;
-	geq_eq_process_f32(&eq, &v, 1, 1, GEQ_MAX_CHANNELS);
-	CHECK(v == 1.0f);
-}
-
-/* ---------------------------------------------------------------- settings */
-
-static void test_settings_roundtrip(void)
-{
-	geq_settings in, out;
-	geq_settings_default(&in);
-	in.eq.enabled = 1;
-	in.eq.auto_preamp = 0;
-	in.eq.preamp_db = -7;
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		in.eq.gains_db[b] = b * 2 - 9;
-	in.target = GEQ_TARGET_MIXER;
-	in.process_audiomxd = 1;
-	in.process_mediaserverd = 0;
-	in.verbose = 1;
-
-	CHECK(geq_settings_unpack(geq_settings_pack(&in), &out) == 1);
-	CHECK(memcmp(&in, &out, sizeof(in)) == 0);
-}
-
-static void test_settings_extremes_and_clamping(void)
-{
-	geq_settings in, out;
-	geq_settings_default(&in);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		in.eq.gains_db[b] = b % 2 ? 99 : -99;
-	in.eq.preamp_db = -12;
-	geq_settings_unpack(geq_settings_pack(&in), &out);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		CHECK(out.eq.gains_db[b] == (b % 2 ? GEQ_GAIN_MAX_DB : GEQ_GAIN_MIN_DB));
-	CHECK(out.eq.preamp_db == -12);
-}
-
-static void test_settings_zero_word_is_invalid(void)
-{
-	geq_settings s;
-	CHECK(geq_settings_unpack(0, &s) == 0);
-	CHECK(s.eq.enabled == 1); /* defaults */
-	CHECK(s.eq.gains_db[0] == 0);
-}
-
-static void test_flat_default_packs_nonzero(void)
-{
-	/* A valid flat config must never encode to 0 (which means "no data"). */
-	geq_settings s;
-	geq_settings_default(&s);
-	CHECK(geq_settings_pack(&s) != 0);
-}
-
 static void test_presets_are_in_range(void)
 {
 	CHECK(geq_preset_count > 0);
 	CHECK(strcmp(geq_presets[0].name, "Flat") == 0);
 	for (int i = 0; i < geq_preset_count; i++)
 		for (int b = 0; b < GEQ_NUM_BANDS; b++) {
-			CHECK(geq_presets[i].gains_db[b] >= GEQ_GAIN_MIN_DB);
-			CHECK(geq_presets[i].gains_db[b] <= GEQ_GAIN_MAX_DB);
+			/* The Settings pane's band sliders span -12..+12 dB. */
+			CHECK(geq_presets[i].gains_db[b] >= -12);
+			CHECK(geq_presets[i].gains_db[b] <= 12);
 		}
 }
 
@@ -401,42 +140,8 @@ static const geq_preset *find_preset(const char *name)
 	return NULL;
 }
 
-static void check_word_is_preset(uint64_t word, const char *preset_name)
-{
-	const geq_preset *p = find_preset(preset_name);
-	CHECK(p != NULL);
-	if (!p) return;
-
-	geq_settings s;
-	CHECK(geq_settings_unpack(word, &s) == 1);
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		CHECK(s.eq.gains_db[b] == p->gains_db[b]);
-	/* Flags as logged: "enabled=1 target=0", both daemons, verbose, auto preamp. */
-	CHECK(s.eq.enabled == 1);
-	CHECK(s.target == GEQ_TARGET_AUTO);
-	CHECK(s.process_audiomxd == 1);
-	CHECK(s.process_mediaserverd == 1);
-	CHECK(s.verbose == 1);
-	CHECK(s.eq.auto_preamp == 1);
-}
-
-static void test_device_settings_words_decode(void)
-{
-	check_word_is_preset(0xde261084210952b6ULL, "Bass Boost");
-	check_word_is_preset(0xde2693945ef8ce95ULL, "Rock");
-
-	/* Clearing bit 57 / 58 turned off exactly one daemon in the log. */
-	geq_settings s;
-	CHECK(geq_settings_unpack(0xdc2693945ef8ce95ULL, &s) == 1);
-	CHECK(geq_process_enabled("audiomxd", &s) == 0);
-	CHECK(geq_process_enabled("mediaserverd", &s) == 1);
-	CHECK(geq_settings_unpack(0xda2693945ef8ce95ULL, &s) == 1);
-	CHECK(geq_process_enabled("audiomxd", &s) == 1);
-	CHECK(geq_process_enabled("mediaserverd", &s) == 0);
-}
-
 /* RMS gain in dB of a sine through one planar channel, after settling. */
-static double planar_gain_db(geq_stream *s, uint64_t word, double freq, double fs)
+static double planar_gain_db(geq_stream *s, const geq_config_slot *slot, double freq, double fs)
 {
 	enum { N = 8192, SETTLE = 4096 };
 	static float left[N], right[N];
@@ -445,7 +150,7 @@ static double planar_gain_db(geq_stream *s, uint64_t word, double freq, double f
 		right[i] = 0.0f;
 	}
 	geq_audio_buffer planar[2] = {{1, sizeof(left), left}, {1, sizeof(right), right}};
-	geq_stream_render(s, word, planar, 2, N);
+	geq_stream_render(s, slot, planar, 2, N);
 
 	double in = 0, out = 0;
 	for (int i = SETTLE; i < N; i++) {
@@ -481,15 +186,13 @@ static void test_ios17_1_1_audiomxd_layout(void)
 	 * preset confirmed audibly on the device, must lift 10 kHz and leave
 	 * 100 Hz alone, at 44.1 kHz on planar buffers. */
 	geq_registry_init(&g_reg);
-	geq_settings settings;
-	geq_settings_default(&settings);
+	geq_config cfg;
+	geq_config_default(&cfg);
 	const geq_preset *treble = find_preset("Treble Boost");
 	CHECK(treble != NULL);
 	if (!treble) return;
-	memcpy(settings.eq.gains_db, treble->gains_db, sizeof(settings.eq.gains_db));
-	settings.eq.auto_preamp = 0;
-	settings.eq.preamp_db = 0;
-	const uint64_t word = geq_settings_pack(&settings);
+	geq_filters_from_bands(treble->gains_db, &cfg.eq); /* preamp 0 dB */
+	const geq_config_slot *slot = publish(&cfg);
 
 	const uintptr_t units[2] = {0xd92616a80, 0xd930dcf00};
 	for (int u = 0; u < 2; u++) {
@@ -497,9 +200,9 @@ static void test_ios17_1_1_audiomxd_layout(void)
 		CHECK(s != NULL);
 		if (!s) return;
 		geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 44100.0);
-		CHECK(planar_gain_db(s, word, 10000.0, 44100.0) > 3.0);
+		CHECK(planar_gain_db(s, slot, 10000.0, 44100.0) > 3.0);
 		geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 44100.0); /* reset history */
-		CHECK(fabs(planar_gain_db(s, word, 100.0, 44100.0)) < 1.0);
+		CHECK(fabs(planar_gain_db(s, slot, 100.0, 44100.0)) < 1.0);
 	}
 	CHECK(geq_registry_count(&g_reg) == 2);
 }
@@ -577,13 +280,13 @@ static double chained_gain_db(geq_target target)
 	for (int i = 0; i < N; i++)
 		buf[i] = (float)(0.1 * sin(2.0 * M_PI * f * i / fs));
 
-	geq_settings settings;
-	geq_settings_default(&settings);
-	settings.eq.gains_db[5] = 6; /* 1 kHz band */
-	settings.eq.auto_preamp = 0;
-	settings.eq.preamp_db = 0;
-	settings.target = target;
-	const uint64_t word = geq_settings_pack(&settings);
+	int gains[GEQ_NUM_BANDS] = {0};
+	gains[5] = 6; /* 1 kHz band */
+	geq_config cfg;
+	geq_config_default(&cfg);
+	geq_filters_from_bands(gains, &cfg.eq); /* preamp 0 dB */
+	cfg.target = target;
+	const geq_config_slot *slot = publish(&cfg);
 
 	geq_registry_init(&g_reg);
 	geq_stream *outer_s = geq_registry_acquire(&g_reg, 0xA, 0, 1);
@@ -597,8 +300,8 @@ static double chained_gain_db(geq_target target)
 	const geq_render_frame outer = {
 	        NULL, 0xA, geq_should_process_in_frame(GEQ_ROLE_MIXER, target, 0, NULL)};
 	if (geq_should_process_in_frame(GEQ_ROLE_MIXER, target, 0, &outer))
-		geq_stream_render(inner_s, word, &ab, 1, N);
-	if (outer.processes) geq_stream_render(outer_s, word, &ab, 1, N);
+		geq_stream_render(inner_s, slot, &ab, 1, N);
+	if (outer.processes) geq_stream_render(outer_s, slot, &ab, 1, N);
 
 	double in = 0, out = 0;
 	for (int i = SETTLE; i < N; i++) {
@@ -631,8 +334,8 @@ static void test_chained_mixers_equalized_once_in_auto(void)
 
 static void test_process_selection(void)
 {
-	geq_settings s;
-	geq_settings_default(&s);
+	geq_config s;
+	geq_config_default(&s);
 	s.process_mediaserverd = 0;
 	CHECK(geq_process_enabled("audiomxd", &s) == 1);
 	CHECK(geq_process_enabled("mediaserverd", &s) == 0);
@@ -640,7 +343,46 @@ static void test_process_selection(void)
 	CHECK(geq_process_enabled(NULL, &s) == 0);
 }
 
+static void test_config_for_process_folds_selection(void)
+{
+	geq_config c;
+	geq_config_default(&c);
+	c.process_mediaserverd = 0;
+
+	geq_config a = c, m = c, sb = c, nul = c;
+	geq_config_for_process("audiomxd", &a);
+	geq_config_for_process("mediaserverd", &m);
+	geq_config_for_process("SpringBoard", &sb);
+	geq_config_for_process(NULL, &nul);
+	CHECK(a.enabled == 1);
+	CHECK(m.enabled == 0);
+	CHECK(sb.enabled == 0);
+	CHECK(nul.enabled == 0);
+	/* Only `enabled` changes: filters, flags and target are kept. */
+	CHECK(m.process_audiomxd == 1 && m.process_mediaserverd == 0);
+	CHECK(m.target == c.target && m.eq.count == c.eq.count);
+
+	c.enabled = 0; /* master off wins over a selected daemon */
+	geq_config_for_process("audiomxd", &c);
+	CHECK(c.enabled == 0);
+}
+
 /* ---------------------------------------------------------------- registry */
+
+/* The daemon relies on this: a zero-initialized static registry is a valid
+ * empty registry, so it never calls geq_registry_init (whose memset would
+ * make all ~600 KB resident at load). */
+static void test_registry_static_zero_needs_no_init(void)
+{
+	static geq_registry fresh; /* never initialized */
+	CHECK(geq_registry_count(&fresh) == 0);
+	geq_stream *s = geq_registry_acquire(&fresh, 0xb000, 0, 1);
+	CHECK(s == &fresh.streams[0]);
+	CHECK(geq_registry_count(&fresh) == 1);
+	CHECK(atomic_load(&s->needs_describe) == 1);
+	CHECK(s->applied_generation == 0);
+	CHECK(geq_xfade_needs_processing(&s->xf) == 0);
+}
 
 static void test_registry_acquire_and_reuse(void)
 {
@@ -690,28 +432,27 @@ static void test_registry_full_then_recycles_stale(void)
 static void test_render_planar_and_interleaved(void)
 {
 	geq_registry_init(&g_reg);
-	geq_settings settings;
-	geq_settings_default(&settings);
-	settings.eq.auto_preamp = 0;
-	settings.eq.preamp_db = -6;
-	const uint64_t word = geq_settings_pack(&settings);
+	const geq_config cfg = preamp_config(-6.0);
+	const geq_config_slot *slot = publish(&cfg);
 	const double g = pow(10.0, -6.0 / 20.0);
 
 	/* Planar stereo: two buffers, one channel each. */
 	geq_stream *s = geq_registry_acquire(&g_reg, 0x3000, 0, 1);
 	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
 	float left[4] = {1, 1, 1, 1}, right[4] = {0.5f, 0.5f, 0.5f, 0.5f};
 	geq_audio_buffer planar[2] = {{1, sizeof(left), left}, {1, sizeof(right), right}};
-	CHECK(geq_stream_render(s, word, planar, 2, 4) == 1);
+	CHECK(geq_stream_render(s, slot, planar, 2, 4) == 1);
 	CHECK_NEAR(left[3], g, 1e-6);
 	CHECK_NEAR(right[3], 0.5 * g, 1e-6);
 
 	/* Interleaved stereo int16 in a second stream. */
 	geq_stream *t = geq_registry_acquire(&g_reg, 0x4000, 0, 1);
 	geq_stream_describe(t, GEQ_ROLE_OUTPUT, GEQ_KIND_S16, 48000.0);
+	finish_fade(t, slot);
 	int16_t inter[8] = {10000, -10000, 10000, -10000, 10000, -10000, 10000, -10000};
 	geq_audio_buffer one = {2, sizeof(inter), inter};
-	CHECK(geq_stream_render(t, word, &one, 1, 4) == 1);
+	CHECK(geq_stream_render(t, slot, &one, 1, 4) == 1);
 	CHECK(abs(inter[6] - (int)lrint(10000 * g)) <= 1);
 	CHECK(abs(inter[7] + (int)lrint(10000 * g)) <= 1);
 }
@@ -720,83 +461,220 @@ static void test_render_respects_byte_size(void)
 {
 	/* inNumberFrames larger than the buffer must not overrun it. */
 	geq_registry_init(&g_reg);
-	geq_settings settings;
-	geq_settings_default(&settings);
-	settings.eq.auto_preamp = 0;
-	settings.eq.preamp_db = -6;
+	const geq_config cfg = preamp_config(-6.0);
+	const geq_config_slot *slot = publish(&cfg);
 	geq_stream *s = geq_registry_acquire(&g_reg, 0x5000, 0, 1);
 	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
 
 	float data[6] = {1, 1, 1, 1, 7, 7}; /* only first 4 belong to the buffer */
 	geq_audio_buffer buf = {1, 4 * sizeof(float), data};
-	geq_stream_render(s, geq_settings_pack(&settings), &buf, 1, 1024);
+	geq_stream_render(s, slot, &buf, 1, 1024);
 	CHECK(data[4] == 7.0f && data[5] == 7.0f);
 }
 
 static void test_render_noop_cases(void)
 {
 	geq_registry_init(&g_reg);
-	geq_settings settings;
-	geq_settings_default(&settings); /* flat */
+	geq_config cfg;
+	geq_config_default(&cfg); /* flat */
+	const geq_config_slot *slot = publish(&cfg);
 	geq_stream *s = geq_registry_acquire(&g_reg, 0x6000, 0, 1);
 	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
 	float data[4] = {1, 2, 3, 4};
 	geq_audio_buffer buf = {1, sizeof(data), data};
 
-	CHECK(geq_stream_render(s, geq_settings_pack(&settings), &buf, 1, 4) == 0);
+	CHECK(geq_stream_render(s, slot, &buf, 1, 4) == 0);
 	CHECK(data[3] == 4.0f);
-	CHECK(geq_stream_render(s, geq_settings_pack(&settings), NULL, 0, 4) == 0);
+	CHECK(geq_stream_render(s, slot, NULL, 0, 4) == 0);
 
 	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_UNSUPPORTED, 48000.0);
-	settings.eq.preamp_db = -6;
-	CHECK(geq_stream_render(s, geq_settings_pack(&settings), &buf, 1, 4) == 0);
+	cfg.eq.preamp_db = -6;
+	geq_config_slot_store(&g_slot, &cfg);
+	CHECK(geq_stream_render(s, slot, &buf, 1, 4) == 0);
 }
 
 static void test_render_too_many_channels(void)
 {
 	geq_registry_init(&g_reg);
-	geq_settings settings;
-	geq_settings_default(&settings);
-	settings.eq.auto_preamp = 0;
-	settings.eq.preamp_db = -6;
+	const geq_config cfg = preamp_config(-6.0);
+	const geq_config_slot *slot = publish(&cfg);
 	geq_stream *s = geq_registry_acquire(&g_reg, 0x7000, 0, 1);
 	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
 
 	enum { CH = GEQ_MAX_CHANNELS + 2 };
 	float data[CH];
 	for (int i = 0; i < CH; i++)
 		data[i] = 1.0f;
 	geq_audio_buffer buf = {CH, sizeof(data), data};
-	CHECK(geq_stream_render(s, geq_settings_pack(&settings), &buf, 1, 1) == 1);
+	CHECK(geq_stream_render(s, slot, &buf, 1, 1) == 1);
 	CHECK(data[0] < 1.0f);
 	CHECK(data[CH - 1] == 1.0f); /* beyond 7.1 passes through */
+}
+
+/* ---------------------------------------------------------------- NaN recovery */
+
+static geq_config peak_config(double gain_db)
+{
+	geq_config c;
+	geq_config_default(&c);
+	c.eq.count = 1;
+	c.eq.filters[0] = (geq_filter){GEQ_FILTER_PEAK, 1000.0, gain_db, 1.0};
+	return c;
+}
+
+/* Renders `frames` of a quiet 440 Hz tone through a planar stereo stream,
+ * in 512-frame blocks. Returns 1 if every output sample was finite. */
+static int render_tone(geq_stream *s, const geq_config_slot *slot, int frames)
+{
+	enum { BLK = 512 };
+	static float l[BLK], r[BLK];
+	static int pos;
+	int finite = 1;
+	for (int done = 0; done < frames; done += BLK) {
+		for (int i = 0; i < BLK; i++, pos++)
+			l[i] = r[i] = (float)(0.1 * sin(2.0 * M_PI * 440.0 * pos / 48000.0));
+		geq_audio_buffer planar[2] = {{1, sizeof l, l}, {1, sizeof r, r}};
+		geq_stream_render(s, slot, planar, 2, BLK);
+		for (int i = 0; i < BLK; i++)
+			if (!isfinite(l[i]) || !isfinite(r[i])) finite = 0;
+	}
+	return finite;
+}
+
+/* One block with a NaN sample on the left channel. Returns 1 if the whole
+ * block came out finite. */
+static int render_nan_block(geq_stream *s, const geq_config_slot *slot)
+{
+	float l[256], r[256];
+	for (int i = 0; i < 256; i++)
+		l[i] = r[i] = 0.1f;
+	l[17] = NAN;
+	geq_audio_buffer planar[2] = {{1, sizeof l, l}, {1, sizeof r, r}};
+	CHECK(geq_stream_render(s, slot, planar, 2, 256) == 1);
+	for (int i = 0; i < 256; i++)
+		if (!isfinite(l[i]) || !isfinite(r[i])) return 0;
+	return 1;
+}
+
+static void test_render_recovers_from_nan(void)
+{
+	geq_registry_init(&g_reg);
+	const geq_config cfg = peak_config(6.0);
+	const geq_config_slot *slot = publish(&cfg);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0x8000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), 6.0, 0.1);
+
+	/* The poisoned block is muted, and the very next block is finite. */
+	CHECK(render_nan_block(s, slot));
+	CHECK(render_tone(s, slot, 512));
+
+	/* The EQ fades back in from identity: full gain once settled. */
+	CHECK(render_tone(s, slot, 48000));
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), 6.0, 0.1);
+}
+
+static void test_render_nan_then_reconfigure_is_finite(void)
+{
+	geq_registry_init(&g_reg);
+	geq_config cfg = peak_config(6.0);
+	const geq_config_slot *slot = publish(&cfg);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0x9000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+	finish_fade(s, slot);
+
+	render_nan_block(s, slot);
+	cfg = peak_config(-4.0);
+	geq_config_slot_store(&g_slot, &cfg);
+	CHECK(render_tone(s, slot, 48000));
+	CHECK_NEAR(planar_gain_db(s, slot, 1000.0, 48000.0), -4.0, 0.1);
+}
+
+/* ---------------------------------------------------------------- daemon selection */
+
+enum { SEL_N = 48000, SEL_BLK = 256 };
+static float g_sel[SEL_N];
+static int g_sel_pos;
+
+/* Renders frames [at, at + n) of a 1 kHz tone through a mono stream. */
+static void sel_run(geq_stream *s, const geq_config_slot *slot, int at, int n)
+{
+	for (int done = 0; done < n; done += SEL_BLK) {
+		float *p = g_sel + at + done;
+		for (int i = 0; i < SEL_BLK; i++, g_sel_pos++)
+			p[i] = (float)(0.5 * sin(2.0 * M_PI * 1000.0 * g_sel_pos / 48000.0));
+		geq_audio_buffer ab = {1, SEL_BLK * sizeof(float), p};
+		geq_stream_render(s, slot, &ab, 1, SEL_BLK);
+	}
+}
+
+static double sel_max_step(int from, int to)
+{
+	double m = 0.0;
+	for (int i = from + 1; i < to; i++) {
+		const double d = fabs((double)g_sel[i] - (double)g_sel[i - 1]);
+		if (d > m) m = d;
+	}
+	return m;
+}
+
+/* Deselecting this daemon in settings fades the EQ out (to bit-exact bypass)
+ * instead of cutting it, and reselecting fades it back in, as the daemon now
+ * stores the selection folded into `enabled` (geq_config_for_process). */
+static void test_render_daemon_selection_fades(void)
+{
+	geq_registry_init(&g_reg);
+	g_sel_pos = 0;
+	geq_config on = peak_config(9.0);
+	geq_config_for_process("audiomxd", &on);
+	const geq_config_slot *slot = publish(&on);
+	geq_stream *s = geq_registry_acquire(&g_reg, 0xa000, 0, 1);
+	geq_stream_describe(s, GEQ_ROLE_MIXER, GEQ_KIND_F32, 48000.0);
+
+	sel_run(s, slot, 0, 9984); /* fade in + settle */
+	const double steady_eq = sel_max_step(4992, 9984);
+
+	geq_config off = peak_config(9.0);
+	off.process_audiomxd = 0;
+	geq_config_for_process("audiomxd", &off);
+	CHECK(off.enabled == 0);
+	geq_config_slot_store(&g_slot, &off);
+	sel_run(s, slot, 9984, 1536); /* the fade out (960 frames) */
+	const double fade_out = sel_max_step(9984 - 1, 9984 + 1536);
+
+	/* After the fade the stream is bit-exact: no processing at all. */
+	float in[SEL_BLK], buf[SEL_BLK];
+	for (int i = 0; i < SEL_BLK; i++)
+		in[i] = buf[i] = (float)(0.5 * sin(0.37 * i));
+	geq_audio_buffer ab = {1, sizeof buf, buf};
+	CHECK(geq_stream_render(s, slot, &ab, 1, SEL_BLK) == 0);
+	CHECK(memcmp(in, buf, sizeof in) == 0);
+
+	sel_run(s, slot, 11520, 9984);
+	const double steady_flat = sel_max_step(11520 + 4992, 11520 + 9984);
+
+	geq_config_slot_store(&g_slot, &on); /* reselected */
+	sel_run(s, slot, 21504, 1536);
+	const double fade_in = sel_max_step(21504 - 1, 21504 + 1536);
+	sel_run(s, slot, 23040, 9984);
+
+	const double lim = 1.25 * fmax(steady_eq, steady_flat); /* as test_xfade */
+	CHECK(fade_out <= lim);
+	CHECK(fade_in <= lim);
+	CHECK(geq_xfade_needs_processing(&s->xf) == 1);
 }
 
 int main(void)
 {
 	RUN(test_peaking_hits_gain_at_center);
-	RUN(test_flat_is_inactive_and_bit_exact);
-	RUN(test_disabled_is_bypass);
-	RUN(test_band_boost_measured_by_signal);
-	RUN(test_low_band_precision_at_44k1);
-	RUN(test_auto_preamp_prevents_boost_above_0db);
-	RUN(test_manual_preamp_only);
-	RUN(test_band_above_nyquist_guard_skipped);
-	RUN(test_gain_clamped);
-	RUN(test_s16_saturates_instead_of_wrapping);
-	RUN(test_s32_roundtrip_gain);
-	RUN(test_interleaved_channels_independent);
-	RUN(test_reconfigure_keeps_state_finite);
-	RUN(test_out_of_range_channel_ignored);
-	RUN(test_settings_roundtrip);
-	RUN(test_settings_extremes_and_clamping);
-	RUN(test_settings_zero_word_is_invalid);
-	RUN(test_flat_default_packs_nonzero);
 	RUN(test_presets_are_in_range);
 	RUN(test_classify_units);
 	RUN(test_sample_kinds);
 	RUN(test_should_process_matrix);
 	RUN(test_process_selection);
+	RUN(test_config_for_process_folds_selection);
 	RUN(test_nesting_top_level_matches_plain_policy);
 	RUN(test_nesting_auto_skips_inside_processing_render);
 	RUN(test_nesting_diagnostic_targets_stay_raw);
@@ -805,8 +683,8 @@ int main(void)
 	RUN(test_nesting_walk_is_bounded);
 	RUN(test_chained_mixers_equalized_once_in_auto);
 	RUN(test_describe_rearms_nesting_report);
-	RUN(test_device_settings_words_decode);
 	RUN(test_ios17_1_1_audiomxd_layout);
+	RUN(test_registry_static_zero_needs_no_init);
 	RUN(test_registry_acquire_and_reuse);
 	RUN(test_registry_invalidate_and_forget);
 	RUN(test_registry_full_then_recycles_stale);
@@ -814,6 +692,17 @@ int main(void)
 	RUN(test_render_respects_byte_size);
 	RUN(test_render_noop_cases);
 	RUN(test_render_too_many_channels);
+	RUN(test_render_recovers_from_nan);
+	RUN(test_render_nan_then_reconfigure_is_finite);
+	RUN(test_render_daemon_selection_fades);
+
+	RUN(run_filter_tests);
+	RUN(run_chain_tests);
+	RUN(run_xfade_tests);
+	RUN(run_wire_tests);
+	RUN(run_publish_tests);
+	RUN(run_config_slot_tests);
+	RUN(run_status_tests);
 
 	fprintf(stderr, "\n%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

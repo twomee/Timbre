@@ -9,7 +9,7 @@ Run: python3 scripts/gen_root_plist.py
 import plistlib
 from pathlib import Path
 
-DOMAIN = "com.globaleq.prefs"
+DOMAIN = "com.timbreeq.prefs"
 BANDS = [
     "32 Hz",
     "64 Hz",
@@ -23,6 +23,8 @@ BANDS = [
     "16 kHz",
 ]
 GAIN_MIN, GAIN_MAX = -12, 12
+# Manual preamp range; geq_compute_preamp_db clamps to the same -24..+6 dB.
+PREAMP_MIN, PREAMP_MAX = -24, 6
 
 
 def group(label="", footer=None):
@@ -42,17 +44,17 @@ def switch(key, label, default):
     }
 
 
-def slider(key, default=0):
+def slider(key, default=0, lo=GAIN_MIN, hi=GAIN_MAX):
     return {
         "cell": "PSSliderCell",
         "key": key,
         "default": default,
         "defaults": DOMAIN,
-        "min": GAIN_MIN,
-        "max": GAIN_MAX,
+        "min": lo,
+        "max": hi,
         "showValue": True,
         "isSegmented": True,
-        "segmentCount": GAIN_MAX - GAIN_MIN,
+        "segmentCount": hi - lo,
     }
 
 
@@ -66,7 +68,7 @@ items = [
     ),
     switch("autoPreamp", "Auto Preamp", True),
     group("Preamp (dB)"),
-    slider("preamp"),
+    slider("preamp", lo=PREAMP_MIN, hi=PREAMP_MAX),
     group("Presets"),
     {"cell": "PSButtonCell", "label": "Choose Preset…", "action": "showPresets:"},
 ]
@@ -81,7 +83,7 @@ items += [
         "mixers feed each other. Mixer and All process every candidate and "
         "are for diagnosis; if Mixer sounds stronger than Auto, the mixers "
         "are chained. Verbose logging writes unit diagnostics to the system "
-        "log (filter by 'GlobalEQ').",
+        "log (filter by 'Timbre').",
     ),
     {
         "cell": "PSSegmentCell",
@@ -96,7 +98,7 @@ items += [
     switch("verbose", "Verbose Logging", False),
 ]
 
-root = {"title": "GlobalEQ", "items": items}
+root = {"title": "Timbre", "items": items}
 out = Path(__file__).resolve().parent.parent / "Prefs" / "Resources" / "Root.plist"
 with out.open("wb") as f:
     plistlib.dump(root, f, sort_keys=True)

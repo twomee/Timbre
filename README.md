@@ -1,9 +1,9 @@
-# GlobalEQ
+# Timbre
 
 System-wide 10-band equalizer for rootless jailbreaks (Dopamine on iOS 15–17,
 built for and targeting iPhone 15 Pro / iOS 17.1.1).
 Affects every app because it filters audio inside the system audio server
-(`audiomxd` / `mediaserverd`). Configure it in **Settings → GlobalEQ**; changes apply live.
+(`audiomxd` / `mediaserverd`). Configure it in **Settings → Timbre**; changes apply live.
 
 * 10 bands: 32 Hz … 16 kHz, ±12 dB, 1 dB steps
 * Auto preamp (prevents clipping when boosting), manual preamp
@@ -15,7 +15,7 @@ Design and rationale: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 ## Getting the .deb
 
-Use the build from CI (`ci` workflow → artifact `GlobalEQ-rootless`). It is
+Use the build from CI (`ci` workflow → artifact `Timbre-rootless`). It is
 built on macOS because the daemons are arm64e and only Apple clang emits the
 arm64e ABI that iOS loads. **Do not install a package built on Linux**: its
 arm64e slice is rejected and the tweak silently never loads
@@ -25,23 +25,23 @@ Building on a Mac with [Theos](https://theos.dev):
 
 ```bash
 make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
-python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
+python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib
 ```
 
 ## Install
 
 1. Copy the `.deb` to the phone and open it with Sileo (or `dpkg -i`).
 2. The post-install script restarts `audiomxd` and `mediaserverd` (audio drops for ~1 s).
-3. Open Settings → GlobalEQ and pick a preset.
+3. Open Settings → Timbre and pick a preset.
 
 ## Verifying on the device
 
-1. Settings → GlobalEQ → Advanced → enable **Verbose Logging**.
+1. Settings → Timbre → Advanced → enable **Verbose Logging**.
 2. Play music, then from a terminal on the phone (or Console.app on a Mac):
    ```bash
-   oslog --process audiomxd | grep GlobalEQ
+   oslog --process audiomxd | grep Timbre
    ```
-   You should see `GlobalEQ loaded` and lines like
+   You should see `Timbre loaded` and lines like
    `unit 0x… bus 0 type aumx/… role 1 kind 1 rate 48000`.
 3. Set the 32 Hz and 64 Hz bands to −12: bass should clearly drop.
 

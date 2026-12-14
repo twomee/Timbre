@@ -1,11 +1,12 @@
 include $(THEOS)/makefiles/common.mk
 
-BUNDLE_NAME = GlobalEQPrefs
+BUNDLE_NAME = TimbrePrefs
 
-GlobalEQPrefs_FILES = GEQRootListController.m ../Shared/GEQPrefsBridge.m ../Shared/geq_settings.c
-GlobalEQPrefs_FRAMEWORKS = UIKit
-GlobalEQPrefs_PRIVATE_FRAMEWORKS = Preferences
-GlobalEQPrefs_INSTALL_PATH = /Library/PreferenceBundles
-GlobalEQPrefs_CFLAGS = -fobjc-arc -Wall -Werror
+TimbrePrefs_FILES = GEQRootListController.m ../Shared/TMBPublisher.m ../Shared/geq_settings.c ../Shared/geq_publish.c \
+	../Shared/geq_wire.c ../Shared/geq_dsp.c
+TimbrePrefs_FRAMEWORKS = UIKit
+TimbrePrefs_PRIVATE_FRAMEWORKS = Preferences
+TimbrePrefs_INSTALL_PATH = /Library/PreferenceBundles
+TimbrePrefs_CFLAGS = -fobjc-arc -Wall -Werror
 
 include $(THEOS_MAKE_PATH)/bundle.mk

@@ -32,12 +32,18 @@ tweak loads into **both** and each one is independently switchable.
 
 | Component | Runs in | Responsibility |
 |---|---|---|
-| `Shared/geq_dsp.*` | daemons | 10 RBJ peaking biquads (double precision), auto preamp, int/float kernels |
-| `Shared/geq_settings.*` | everywhere | 64-bit wire format of the settings, presets |
+| `Shared/geq_dsp.*` | daemons, publishers | filter types, RBJ biquad designs (double precision), response math |
+| `Shared/geq_chain.*` | daemons | up to 24 biquad sections + one linear preamp, validation of every field |
+| `Shared/geq_xfade.*` | daemons | two chains and a 20 ms linear crossfade between them |
+| `Shared/geq_wire.*` | everywhere | wire format v2: pack/unpack, seqlock read and write |
+| `Shared/geq_config_slot.*` | daemons | lock-free hand-off of the current config to the render threads |
+| `Shared/geq_publish.*` | publishers | layer merge, preamp rule, cross-process publish lock |
+| `Shared/geq_status.*` | daemons, app | the status word of "Check my setup" |
+| `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
-| `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) state + the render step |
-| `Shared/GEQPrefsBridge.*` | Settings, SpringBoard | prefs → settings word → notifyd |
-| `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks + wiring |
+| `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
+| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | prefs -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
 | `Prefs/` | Settings app | UI only |
 
 Everything under `Shared/` except the bridge is plain C with no OS dependencies
@@ -45,18 +51,173 @@ so it is unit tested on Linux in CI (`make test`).
 
 ## Data flow for a settings change
 
-1. User moves a slider → PSListController writes `com.globaleq.prefs` via cfprefsd.
-2. `GEQPrefsBridge` packs all settings into one `uint64_t` and calls
-   `notify_set_state("com.globaleq.state")`, then posts `com.globaleq.state-changed`.
-3. Each daemon's dispatch handler reads the word with `notify_get_state` and
-   stores it in an atomic.
-4. On the next render block each stream sees a new word and recomputes its
-   coefficients (filter history kept → no click).
+1. User changes a setting -> the Settings pane writes `com.timbreeq.prefs` via cfprefsd.
+2. `TMBPublisher` takes the publish lock, builds a `geq_config` (merged
+   filters, preamp, flags), writes the header with `generation + 1` marked
+   WRITING, the filter words `f00..f(n-1)`, then the header again with the
+   mark cleared, then posts `com.timbreeq.v2.changed`.
+3. Each daemon's dispatch handler (a serial settings queue) runs
+   `geq_wire_read`, and on success stores the config in its `geq_config_slot`.
+4. On its next render block each stream sees a new slot generation, loads the
+   config and starts a 20 ms crossfade to the new filters (see below).
 
 Why notifyd instead of reading the plist: the daemons are sandboxed and cannot
 reliably read `/var/mobile/Library/Preferences`. notifyd is reachable from every
-sandbox, and its state slot is exactly 64 bits; 10 bands × 5 bits plus flags fits.
-notifyd state is lost on reboot, so SpringBoard republishes once at launch.
+sandbox. notifyd state is lost on reboot, so SpringBoard republishes once at
+launch (`publishFromPreferences`).
+
+## Wire format v2 and the seqlock read
+
+`notify_set_state` carries one `uint64_t` per notify name, so a config of up
+to 24 filters is 25 names: `com.timbreeq.v2.hdr`, `com.timbreeq.v2.f00` ..
+`f23`, plus the signal `com.timbreeq.v2.changed`. The bit layout is documented
+in `Shared/geq_wire.h`; in short:
+
+* **Header:** valid bit, version (must be 2), 16-bit generation, filter count
+  (0..24), preamp (0.1 dB steps, -25.5..+25.5), enabled, verbose, per-daemon
+  flags, target policy.
+* **Filter word:** valid bit, type (0..4), 12-bit log frequency (20 Hz-20 kHz),
+  9-bit gain (-24..+24 dB, 0.1 dB steps), 10-bit log Q (0.1-10).
+* Unpacking clamps every field; a fresh notifyd returns 0 for a name, and a
+  word without the valid bit means "no data yet" (`GEQ_WIRE_EMPTY`).
+
+Why several names and not one: a notifyd state slot is exactly 64 bits, and a
+parametric filter needs about 35. The price is that a config is not written
+atomically, so readers need a consistency check. That is a **seqlock** on the
+generation counter:
+
+* The writer (`geq_wire_write`) makes three steps: (1) the header with the
+  new generation (`generation + 1`) and the **WRITING** bit (header bit 23)
+  set, (2) the filter words, (3) the same header with WRITING clear. It stops
+  at the first failed `notify_set_state`, which leaves the header WRITING.
+* The reader reads header -> filters -> header again. It retries if the first
+  header has WRITING set or the two headers differ (`GEQ_WIRE_MAX_RETRIES` = 3
+  attempts). After that it reports `GEQ_WIRE_TORN`, leaves its output
+  untouched, and the daemon keeps the config it has. The publisher posts
+  `changed` only after step 3, so a read that gave up because of a live write
+  is always followed by another notification.
+* The guarantee: with writers serialised by the publish lock, a filter word
+  only changes while the header says WRITING. A read that saw the same clean
+  header before and after its filter reads therefore returns exactly one
+  publisher's complete set, never a mix. That covers a writer that is stalled
+  part-way, a writer that runs a whole publish during the read, and a write
+  that failed part-way (the header stays WRITING until the next successful
+  publish, so daemons keep the previous config). The only gap is ABA: 65536
+  publishes inside one read would wrap the generation back to the same value.
+* Generations wrap at 16 bits by design; daemons only compare for "different
+  from the one I applied".
+
+## The publish lock
+
+Two processes publish: the Settings pane (user edits, route changes) and
+SpringBoard (boot republish, output switching). Without coordination their
+25-word writes can interleave and a reader can see a header from one config
+with filters from another, with the generation unchanged between two reads.
+The seqlock only protects against a writer that is mid-write when the reader
+looks; it cannot tell two writers apart.
+
+`geq_publish_lock` is an `flock` on
+`/var/mobile/Library/Caches/com.timbreeq.publish.lock`, taken for the whole
+read-generation / write / post sequence (`geq_publish_write`, then the post),
+with a bounded wait of about 2 s (200 tries, 10 ms apart). If the lock cannot
+be taken the publish **fails** (logged, `NO`): writing without it could
+interleave two writers, which the seqlock cannot detect. Because the wait can
+block, publishing never runs on a main thread: SpringBoard publishes from a
+utility-QoS queue and the Settings pane publishes asynchronously, coalesced
+to the latest state. Inside one process, `TMBPublisher` additionally
+serialises on a private dispatch queue.
+`flock` is released by the kernel if a publisher dies, so a crash cannot wedge
+publishing.
+
+A write that fails part-way (a `notify_set_state` error) leaves the header
+WRITING: daemons read it as torn and keep their current config until the next
+successful publish rewrites all 25 words.
+
+## The config slot (daemon hand-off)
+
+The settings queue is a normal thread; render threads are realtime. They must
+never wait for each other, or a descheduled queue thread holding a lock would
+glitch audio (priority inversion). `geq_config_slot` is a second seqlock, in
+memory, with one writer (the settings queue) and many readers:
+
+* The writer makes `seq` odd, copies the `geq_config`, makes `seq` even, then
+  bumps `generation`.
+* A render thread first compares the slot's `generation` with the one its
+  stream has applied (one atomic load per block). Only on a difference does it
+  `load`: copy between two reads of `seq`, accept only if both are equal and
+  even.
+* If the copy keeps tearing (3 attempts) the load fails and the stream **keeps
+  its current filters** for this block; it tries again on the next one, because
+  `applied_generation` was not updated. The render thread never blocks, never
+  writes shared state, and never allocates.
+* Generation 0 means "never published": streams stay bit-exact bypass.
+
+## The crossfade
+
+On a new generation a stream designs the new filter set into the chain that is
+not current, seeds it with the current chain's filter history (warm start), and
+mixes the output from old to new with a linear gain over 20 ms
+(`GEQ_XFADE_MS`). A set that arrives mid-fade is queued (latest wins) and
+starts when the fade ends. Disabling fades to an empty set, then to bit-exact
+bypass; zero filters and 0 dB means no processing at all. Deselecting a daemon
+in settings (the per-daemon switches) does the same: the daemon stores the
+config with `enabled = enabled && selected` (`geq_config_for_process`), so the
+hook keeps running and the streams fade out instead of cutting off mid-block.
+The hook is gated only on "a config has been applied"; until the first
+publish (or if the wire reads EMPTY) every render passes through untouched.
+
+Why crossfade instead of interpolating coefficients:
+
+* Interpolating biquad coefficients between two stable filters does not
+  guarantee a stable filter in between; fast slider sweeps can ring or blow up.
+  A crossfade only ever runs two filters that are each stable.
+* The warm start avoids a transient from an empty history.
+* The cost is two chains running for 20 ms, per stream, only during a change.
+
+NaN/Inf recovery: an IIR filter that ever takes a NaN or Inf into its history
+keeps recirculating it, so one bad sample would silence (or blast) a stream
+until the daemon restarts. After each block `geq_stream_render` checks that the
+history of every processed channel is finite (a few dozen `isfinite` per
+block). If not, it mutes that block, resets the crossfade to identity and
+clears `applied_generation`, so the current config fades back in from the next
+block. The warm start also never copies a non-finite history row into the new
+chain; that channel starts from silence instead.
+
+## The status reply ("Check my setup")
+
+The app asks the daemons what they are doing without any polling or logging:
+
+1. The app posts `com.timbreeq.v2.status-request`.
+2. Each daemon, via a `notify_register_dispatch` handler on its settings
+   queue, packs a 64-bit word (loaded, active, nesting seen, how long ago it
+   last rendered as a bucket, mixer and output stream counts, applied
+   generation, and two plumbing bits: `tokens_ok` (the wire names are
+   registered) and `listening` (the settings-changed handler is registered);
+   layout in `geq_status.h`), sets it as state on
+   `com.timbreeq.v2.status.<process name>` and posts that name.
+3. The app reads the state. A zero word means "no reply" (daemon not loaded).
+
+The reply is registered even if the wire names could not be registered (the
+daemon then stays transparent and never installs its hooks): that is the case
+where a reply with `tokens_ok = 0, active = 0` is most useful.
+
+It is event-driven: no timer, nothing runs unless a request arrives. The
+render thread only does relaxed atomic stores (last-render time and a nesting
+flag); counting streams happens on the settings queue. One word, so the read
+is atomic.
+
+## Registry memory
+
+Every stream owns a `geq_xfade` (two chains with 24 sections and 8 channels of
+history each, about 9 KB). The registry has 64 slots, so about 600 KB of static
+zero-fill memory per daemon, reserved in the image (no malloc on any path, no
+allocation when a stream appears). The daemon does not clear it at load
+(static storage is already zero, which is a valid empty registry), so pages
+become resident only as streams are claimed: a daemon with a handful of live
+streams touches tens of KB, not 600. The fixed size is what makes the slot
+claim a plain CAS.
+When all 64 slots are in use, extra streams pass through and slots untouched
+for 10 s are recycled.
 
 ## Choosing which render calls to equalize
 
@@ -95,8 +256,9 @@ doubles the EQ. The role policy cannot see this; the call nesting can.
 
 ### Observed on device: iOS 17.1.1 (iPhone 15 Pro, Dopamine)
 
-Captured with Verbose Logging on 2026-12-12, pinned by
-`test_ios17_1_1_audiomxd_layout` and `test_device_settings_words_decode`:
+Captured with Verbose Logging on 2026-12-12 with the v1 engine, pinned by
+`test_ios17_1_1_audiomxd_layout`. The unit layout does not depend on the
+engine, but it has not been re-captured with v2 yet (see the device checklist):
 
 * **audiomxd** renders the playback mix through two `aumx/mcmx`
   (MultiChannelMixer) units on bus 0, 44.1 kHz, 32-bit float, planar stereo
@@ -108,7 +270,7 @@ Captured with Verbose Logging on 2026-12-12, pinned by
   playback. It stays enabled by default because iOS 15/16 still render there,
   and the tweak is injected regardless of the switch (the switch only gates
   processing), so turning it off would not reduce risk.
-* Audible check: Treble Boost brightens playback on the built-in speaker. Bass
+* Audible check (v1): a treble boost brightens playback on the built-in speaker. Bass
   Boost mostly sounds "muffled" there. That is expected: the speaker cannot
   reproduce the boosted bands below ~150 Hz, while auto preamp lowers the whole
   signal. Bass changes need headphones to judge.
@@ -128,14 +290,23 @@ ear (Mixer louder ⇒ chained).
   nested), and only when Verbose is on
 * each stream has its own filter state: sharing state between streams (one
   global filter) corrupts both signals
+* the config is loaded only when the slot's generation differs from the
+  stream's applied one, never per block; the load is the seqlock copy above,
+  and a torn load keeps the current filters
+* filter design happens on the render thread when a new config is applied
+  (bounded math, no allocation); status counting does not
 * unsupported formats (24-bit packed, big-endian, compressed) pass through
 
 ## Failure modes
 
 | Failure | Behaviour |
 |---|---|
-| No settings published yet | daemon stays transparent |
-| notifyd unreachable | logged, daemon stays transparent |
+| No settings published yet | daemon stays transparent (bit-exact) |
+| notifyd unreachable | logged once, daemon keeps its current config (transparent if it never had one) |
+| Header changes during a read (3 attempts) | `TORN`: daemon keeps its current config, the next `changed` retries |
+| Config slot load keeps tearing | stream keeps its current filters this block, retries next block |
+| Publish lock not taken in ~200 ms | publisher logs and publishes anyway |
+| A publish fails part-way | names may hold a mixed set until the next publish (ADR 0002; "writing" bit planned) |
 | Unknown sample format | stream passes through untouched |
 | > 64 concurrent streams | extra streams pass through; stale slots recycled after 10 s |
 | > 8 channels | channels 9+ pass through |
@@ -143,20 +314,22 @@ ear (Mixer louder ⇒ chained).
 
 ## Scaling / future work
 
-* Parametric bands and AutoEq import need more than 64 bits: move to a shared
-  memory page (`shm_open` is not sandbox-friendly; an XPC service or a
-  `mach_make_memory_entry` handoff via SpringBoard would be the next step).
-* Per-route EQ (speaker vs. AirPods): read the current route in the daemon and
-  keep one settings word per route.
-* Coefficient interpolation to make fast slider sweeps fully click-free.
+* A "writing" header bit, so readers can reject a set left behind by a failed
+  partial write (planned, not implemented).
+* Per-route EQ (speaker vs. AirPods): choose the config per output route in
+  SpringBoard and publish on route change.
+* Authenticated channel (see the threat model) if the open notifyd channel ever
+  matters.
 
 ## Threat model: the notifyd channel is unauthenticated
 
-Any process on the device can call `notify_set_state("com.globaleq.state")`,
-so any installed app could change or disable the EQ. Accepted, because:
+Any process on the device can call `notify_set_state` on the
+`com.timbreeq.v2.*` names, so any installed app could change or disable the EQ.
+Accepted, because (see ADR 0002):
 
-* **Impact is bounded.** `geq_settings_unpack` clamps every field (gains and
-  preamp to ±12 dB, target to 0–3), so a forged word can only produce a
+* **Impact is bounded.** `geq_wire_unpack_*` and `geq_chain_configure` clamp
+  every field (gain to +-24 dB, preamp to +-25.5 dB, Q, frequency, type, count
+  to 24), and invalid filters are dropped. A forged word can only produce a
   configuration the UI could also produce. No word can cause out-of-range
   memory access; this path is covered by the clamping tests.
 * **A MAC does not help here.** The daemons are sandboxed: any key they can
@@ -164,4 +337,4 @@ so any installed app could change or disable the EQ. Accepted, because:
   itself is world-readable.
 * **Proper fix, if this ever matters:** a SpringBoard-hosted XPC service that
   checks the caller's audit token/entitlements, with the daemons pulling the
-  word from it instead of from notifyd.
+  config from it instead of from notifyd.

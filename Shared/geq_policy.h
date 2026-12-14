@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "geq_settings.h"
+#include "geq_wire.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -90,7 +91,13 @@ int geq_should_process_in_frame(geq_role role, geq_target target, int output_sta
                                 const geq_render_frame *parent);
 
 /* Whether this process is one the user enabled processing for. */
-int geq_process_enabled(const char *process_name, const geq_settings *s);
+int geq_process_enabled(const char *process_name, const geq_config *c);
+
+/* Folds the per-daemon selection into the config a daemon applies:
+ * c->enabled = c->enabled && geq_process_enabled(process_name, c). Nothing
+ * else changes. A deselected daemon then fades to bit-exact bypass like a
+ * master-off, instead of cutting the EQ mid-block. */
+void geq_config_for_process(const char *process_name, geq_config *c);
 
 #ifdef __cplusplus
 }

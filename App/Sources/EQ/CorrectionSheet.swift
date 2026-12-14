@@ -43,6 +43,13 @@ struct CorrectionSheet: View {
                             .foregroundColor(Theme.warning)
                     }
                 }
+                // A failed Remove leaves the sheet open; its reason shows here,
+                // not behind the sheet.
+                if let status = model.status {
+                    Section {
+                        StatusLine(status: status) { model.status = nil }
+                    }
+                }
             }
             .navigationTitle(model.targetName)
             .navigationBarTitleDisplayMode(.inline)

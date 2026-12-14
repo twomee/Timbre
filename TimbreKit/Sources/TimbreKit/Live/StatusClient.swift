@@ -4,8 +4,7 @@ import Foundation
     import TimbreStoreObjC
 #endif
 
-/// `StatusChecking` over TMBStatusProbe, the request/reply code the Settings
-/// pane uses too: it holds the cross-process check lock, clears the reply
+/// `StatusChecking` over TMBStatusProbe, the shared request/reply code: it holds the cross-process check lock, clears the reply
 /// words, posts the request and waits for the replies (300 ms at most) on its
 /// own serial queue. This side only awaits the result, so the main actor is
 /// never blocked.

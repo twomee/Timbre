@@ -34,6 +34,126 @@ final class AppModelTests: XCTestCase {
         soundId(deviceId).flatMap { store.filters(presetId: $0) }
     }
 
+    // MARK: - The correction row
+
+    func testEmptyCorrectionRowOpensFind() {
+        let model = makeModel()
+        XCTAssertNil(model.correction)
+        XCTAssertEqual(model.openFindRequests, 0)
+        XCTAssertEqual(model.correctionRowTapped(), .openFind)
+        XCTAssertEqual(model.openFindRequests, 1, "an empty correction asks for Find")
+        XCTAssertEqual(model.selectedLayer, .sound, "and does not select the empty layer")
+        XCTAssertEqual(model.correctionRowTapped(), .openFind)
+        XCTAssertEqual(model.openFindRequests, 2, "every tap asks again")
+    }
+
+    func testCorrectionRowWithCorrectionOpensSheet() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        XCTAssertNotNil(model.correction)
+        XCTAssertEqual(model.correctionRowTapped(), .showCorrectionSheet)
+        XCTAssertEqual(model.openFindRequests, 0, "the sheet, not Find")
+        XCTAssertEqual(model.selectedLayer, .sound, "the row no longer picks the layer")
+    }
+
+    func testReplaceFromFindAsksForFind() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.requestFind()
+        XCTAssertEqual(model.openFindRequests, 1)
+        XCTAssertNotNil(model.correction, "nothing is removed until the new one is applied")
+    }
+
+    // MARK: - The layer switch
+
+    func testLayerSwitchShownOnlyWithCorrection() {
+        let model = makeModel()
+        XCTAssertFalse(model.showsLayerSwitch)
+        model.applyCorrection(
+            ParsedCorrection(preampDb: 0, filters: peaks(2)), source: "AutoEq", model: "X")
+        XCTAssertTrue(model.showsLayerSwitch)
+        model.clearCorrection()
+        XCTAssertFalse(model.showsLayerSwitch)
+    }
+
+    func testRemovingCorrectionReturnsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.selectedFilterIndex = 0
+        XCTAssertTrue(model.clearCorrection())
+        XCTAssertEqual(model.selectedLayer, .sound)
+        XCTAssertNil(model.selectedFilterIndex)
+    }
+
+    func testOutputChangeWithoutCorrectionReturnsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        outputs.output = .airPods
+        model.reload()
+        XCTAssertEqual(model.selectedLayer, .sound)
+    }
+
+    func testPlayingOutputCorrectionRemovedByDeviceIdReturnsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        XCTAssertTrue(model.clearCorrection(deviceId: "speaker"))
+        XCTAssertEqual(model.selectedLayer, .sound)
+    }
+
+    func testOutputChangeToAnotherWithCorrectionResetsToSound() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(1)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        outputs.output = .airPods
+        model.reload()
+        XCTAssertNotNil(model.correction)
+        XCTAssertEqual(model.selectedLayer, .sound, "a new target starts on Sound")
+    }
+
+    func testReloadOnSameOutputKeepsCorrectionLayer() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.reload()
+        XCTAssertEqual(model.selectedLayer, .correction)
+    }
+
+    // MARK: - The correction sheet's target
+
+    func testRemoveCorrectionActsOnTheCapturedTarget() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        let target = model.correctionTarget
+        XCTAssertEqual(model.removeCorrection(of: target), .removed)
+        XCTAssertNil(model.correction)
+    }
+
+    func testRemoveCorrectionRefusesAChangedOutput() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(1)))
+        let model = makeModel()
+        let target = model.correctionTarget
+        outputs.output = .airPods
+        model.reload()
+        XCTAssertNotEqual(model.correctionTarget, target)
+        XCTAssertEqual(model.removeCorrection(of: target), .staleTarget)
+        XCTAssertNotNil(model.correction, "the new output's correction is untouched")
+        XCTAssertNotNil(store.profiles["bt.AA-BB"]?.correction)
+    }
+
+    func testRemoveCorrectionFailureReportsAndKeepsIt() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        store.refusesCorrectionClears = true
+        XCTAssertEqual(model.removeCorrection(of: model.correctionTarget), .failed)
+        XCTAssertNotNil(model.status)
+        XCTAssertNotNil(model.correction)
+    }
+
     // MARK: - Review focus
 
     func testThrottleAlwaysPublishesFinalValue() {

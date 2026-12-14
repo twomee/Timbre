@@ -67,7 +67,7 @@ public enum EQText {
     }
 
     public static func footer(total: Int) -> String {
-        "Tap a layer to edit its points on the curve. \(total) of \(FilterBudget.limit) filters."
+        "\(total) of \(FilterBudget.limit) filters."
     }
 
     /// The Outputs list's one-line summary of a device's layers:

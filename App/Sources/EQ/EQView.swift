@@ -13,6 +13,7 @@ struct EQView: View {
             Theme.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 8) {
                 HeaderCard(model: model)
+                if model.showsLayerSwitch { layerSwitch }
                 CurveView(model: model, curve: curve)
                     .frame(minHeight: 140, maxHeight: 240)
                     .padding(.vertical, 4)
@@ -30,6 +31,22 @@ struct EQView: View {
         .onAppear(perform: updateCurve)
         .onChange(of: model.soundFilters) { _ in updateCurve() }
         .onChange(of: model.correction) { _ in updateCurve() }
+    }
+
+    /// Which layer's points the curve shows and edits. Only offered when
+    /// there is a correction; without one the curve edits the Sound.
+    private var layerSwitch: some View {
+        HStack(spacing: 10) {
+            Text("Editing:")
+                .font(.system(size: 12))
+                .opacity(0.7)
+                .accessibilityHidden(true)
+            Picker("Editing", selection: $model.selectedLayer) {
+                Text("Correction").tag(Layer.correction)
+                Text("Sound").tag(Layer.sound)
+            }
+            .pickerStyle(.segmented)
+        }
     }
 
     private func updateCurve() {

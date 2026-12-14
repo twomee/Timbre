@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Find tab: bring in an AutoEq correction from a file or pasted text,
-/// preview it and apply it to the current output. Errors are shown in place
+/// preview it and apply it to the current output's active headphones
+/// ("Apply to USB-C Adapter · KZ ZSN"; just the output for Default). Errors are shown in place
 /// (never as a dialog). Search arrives with plan 4 and is not shown at all.
 struct FindView: View {
     @ObservedObject var model: AppModel
@@ -27,9 +28,11 @@ struct FindView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Find a correction")
                         .font(.system(size: 22, weight: .bold))
-                    Text("Import an AutoEq ParametricEQ.txt for your headphones.")
-                        .font(.system(size: 13))
-                        .opacity(0.7)
+                    Text(
+                        "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
+                    )
+                    .font(.system(size: 13))
+                    .opacity(0.7)
                     actionButton("Import a ParametricEQ.txt file", systemImage: "doc") {
                         showingImporter = true
                     }
@@ -50,7 +53,7 @@ struct FindView: View {
                     if let parsed {
                         ImportPreview(
                             parsed: parsed, modelName: $modelName, source: $source,
-                            applyTitle: "Apply to \(model.output.displayName)", apply: apply)
+                            applyTitle: model.applyCorrectionTitle, apply: apply)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -58,6 +61,7 @@ struct FindView: View {
             }
         }
         .onChange(of: model.output.deviceId) { _ in applied = nil }
+        .onChange(of: model.activeHeadphonesId) { _ in applied = nil }
         .fileImporter(
             isPresented: $showingImporter, allowedContentTypes: [.plainText],
             onCompletion: fileChosen
@@ -142,7 +146,7 @@ struct FindView: View {
             parsed, source: CorrectionImport.source(source), model: name)
         // Decided from the outcome alone; a later publish failure shows through
         // the model's status line.
-        let after = CorrectionImport.afterApply(outcome, output: model.output.displayName)
+        let after = CorrectionImport.afterApply(outcome, output: model.targetName)
         if after.clearPreview { self.parsed = nil }
         applied = after.note
     }

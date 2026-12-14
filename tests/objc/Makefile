@@ -29,11 +29,8 @@ run: | $(BUILD)
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbpanesupport_tests TMBPaneSupportTests.m $(SHARED)/TMBPaneSupport.m \
 		$(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
 	./$(BUILD)/tmbpanesupport_tests
-	$(CC) $(CFLAGS) -o $(BUILD)/tmbdiagnostics_tests TMBDiagnosticsTests.m $(SHARED)/TMBDiagnostics.m \
-		$(SHARED)/geq_status.c $(SHARED)/geq_cpu.c -framework Foundation
-	./$(BUILD)/tmbdiagnostics_tests
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbstatusprobe_tests TMBStatusProbeTests.m $(SHARED)/TMBStatusProbe.m \
-		$(SHARED)/TMBDiagnostics.m $(SHARED)/geq_status.c $(SHARED)/geq_cpu.c $(SHARED)/geq_wire.c \
+		$(SHARED)/geq_status.c $(SHARED)/geq_cpu.c $(SHARED)/geq_wire.c \
 		$(SHARED)/geq_dsp.c $(SHARED)/geq_settings.c -framework Foundation
 	./$(BUILD)/tmbstatusprobe_tests
 

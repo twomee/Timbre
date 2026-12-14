@@ -130,7 +130,7 @@ static int wire_get(void *ctx, int slot, uint64_t *word)
 	return notify_get_state(tokens[slot + 1], word) == NOTIFY_STATUS_OK;
 }
 
-/* The daemons only read; publishing is the Settings pane's and SpringBoard's job. */
+/* The daemons only read; publishing is the app's and SpringBoard's job. */
 static int wire_set_refused(void *ctx, int slot, uint64_t word)
 {
 	(void)ctx;

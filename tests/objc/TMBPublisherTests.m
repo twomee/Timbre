@@ -291,6 +291,52 @@ static void testPublishForOutputUsesHook(void)
 	tearDownSuite();
 }
 
+/* The publisher follows the active headphones through profileForDeviceId:. */
+static void testPublishUsesActiveHeadphones(void)
+{
+	setUpSuite();
+	__block int calls = 0;
+	__block geq_config seen;
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		calls++;
+		seen = *c;
+		return YES;
+	}];
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"adapter" name:@"USB-C"];
+	[gStore setSoundPresetId:@"builtin.bass-boost" forDeviceId:usb.deviceId kind:usb.kind];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4); /* bass-boost's non-zero bands */
+
+	NSString *hp = [gStore addHeadphonesNamed:@"KZ ZSN" forDeviceId:usb.deviceId kind:usb.kind];
+	CHECK(hp != nil);
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 0); /* new headphones play Flat */
+
+	[gStore setCorrection:@{
+		@"filters" : @[ pk(100, 2), pk(1000, -3) ]
+	}
+	          forDeviceId:usb.deviceId
+	                 kind:usb.kind];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 2);
+	CHECK_NEAR(seen.eq.filters[0].freq_hz, 100, 1e-9);
+
+	/* Back on Default: its own Sound, no correction. */
+	CHECK([gStore setActiveHeadphones:nil forDeviceId:usb.deviceId kind:usb.kind]);
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4);
+	CHECK(calls == 4);
+
+	/* A stale active id publishes Default. */
+	NSMutableDictionary *p = [[gDefaults
+	        dictionaryForKey:[@"profile." stringByAppendingString:usb.deviceId]] mutableCopy];
+	p[@"activeHeadphones"] = @"hp.gone";
+	[gDefaults setObject:p forKey:[@"profile." stringByAppendingString:usb.deviceId]];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4);
+	tearDownSuite();
+}
+
 /* Ruling R10/R11: publishing for the CURRENT output skips call routes. */
 static void checkCurrentCallRouteSkipped(TMBOutput *call)
 {
@@ -348,6 +394,60 @@ static void testCurrentCallRoutesAreSkipped(void)
 	}];
 	CHECK(publishCurrentAndWait());
 	CHECK(calls == 1);
+	tearDownSuite();
+}
+
+/* The blocking current-output publish (a cold quick action, before any UI):
+ * it reads the store as it is now, skips call routes like the async path,
+ * never touches the main queue, and reports the publish's result. */
+static void testPublishForCurrentOutputBlocking(void)
+{
+	setUpSuite();
+	__block int calls = 0;
+	__block geq_config seen;
+	__block BOOL hookOnMain = YES;
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		calls++;
+		seen = *c;
+		hookOnMain = [NSThread isMainThread];
+		return YES;
+	}];
+	TMBOutput *wired = [TMBOutput outputWithPortType:@"Headphones" uid:@"" name:@""];
+	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
+		return wired;
+	}];
+
+	/* Off a background queue while main waits on a semaphore, as the app's
+	 * cold path does: it must finish without the main queue. */
+	[gStore setMasterEnabled:NO];
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	__block BOOL ok = NO;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		ok = [TMBPublisher publishForCurrentOutput];
+		dispatch_semaphore_signal(done);
+	});
+	CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) ==
+	      0);
+	CHECK(ok);
+	CHECK(calls == 1);
+	CHECK(seen.enabled == 0); /* the master switch written just before */
+	CHECK(!hookOnMain);
+
+	/* A failing publish is reported. */
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		(void)c;
+		calls++;
+		return NO;
+	}];
+	CHECK(![TMBPublisher publishForCurrentOutput]);
+
+	/* A call route: nothing published, YES (as the async path). */
+	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
+		return [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"u1" name:@"Buds"];
+	}];
+	const int before = calls;
+	CHECK([TMBPublisher publishForCurrentOutput]);
+	CHECK(calls == before);
 	tearDownSuite();
 }
 
@@ -450,8 +550,10 @@ int main(void)
 		RUN(testResolveBluetoothWithCorrectionAndSound);
 		RUN(testResolveOverBudgetDropsSound);
 		RUN(testPublishForOutputUsesHook);
+		RUN(testPublishUsesActiveHeadphones);
 		RUN(testCurrentCallRoutesAreSkipped);
 		RUN(testPublishForCurrentOutputCoalesces);
+		RUN(testPublishForCurrentOutputBlocking);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

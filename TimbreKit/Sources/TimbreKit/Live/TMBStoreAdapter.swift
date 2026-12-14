@@ -19,7 +19,8 @@ public final class TMBStoreAdapter: SettingsStoring {
     public func profile(deviceId: String, kind: OutputKind) -> ProfileState {
         let profile = store.profile(forDeviceId: deviceId, kind: kind.deviceKind)
         return ProfileState(
-            enabled: profile.enabled, soundPresetId: profile.soundPresetId ?? "builtin.flat")
+            enabled: profile.enabled, soundPresetId: profile.soundPresetId ?? "builtin.flat",
+            headphonesId: profile.headphonesId)
     }
 
     public func setProfileEnabled(_ enabled: Bool, deviceId: String, kind: OutputKind) {
@@ -79,6 +80,31 @@ public final class TMBStoreAdapter: SettingsStoring {
         store.deleteUserPreset(presetId)
     }
 
+    public func headphones(deviceId: String) -> [HeadphonesInfo] {
+        store.headphones(forDeviceId: deviceId).compactMap { entry in
+            guard let id = entry["id"] as? String, let name = entry["name"] as? String else {
+                return nil
+            }
+            return HeadphonesInfo(id: id, name: name)
+        }
+    }
+
+    public func addHeadphones(named name: String, deviceId: String, kind: OutputKind) -> String? {
+        store.addHeadphonesNamed(name, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
+    public func renameHeadphones(_ id: String, to name: String, deviceId: String) -> Bool {
+        store.renameHeadphones(id, to: name, forDeviceId: deviceId)
+    }
+
+    public func deleteHeadphones(_ id: String, deviceId: String) -> Bool {
+        store.deleteHeadphones(id, forDeviceId: deviceId)
+    }
+
+    public func setActiveHeadphones(_ id: String?, deviceId: String, kind: OutputKind) -> Bool {
+        store.setActiveHeadphones(id, forDeviceId: deviceId, kind: kind.deviceKind)
+    }
+
     public func rememberedOutputs() -> [RememberedOutput] {
         store.seenDevices().compactMap { entry in
             guard let deviceId = entry["deviceId"] as? String,
@@ -102,24 +128,16 @@ public final class TMBStoreAdapter: SettingsStoring {
             preamp: input.manual_preamp_db,
             target: ProcessingTarget(rawValue: Int(input.target.rawValue)) ?? .auto,
             audiomxd: input.process_audiomxd != 0, mediaserverd: input.process_mediaserverd != 0,
-            verbose: input.verbose != 0,
-            newDeviceDefaultPresetId: store.newDeviceDefaultPresetId())
+            verbose: input.verbose != 0)
     }
 
+    public func setMasterEnabled(_ on: Bool) { store.setMasterEnabled(on) }
     public func setAutoPreamp(_ on: Bool) { store.setAutoPreamp(on) }
     public func setPreamp(_ db: Double) { store.setPreamp(db) }
     public func setTarget(_ target: ProcessingTarget) { store.setTarget(target.rawValue) }
     public func setAudiomxd(_ on: Bool) { store.setAudiomxd(on) }
     public func setMediaserverd(_ on: Bool) { store.setMediaserverd(on) }
     public func setVerbose(_ on: Bool) { store.setVerbose(on) }
-
-    /// TMBStore's setter returns nothing, so the result is read back.
-    public func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
-        store.setNewDeviceDefaultPresetId(presetId)
-        // The store trims the id; compare with what it would have stored.
-        let trimmed = presetId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && store.newDeviceDefaultPresetId() == trimmed
-    }
 
     private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {
         EQFilter(dict: stringKeyed(dict))

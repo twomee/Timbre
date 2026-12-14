@@ -1,7 +1,9 @@
 # Timbre - rootless (Dopamine / palera1n rootless) build.
 # Canonical release builds run on macOS in CI (see .github/workflows/ci.yml):
 # arm64e binaries for system daemons need Apple clang's arm64e ABI.
-# The 16.5 SDK is Theos' patched SDK, which ships Preferences.framework stubs.
+# The tweak needs public frameworks only (AudioToolbox, Foundation), so any iOS
+# SDK Theos can use works; CI passes Theos' 16.5 SDK. The app picks its own SDK
+# (App/Makefile).
 export THEOS_PACKAGE_SCHEME ?= rootless
 export ARCHS ?= arm64 arm64e
 export TARGET ?= iphone:clang:16.5:15.0
@@ -9,7 +11,7 @@ export TARGET ?= iphone:clang:16.5:15.0
 # test/lint targets work without Theos (CI runs them on plain Ubuntu).
 ifdef THEOS
 
-INSTALL_TARGET_PROCESSES = audiomxd mediaserverd Preferences
+INSTALL_TARGET_PROCESSES = audiomxd mediaserverd
 
 include $(THEOS)/makefiles/common.mk
 
@@ -24,7 +26,7 @@ Timbre_FRAMEWORKS = AudioToolbox Foundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += Prefs App
+SUBPROJECTS += App
 include $(THEOS_MAKE_PATH)/aggregate.mk
 endif
 

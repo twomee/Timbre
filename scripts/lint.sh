@@ -8,13 +8,6 @@ if ! command -v pre-commit >/dev/null; then
 	exit 1
 fi
 
-# Root.plist is generated; fail if someone edited it by hand.
-python3 scripts/gen_root_plist.py >/dev/null
-if ! git diff --quiet -- Prefs/Resources/Root.plist; then
-	echo "Prefs/Resources/Root.plist is out of date with scripts/gen_root_plist.py" >&2
-	[[ "${1:-}" == "--fix" ]] || exit 1
-fi
-
 # The app icon is generated too; fail if the PNGs drift from the script.
 if [[ "${1:-}" == "--fix" ]]; then
 	python3 scripts/gen_app_icon.py >/dev/null
@@ -23,6 +16,9 @@ python3 scripts/gen_app_icon.py --check
 
 # The app's bridging header must name the same headers as the SwiftPM umbrellas.
 python3 scripts/check_bridging_header.py
+
+# SpringBoard writes only seen.*: the tweak calls no other TMBStore writer.
+python3 scripts/check_single_writer.py
 
 pre-commit run --all-files
 

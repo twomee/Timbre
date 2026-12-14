@@ -2,17 +2,19 @@ import SwiftUI
 
 /// Colours and card style of the app (Global Constraints). Dark only.
 enum Theme {
-    static let accent = Color(rgb: 0x7C6CFF)
-    static let secondaryAccent = Color(rgb: 0xB9B0FF)
-    static let backgroundCenter = Color(rgb: 0x1D1B3A)
-    static let backgroundEdge = Color(rgb: 0x0B0B14)
+    /// Neon blue.
+    static let accent = Color(rgb: 0x2F6BFF)
+    /// Cyan: the correction line and the highlights.
+    static let secondaryAccent = Color(rgb: 0x22E4F0)
+    static let backgroundCenter = Color(rgb: 0x06303C)
+    static let backgroundEdge = Color(rgb: 0x020509)
     /// Failures (a save or publish that didn't work), as opposed to refusals in the accent.
     static let warning = Color(rgb: 0xFFB454)
 
     static let cardFill = Color.white.opacity(0.06)
     static let cardCornerRadius: CGFloat = 16
 
-    /// Radial gradient #1d1b3a -> #0b0b14 behind every screen.
+    /// Radial gradient #06303C -> #020509 behind every screen.
     static var background: RadialGradient {
         RadialGradient(
             gradient: Gradient(colors: [backgroundCenter, backgroundEdge]),
@@ -20,6 +22,17 @@ enum Theme {
             startRadius: 0,
             endRadius: 700
         )
+    }
+}
+
+extension Theme {
+    /// The Sound curve's stroke: neon blue to cyan, left to right.
+    static let soundGradient = Gradient(colors: [accent, secondaryAccent])
+
+    /// The Sound curve's shading across a canvas of this width.
+    static func soundShading(width: CGFloat) -> GraphicsContext.Shading {
+        .linearGradient(
+            soundGradient, startPoint: .zero, endPoint: CGPoint(x: width, y: 0))
     }
 }
 

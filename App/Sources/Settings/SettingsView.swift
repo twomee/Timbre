@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Settings tab: the preamp, "Check my setup", Advanced and About.
+/// The Settings tab: the master switch, the preamp, "Check my setup", Advanced and About.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var check: CheckSetupModel
@@ -11,6 +11,7 @@ struct SettingsView: View {
                 Theme.background.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
+                        MasterSwitchCard(model: model)
                         SectionLabel("Preamp")
                         PreampCard(model: model)
                         SectionLabel("Help")
@@ -34,6 +35,35 @@ struct SettingsView: View {
             .navigationTitle("Settings")
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+/// The master switch (`enabled`): off bypasses every output. The same switch
+/// is on the app icon as a quick action, for when the app won't open.
+private struct MasterSwitchCard: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.globals.enabled }, set: model.setMasterEnabled)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Timbre EQ").font(.system(size: 14, weight: .semibold))
+                Text(
+                    "Off passes every output through untouched. Also on the app icon: "
+                        + "touch and hold it."
+                )
+                .font(.system(size: 11))
+                .opacity(0.65)
+                if model.output.isCallRoute {
+                    // Stored now, published when the call ends.
+                    Text(EQText.callNotice)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.secondaryAccent)
+                }
+            }
+        }
+        .tint(Theme.accent)
+        .padding(12)
+        .timbreCard()
     }
 }
 

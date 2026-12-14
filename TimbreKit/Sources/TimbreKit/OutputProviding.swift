@@ -18,6 +18,16 @@ public enum OutputKind: Int, Equatable {
         case .other: return "Other"
         }
     }
+
+    /// Whether the output can hold several named headphones. A wired, USB or
+    /// other output (an adapter) is one output whatever is plugged into it; a
+    /// Bluetooth headset is already its own output, and the speaker is fixed.
+    public var holdsHeadphones: Bool {
+        switch self {
+        case .wired, .usb, .other: return true
+        case .speaker, .bluetooth: return false
+        }
+    }
 }
 
 /// The output whose profile the app shows and edits.

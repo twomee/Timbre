@@ -51,9 +51,7 @@ final class EQTextTests: XCTestCase {
         let boosted = [EQFilter(type: .peak, freq: 100, gain: 3, q: 1)]
         let flat = [EQFilter(type: .peak, freq: 200, gain: 0, q: 1)]
         XCTAssertEqual(EQText.budgetTotal(correction: boosted, sound: boosted + flat), 2)
-        XCTAssertEqual(
-            EQText.footer(total: 2), "Tap a layer to edit its points on the curve. 2 of 24 filters."
-        )
+        XCTAssertEqual(EQText.footer(total: 2), "2 of 24 filters.")
     }
 
     func testCallNotice() {

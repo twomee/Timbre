@@ -42,18 +42,17 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_profile.*` | publishers | global settings + one device's correction and sound layers -> `geq_config` |
 | `Shared/geq_status.*` | daemons, app | the status word of "Check my setup" |
 | `Shared/geq_cpu.*` | daemons, app | the CPU meter's word and share math |
-| `Shared/TMBDiagnostics.*` | pane | wording of the pane's "Check my setup" alert (host-tested) |
-| `Shared/TMBStatusProbe.*` | pane, app | the "Check my setup" request/reply and its cross-process check lock (host-tested) |
+| `Shared/TMBStatusProbe.*` | app | the "Check my setup" request/reply and its cross-process check lock (host-tested) |
+| `Shared/TMBPaneSupport.*` | app | the no-route -> speaker and call-earpiece -> speaker rules, generic output names (host-tested; the name predates ADR 0004) |
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
-| `Shared/TMBStore.*` | Settings pane, SpringBoard, the app | typed access to `com.timbreeq.prefs` (`profile.*`, `seen.*`, presets); the app is the only writer of profiles and presets; schema in [STORE.md](STORE.md) |
-| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | current output's profile -> merged config -> notifyd (Objective-C; the only publisher) |
-| `Shared/TMBOutput.*` | Settings pane, SpringBoard | an output port's strings -> stable device id (host-tested) |
-| `Shared/TMBOutputs.*` | Settings pane, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
+| `Shared/TMBStore.*` | SpringBoard, the app | typed access to `com.timbreeq.prefs` (`profile.*`, `seen.*`, presets, globals); the app writes every key except `seen.*`; schema in [STORE.md](STORE.md) |
+| `Shared/TMBPublisher.*` | the app, SpringBoard | current output's profile -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Shared/TMBOutput.*` | the app, SpringBoard | an output port's strings -> stable device id (host-tested) |
+| `Shared/TMBOutputs.*` | the app, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
 | `Tweak/TMBRouteWatcher.*` | SpringBoard | route change / media-services reset -> record the device in `seen.*` -> republish |
 | `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
-| `Prefs/` | Settings app | the pane: master switch, current output and sound, Open Timbre, Check my setup |
 | `TimbreKit/` | the app | Swift logic of the app (state, curve math, import, advice) plus `GEQCore` and `TimbreStoreObjC` SwiftPM targets over symlinks into `Shared/` |
 | `App/` | the app | the SwiftUI views and the Theos app build |
 
@@ -62,7 +61,7 @@ so it is unit tested on Linux in CI (`make test`).
 
 ## Data flow for a settings change
 
-1. User changes a setting -> the Settings pane writes `com.timbreeq.prefs` via cfprefsd.
+1. User changes a setting -> the Timbre app writes `com.timbreeq.prefs` via cfprefsd.
 2. `TMBPublisher` reads the current output (`TMBOutputs`; none = the
    speaker), resolves that device's profile from `TMBStore` with
    `geq_profile_resolve` into a `geq_config` (merged filters, preamp, flags),
@@ -92,18 +91,43 @@ The EQ follows the output that is playing. Data flow:
 3. `TMBPublisher` resolves the **current** output's profile
    (`profile.<deviceId>`: enabled flag, correction layer, sound preset) with
    `geq_profile_resolve` and publishes it on the wire as in the section above.
+   The correction and sound are the output's **active headphones'**
+   (below); `-[TMBStore profileForDeviceId:kind:]` is the one place that
+   resolves them, so the publisher and SpringBoard need no code of their own.
 4. Each daemon applies `geq_config_limit_gain` to what it read (below), then
    crossfades to it and renders.
 
-Who writes which prefs key: the Timbre app is the single writer of `profile.*`,
-`presets.user`, `hiddenDevices` and every global except the master switch; the
-Settings pane writes only `enabled` (one scalar); SpringBoard writes `seen.*`
-only. With one writer per key, the app's read-modify-write of a whole profile
-or of the `presets.user` array can never lose an update, and a route change can
-never overwrite an edit in progress ([STORE.md](STORE.md)). The pane shows the
-profile of whatever is playing ("Now playing through: ...", "Sound: ...";
-with no route it falls back to the speaker) and opens the app to change it.
-The speaker profile starts with the EQ off; every other new device starts on.
+Who writes which prefs key: the Timbre app is the single writer of every key
+except `seen.*`, the master switch `enabled` included; SpringBoard writes
+`seen.*` only. With one writer per key, the app's read-modify-write of a whole
+profile or of the `presets.user` array can never lose an update, and a route
+change can never overwrite an edit in progress ([STORE.md](STORE.md)). The app
+shows the profile of whatever is playing (with no route it falls back to the
+speaker). The speaker profile starts with the EQ off; every other new device
+starts on.
+
+### Headphones on one output
+
+An analog plug has no chip and reports no identity: a USB-C to 3.5 mm adapter
+is the same output whichever earphones are plugged into it. So a wired, USB or
+other output holds a list of named **headphones**, and the user picks the
+active one; each has its own Sound and Correction (and its own Custom preset,
+`user.custom.<deviceId>/<hpId>`). "Default" is the profile's own keys and is
+not an entry. `enabled` always belongs to the output. A Bluetooth headset is
+already its own output and the speaker is fixed, so neither shows the
+switcher. Keys and rules: [STORE.md](STORE.md#headphones).
+
+In the app, the EQ header shows "Listening on: <name> ▾" (`HeadphonesSwitcher`)
+with the list, "Add headphones…", "Rename…" and "Delete…" (the last two not
+for Default; delete asks first). `AppModel.selectHeadphones(_:)`,
+`addHeadphones(named:)`, `renameHeadphones(_:to:)` and `deleteHeadphones(_:)`
+save, then publish through the coalescing publisher; a failure goes to the
+status line. Changing the active headphones is handled like an output change:
+a live gesture is cancelled and the selection cleared, so nothing of a drag
+lands on the new headphones. New headphones start Flat with no correction and
+become active; deleting the active ones falls back to Default. Find applies
+to "<output> · <headphones>", and an output's page in Outputs lists its
+headphones.
 
 Call routes (BluetoothHFP, Receiver) never switch the playback EQ: the
 watcher ignores them and the publisher skips publishing for them
@@ -112,7 +136,7 @@ profile and the call audio is not glitched by a config swap.
 
 `AVAudioSession` is looked up at runtime (`NSClassFromString`) and never
 linked, so `audiomxd` and `mediaserverd`, which also load the tweak, do not
-pull in AVFAudio. Only SpringBoard and the pane ask for the route
+pull in AVFAudio. Only SpringBoard and the app ask for the route
 (`TMBOutputs`).
 
 Device names and UIDs identify a person's headphones, so they are logged with
@@ -139,8 +163,8 @@ the settings queue, never on a render thread.
 
 The app is where a person edits sound. It is SwiftUI, installed at
 `/var/jb/Applications/Timbre.app`, opens dark, and has four tabs: EQ, Find,
-Outputs and Settings. The Settings pane only shows the master switch, the
-current output and sound, Open Timbre and Check my setup.
+Outputs and Settings. It is the only settings UI: the Settings > Timbre pane
+was removed ([ADR 0004](adr/0004-app-is-the-only-settings-ui.md)).
 
 ### Who writes what
 
@@ -148,12 +172,41 @@ One writer per key, so no read-modify-write can lose an update:
 
 | Writer | Writes |
 |---|---|
-| The app | `profile.*`, `presets.user`, `hiddenDevices` and every global except the master switch |
-| The Settings pane | `enabled` only (one scalar) |
+| The app | every key except `seen.*`: `profile.*`, `presets.user`, `hiddenDevices` and every global, the master switch `enabled` included |
 | SpringBoard (the tweak) | `seen.*` only |
 
-The app reads `enabled` and `seen.*` but never writes them. Details are in
+The app reads `seen.*` but never writes it. Details are in
 [STORE.md](STORE.md).
+
+### The master switch and the quick actions
+
+The Settings tab starts with the master switch. It calls
+`AppModel.setMasterEnabled(_:)`: save `enabled`, then publish through the
+coalescing publisher; a failure goes to the status line, and a write the store
+did not keep publishes nothing. During a call it shows "Changes apply after
+the call."
+
+The Home Screen quick actions on the app icon are the safety net for an app
+that will not open; uninstalling in Sileo is the last resort.
+
+* "Turn EQ off" is static (Info.plist), there from install on. "Turn EQ on" is
+  dynamic (`QuickAction.items(enabled:)`), set while the EQ is off.
+* The app delegate (`App/Sources/QuickActions/AppDelegate.swift`, installed
+  with `UIApplicationDelegateAdaptor`) builds the model lazily, when the first
+  view asks for it.
+* A SwiftUI app is scene-based, so UIKit delivers a shortcut to the scene: a
+  cold launch in the connection options (`scene(_:willConnectTo:options:)`), a
+  warm one in `windowScene(_:performActionFor:completionHandler:)`.
+  `SceneDelegate` is declared in Info.plist and returned from
+  `application(_:configurationForConnecting:options:)`; SwiftUI ignores the
+  plist unless the app delegate answers that call.
+* Cold: `ColdQuickAction` writes `enabled` through the store, then runs the
+  blocking `+[TMBPublisher publishForCurrentOutput]` on a global queue while
+  main waits at most 0.5 s. Then the model is built and reads the saved state.
+* Warm: `AppModel.perform(_:)`.
+* `launchOptions[.shortcutItem]` is read too and the delegate then returns
+  `false`; `QuickActionDispatcher` (TimbreKit, tested) performs a cold
+  launch's action exactly once whichever path sees it.
 
 ### Layers
 
@@ -197,9 +250,9 @@ Theos has no SwiftPM package support for apps, so `App/Makefile` uses
   headers. `scripts/check_bridging_header.py`, run by `scripts/lint.sh`, fails
   if the header and the umbrella headers name different headers, and
   `scripts/gen_app_icon.py --check` fails if the icon drifts from its script;
-* the app is built against Xcode's iOS SDK, not the patched 16.5 SDK that the
-  tweak and the pane use. Swift 6 cannot rebuild SwiftUI's interface from the
-  older SDK. The deployment target is still iOS 15.0;
+* the app is built against Xcode's iOS SDK, not the 16.5 SDK that CI passes
+  for the tweak. Swift 6 cannot rebuild SwiftUI's interface from the older
+  SDK. The deployment target is still iOS 15.0;
 * it is signed with `App/entitlements.plist` (platform-application, no
   container, no sandbox), so it can reach `/var/mobile` preferences and the
   notifyd names.
@@ -207,7 +260,7 @@ Theos has no SwiftPM package support for apps, so `App/Makefile` uses
 ### The ABI allow-list for the arm64-only app
 
 The app is **arm64 only**. arm64e is needed only by code injected into arm64e
-system processes (the tweak dylib and the pane bundle). An arm64 main
+system processes (the tweak dylib). An arm64 main
 executable runs natively on an arm64e phone. An arm64e app would also mix
 images: swiftc does not sign `class_ro` pointers and clang does, so the
 linker turns signing off for the image while the Objective-C classes keep
@@ -263,11 +316,10 @@ tied to the display's frames.
 
 ### Check my setup in the app
 
-The app asks the daemons the same question as the pane, through
-`TMBStatusProbe` (see "The status reply" below): it zeroes the two reply
-words, posts the request and waits up to 300 ms. A `flock` check lock
-(`com.timbreeq.check.lock`, tried once) stops the pane and the app from
-clearing each other's replies. `DiagnosticsAdvice` in TimbreKit turns the
+The app asks the daemons through `TMBStatusProbe` (see "The status reply"
+below): it zeroes the two reply words, posts the request and waits up to
+300 ms. A `flock` check lock (`com.timbreeq.check.lock`, tried once) stops two
+askers from clearing each other's replies. `DiagnosticsAdvice` in TimbreKit turns the
 words into advice, and it trusts the daemon over the store:
 
 * the daemon's report is the truth, and the store only explains it;
@@ -283,8 +335,9 @@ words into advice, and it trusts the daemon over the store:
 |---|---|
 | Publish fails mid-drag | non-modal status text; the gesture goes on; the profile is already saved |
 | Output changes mid-drag | the gesture is cancelled, nothing is written to the new device |
+| Headphones switched mid-drag | the same: the drag so far stays on the old headphones, the rest is ignored |
 | A Sound that would make more than 24 filters | refused, with a message; nothing is saved |
-| Another check is running (pane or app) | "Another check is running"; the words are not touched |
+| Another check is running (another asker) | "Another check is running"; the words are not touched |
 | A daemon does not reply within 300 ms | shown as "not responding", never as its old answer |
 
 ## Wire format v2 and the seqlock read
@@ -330,7 +383,7 @@ generation counter:
 
 ## The publish lock
 
-Two processes publish: the Settings pane (user edits) and
+Two processes publish: the Timbre app (user edits, quick actions) and
 SpringBoard (boot publish, route changes). Without coordination their
 25-word writes can interleave and a reader can see a header from one config
 with filters from another, with the generation unchanged between two reads.
@@ -344,7 +397,7 @@ with a bounded wait of about 2 s (200 tries, 10 ms apart). If the lock cannot
 be taken the publish **fails** (logged, `NO`): writing without it could
 interleave two writers, which the seqlock cannot detect. Because the wait can
 block, publishing never runs on a main thread: SpringBoard publishes from a
-utility-QoS queue and the Settings pane publishes asynchronously, coalesced
+utility-QoS queue and the app publishes asynchronously, coalesced
 to the latest state. Inside one process, `TMBPublisher` additionally
 serialises on a private dispatch queue.
 `flock` is released by the kernel if a publisher dies, so a crash cannot wedge
@@ -421,15 +474,13 @@ The app asks the daemons what they are doing without any polling or logging:
    `com.timbreeq.v2.status.<process name>` and posts that name.
 3. The app reads the state. A zero word means "no reply" (daemon not loaded).
 
-The asking side is `Shared/TMBStatusProbe`, shared by the Settings pane and the
-app: it zeroes both reply words (notifyd keeps a name's last state), posts the
+The asking side is `Shared/TMBStatusProbe`, used by the app: it zeroes both reply words (notifyd keeps a name's last state), posts the
 request and waits up to 300 ms for the replies on its own serial queue. The
 reply names are device-wide, so two askers would clear each other's replies:
 a check holds `flock` on `/var/mobile/Library/Caches/com.timbreeq.check.lock`
 (tried once, never waited for) from clearing to reading, and a second asker
 reports "Another check is running" without touching the words. The app turns
-the words into advice in TimbreKit (`DiagnosticsAdvice`); the pane keeps its
-`TMBDiagnostics` alert text.
+the words into advice in TimbreKit (`DiagnosticsAdvice`).
 
 The reply is registered even if the wire names could not be registered (the
 daemon then stays transparent and never installs its hooks): that is the case
@@ -455,10 +506,10 @@ on the settings queue. That is a `ticks` counter in mach ticks and a
 posted before the status name. It is event-driven: nothing runs unless asked,
 and the render thread pays about three timestamp reads (the hook's own entry
 read is reused) and two relaxed atomic adds per render. The meter adds no locks,
-syscalls or logging there. The pane's "Check my setup" button reads both words; two
+syscalls or logging there. The app's "Check my setup" reads both words; two
 checks give the share of one core in between (`geq_cpu_share_percent`; a
 counter that went backwards means the daemon restarted). Before each request
-the pane zeroes both reply words, then waits for both status posts (300 ms
+the app zeroes both reply words, then waits for both status posts (300 ms
 timeout), so a daemon that does not answer shows as "not responding" rather
 than with its previous answer. Timbre's figure is wall time, an upper bound on
 its CPU cost.

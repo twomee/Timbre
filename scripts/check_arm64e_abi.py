@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verifies the arm64e ABI of the binaries in the package.
 
-Why: audiomxd, mediaserverd and Preferences are arm64e processes. dyld only
+Why: audiomxd, mediaserverd and SpringBoard are arm64e processes. dyld only
 loads an arm64e image into them if its cpusubtype carries
 CPU_SUBTYPE_PTRAUTH_ABI (0x80000000), which only Apple clang (Xcode 12+) emits.
 An "old ABI" arm64e slice is silently skipped, so the tweak would simply never

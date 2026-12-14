@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// One remembered output: its switch, its two layers, "Remove correction"
-/// (when it has one) and "Forget".
+/// One remembered output: its switch, its headphones (for outputs that hold
+/// several), the active headphones' two layers, "Remove correction" (when
+/// they have one) and "Forget".
 struct OutputDetailView: View {
     @ObservedObject var model: AppModel
     let deviceId: String
@@ -54,6 +55,15 @@ struct OutputDetailView: View {
                 .padding(12)
                 .timbreCard()
 
+                if state.output.kind.holdsHeadphones || state.headphones.count > 1 {
+                    SectionLabel("Headphones")
+                    HeadphonesList(
+                        headphones: state.headphones, activeId: state.activeHeadphonesId)
+                    Text("Correction and Sound below are the checked headphones'.")
+                        .font(.system(size: 11))
+                        .opacity(0.6)
+                }
+
                 SectionLabel("Correction")
                 LayerCard(
                     title: EQText.correctionName(state.correction),
@@ -71,7 +81,7 @@ struct OutputDetailView: View {
                 }
                 SectionLabel("Sound")
                 LayerCard(title: state.soundPresetName, detail: nil)
-                Text("Connect this output to edit its layers on the EQ tab.")
+                Text("Connect this output to edit its layers or switch headphones on the EQ tab.")
                     .font(.system(size: 11))
                     .opacity(0.6)
 
@@ -96,7 +106,7 @@ struct OutputDetailView: View {
                     }
                 } message: {
                     Text(
-                        "Its correction and Sound are removed. It comes back when it connects again."
+                        "Its headphones, corrections and Sounds are removed. It comes back when it connects again."
                     )
                 }
 
@@ -114,6 +124,35 @@ struct OutputDetailView: View {
         let model = correction.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let count = EQText.filterCount(FilterBudget.cost(correction.filters))
         return model.isEmpty ? count : "\(model) · \(count)"
+    }
+}
+
+/// The output's headphones, Default first; the active one is checked.
+private struct HeadphonesList: View {
+    let headphones: [HeadphonesInfo]
+    let activeId: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(headphones) { item in
+                HStack {
+                    Text(item.name).font(.system(size: 14))
+                    Spacer()
+                    if item.id == activeId {
+                        Image(systemName: "checkmark")
+                            .foregroundColor(Theme.secondaryAccent)
+                            .accessibilityLabel("Active")
+                    }
+                }
+                .padding(.vertical, 9)
+                .overlay(
+                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                        .opacity(item.id == headphones.first?.id ? 0 : 1),
+                    alignment: .top)
+            }
+        }
+        .padding(.horizontal, 12)
+        .timbreCard()
     }
 }
 

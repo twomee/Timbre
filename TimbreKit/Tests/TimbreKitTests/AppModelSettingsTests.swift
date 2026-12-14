@@ -47,7 +47,6 @@ final class AppModelSettingsTests: XCTestCase {
             ("audiomxd", { model.setDaemon(.audiomxd, on: false) }),
             ("mediaserverd", { model.setDaemon(.mediaserverd, on: false) }),
             ("verbose", { model.setVerbose(true) }),
-            ("newDeviceDefault", { model.setNewDeviceDefault("builtin.bass-boost") }),
         ]
         for (name, step) in steps {
             publisher.published.removeAll()
@@ -58,10 +57,34 @@ final class AppModelSettingsTests: XCTestCase {
             store.global,
             GlobalSettings(
                 enabled: true, autoPreamp: false, preamp: -4.2, target: .output,
-                audiomxd: false, mediaserverd: false, verbose: true,
-                newDeviceDefaultPresetId: "builtin.bass-boost"))
+                audiomxd: false, mediaserverd: false, verbose: true))
         XCTAssertEqual(model.globals, store.global)
         XCTAssertNil(model.status)
+    }
+
+    /// The master switch (Settings): saved, then published once; a refused
+    /// write goes to the status line.
+    func testMasterSwitchSavesThenPublishes() {
+        let model = makeModel()
+        var enabledAtPublish: [Bool] = []
+        publisher.onPublish = { [unowned self] _ in enabledAtPublish.append(store.global.enabled) }
+        model.setMasterEnabled(false)
+        XCTAssertFalse(store.global.enabled)
+        XCTAssertFalse(model.globals.enabled)
+        XCTAssertEqual(enabledAtPublish, [false])
+        model.setMasterEnabled(true)
+        XCTAssertTrue(model.globals.enabled)
+        XCTAssertEqual(enabledAtPublish, [false, true])
+        XCTAssertNil(model.status)
+    }
+
+    func testMasterSwitchRefusedWriteGoesToTheStatusLine() {
+        store.refusesMasterWrites = true
+        let model = makeModel()
+        model.setMasterEnabled(false)
+        XCTAssertTrue(model.globals.enabled, "shows what is stored")
+        XCTAssertEqual(model.status, .failure(AppModel.Message.saveFailed))
+        XCTAssertTrue(publisher.published.isEmpty, "nothing changed, so nothing is published")
     }
 
     func testPreampIsClampedAndRoundedToSteps() {
@@ -90,22 +113,6 @@ final class AppModelSettingsTests: XCTestCase {
         clock.advance(by: 1)
         XCTAssertLessThanOrEqual(publishedPreamps.count, 5)
         XCTAssertEqual(publishedPreamps.last, -11)
-    }
-
-    func testUnknownNewDeviceDefaultIsRefused() {
-        let model = makeModel()
-        model.setNewDeviceDefault("user.gone")
-        XCTAssertEqual(store.global.newDeviceDefaultPresetId, "builtin.flat")
-        XCTAssertEqual(model.status, .refusal("That preset no longer exists."))
-        XCTAssertTrue(publisher.published.isEmpty)
-    }
-
-    func testNewDeviceDefaultName() {
-        store.users = [Preset(id: "user.1", name: "Mine", filters: [])]
-        let model = makeModel()
-        XCTAssertEqual(model.newDeviceDefaultName, "Flat")
-        model.setNewDeviceDefault("user.1")
-        XCTAssertEqual(model.newDeviceDefaultName, "Mine")
     }
 
     func testDiagnosticsContext() {
@@ -184,17 +191,6 @@ final class AppModelSettingsTests: XCTestCase {
             EQText.layersSummary(
                 correction: Correction(source: "AutoEq", filters: []), soundName: "Vocal"),
             "Correction: AutoEq · Sound: Vocal")
-    }
-
-    func testNewDeviceDefaultChoicesLeaveOutCustom() {
-        store.users = [
-            Preset(id: "user.1", name: "Mine", filters: []),
-            Preset(id: "user.custom.bt.AA-BB", name: "Custom", filters: []),
-        ]
-        let model = makeModel()
-        XCTAssertEqual(
-            model.newDeviceDefaultChoices.map(\.id),
-            ["builtin.flat", "builtin.bass-boost", "user.1"])
     }
 
     func testBlankRememberedNameIsGeneric() {

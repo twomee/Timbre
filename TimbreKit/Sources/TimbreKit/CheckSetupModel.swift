@@ -2,7 +2,7 @@ import Foundation
 
 /// The answer of one "Check my setup" round trip.
 public enum StatusCheckResult {
-    /// Another check (the Settings pane's or another app instance's) was in
+    /// Another check (another app instance's, or a debugging tool's) was in
     /// flight: nothing was asked, so its replies were left alone.
     case busy
     /// One report per daemon, read at `time` (seconds on a clock that keeps

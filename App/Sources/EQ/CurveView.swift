@@ -54,7 +54,7 @@ struct CurveView: View {
         drawGrid(in: &context, size: size)
         if let correction = curve.correctionOnly {
             context.stroke(
-                path(correction, size: size), with: .color(Theme.secondaryAccent.opacity(0.5)),
+                path(correction, size: size), with: .color(Theme.secondaryAccent),
                 style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
         }
         drawCombined(in: &context, size: size)
@@ -106,10 +106,10 @@ struct CurveView: View {
         context.drawLayer { glow in
             glow.addFilter(.blur(radius: 4))
             glow.opacity = 0.4
-            glow.stroke(line, with: .color(Theme.accent), lineWidth: 7)
+            glow.stroke(line, with: Theme.soundShading(width: size.width), lineWidth: 7)
         }
         context.stroke(
-            line, with: .color(Theme.accent),
+            line, with: Theme.soundShading(width: size.width),
             style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
     }
 

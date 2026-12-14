@@ -1,9 +1,9 @@
 Package: com.timbreeq.tweak
 Name: Timbre EQ
-Version: 1.0.0~app1
+Version: 1.0.0~app3
 Architecture: iphoneos-arm64
-Description: System-wide parametric equalizer. Hooks the audio server (audiomxd / mediaserverd), so every app is affected. Configure it in the Timbre app; the on/off switch is in Settings > Timbre.
-Depends: ellekit | mobilesubstrate, preferenceloader, firmware (>= 15.0)
+Description: System-wide parametric equalizer. Hooks the audio server (audiomxd / mediaserverd), so every app is affected. Every setting is in the Timbre app; touch and hold its icon to turn the EQ off or on.
+Depends: ellekit | mobilesubstrate, firmware (>= 15.0)
 Conflicts: com.globaleq.tweak
 Replaces: com.globaleq.tweak
 Maintainer: Timbre

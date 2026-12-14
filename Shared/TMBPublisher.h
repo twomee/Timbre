@@ -2,7 +2,7 @@
  * TMBPublisher - resolves the current output's profile (global settings +
  * that device's correction and sound layers, see TMBStore and geq_profile.h)
  * into a v2 config (geq_wire.h) and publishes it through notifyd. Used by:
- *   - the Settings pane, after every edit and when it opens (async)
+ *   - the app, after every edit and on a Home Screen quick action (async)
  *   - SpringBoard, at launch (notifyd state is lost on reboot) and on every
  *     route change / media-services reset, via TMBRouteWatcher
  *
@@ -19,8 +19,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* Preference keys. Single source of truth shared with Root.plist
- * (scripts/gen_root_plist.py). */
+/* Preference keys (docs/STORE.md). */
 extern NSString *const TMBKeyEnabled;
 extern NSString *const TMBKeyAutoPreamp;
 extern NSString *const TMBKeyPreamp;
@@ -47,6 +46,15 @@ extern NSString *const TMBKeyVerbose;
  * (optional) runs on the main queue with the result of the publish this call
  * queued. */
 + (void)publishForCurrentOutputAsync:(nullable void (^)(BOOL ok))completion;
+
+/* Blocking: publishes the current output's profile now, on the calling
+ * thread, reading the route and the store as they are. A call route publishes
+ * nothing and returns YES, as the async path. For a cold Home Screen quick
+ * action, which must reach the daemons before any UI is built: the caller
+ * runs it on a background queue and waits with its own bound. It never uses
+ * the main queue, so the main thread may wait for it. Same rules as
+ * publishForOutput: never on the main thread, never on the publisher's queue. */
++ (BOOL)publishForCurrentOutput;
 
 /* publishForOutput: has no call-route skip: it publishes whatever output it
  * is given. */

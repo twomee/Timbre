@@ -7,7 +7,12 @@ public typealias CorrectionInfo = Correction
 public typealias PresetInfo = Preset
 
 /// The app's state and actions: the profile of the output that is playing,
-/// its two filter layers, the preset list and the remembered outputs.
+/// its headphones, its two filter layers, the preset list and the remembered
+/// outputs.
+///
+/// The Sound and Correction shown are the active headphones' (Default is the
+/// profile's own). Changing the active headphones is treated like an output
+/// change: a live gesture is cancelled and the selection cleared.
 ///
 /// Every edit is written to the store and read back (the store clamps), then
 /// published through `PublishThrottle`. During a live gesture the edit is
@@ -36,6 +41,8 @@ public final class AppModel: ObservableObject {
         static let deleteFailed = "Couldn't delete the preset."
         static let correctionUnusable = "The correction has no usable filters."
         static let publishFailed = "Couldn't apply the change. Try \"Check my setup\" in Settings."
+        static let headphonesNameNeeded = "Enter a name for the headphones."
+        static let headphonesFailed = "Couldn't save the headphones."
     }
 
     @Published public private(set) var output: OutputInfo
@@ -48,10 +55,18 @@ public final class AppModel: ObservableObject {
     /// (another device's Custom preset left by an old store).
     @Published public private(set) var soundPresetName = ""
     @Published public private(set) var soundFilters: [EQFilter] = []
+    /// This output's headphones: Default first, then the stored entries.
+    @Published public private(set) var headphones: [HeadphonesInfo] = [.default]
+    /// The headphones whose Sound and Correction are shown; nil is Default.
+    @Published public private(set) var activeHeadphonesId: String?
     @Published public var selectedLayer: Layer = .sound {
         didSet { if oldValue != selectedLayer { selectedFilterIndex = nil } }
     }
     @Published public var selectedFilterIndex: Int?
+    /// A counter, not a flag: each increment is one "open Find" request from
+    /// the EQ screen. The root view reacts to the change and switches tabs; a
+    /// counter needs no reset, so a repeated request is never missed.
+    @Published public private(set) var openFindRequests = 0
     /// Built-ins, then user presets in stored order.
     @Published public private(set) var presets: [PresetInfo] = []
     @Published public private(set) var rememberedOutputs: [RememberedOutput] = []
@@ -109,17 +124,21 @@ public final class AppModel: ObservableObject {
         if deviceChanged {
             gesture.cancel()
             selectedFilterIndex = nil
+            selectedLayer = .sound
         }
         output = current
         refreshPresets()
         refreshProfile()
+        refreshHeadphones()
         globals = store.globals()
         refreshRemembered()
         if routeChanged { throttle.request(.ended) }
     }
 
-    /// Built-ins and user presets, without other devices' Custom presets: a
-    /// device sees, and can edit, only its own `user.custom.<deviceId>`.
+    /// Built-ins and user presets, without the other Custom presets: the
+    /// active headphones see, and can edit, only their own Custom
+    /// (`user.custom.<deviceId>` for Default, `.../<hpId>` for an entry), not
+    /// another device's or the output's other headphones'.
     private func refreshPresets() {
         let ownCustom = customPresetId
         let users = store.userPresets().filter {
@@ -128,14 +147,31 @@ public final class AppModel: ObservableObject {
         presets = store.builtinPresets() + users
     }
 
+    /// Recognises every Custom preset, a headphones entry's
+    /// (`user.custom.<deviceId>/<hpId>`) included. Used only to hide Customs;
+    /// the id itself is never parsed.
     private static let customPrefix = "user.custom."
-    private var customPresetId: String { Self.customPrefix + output.deviceId }
+    /// The active headphones' own Custom preset.
+    private var customPresetId: String {
+        CustomPresetId.make(deviceId: output.deviceId, headphonesId: activeHeadphonesId)
+    }
 
     /// The Sound's filters come from `presets` when it is listed (already
     /// decoded by `refreshPresets`, which runs after every preset write), so a
     /// stored change decodes `presets.user` once, not twice.
+    ///
+    /// When the active headphones changed, a live gesture is cancelled (as on
+    /// an output change, so nothing of it lands on the new headphones), the
+    /// selection is cleared and the preset list follows their own Custom.
     private func refreshProfile() {
         let profile = store.profile(deviceId: output.deviceId, kind: output.kind)
+        if profile.headphonesId != activeHeadphonesId {
+            activeHeadphonesId = profile.headphonesId
+            gesture.cancel()
+            selectedFilterIndex = nil
+            selectedLayer = .sound
+            refreshPresets()
+        }
         enabled = profile.enabled
         soundPresetId = profile.soundPresetId
         soundPresetName = presetName(profile.soundPresetId)
@@ -143,13 +179,14 @@ public final class AppModel: ObservableObject {
             presets.first { $0.id == profile.soundPresetId }?.filters
             ?? store.filters(presetId: profile.soundPresetId) ?? []
         correction = store.correction(deviceId: output.deviceId)
+        // Without a correction there is no layer to edit but Sound.
+        if correction == nil { selectedLayer = .sound }
         if let index = selectedFilterIndex, !filters(of: selectedLayer).indices.contains(index) {
             selectedFilterIndex = nil
         }
     }
 
-    /// The Sound's name by TMBStore's rule, shared with the Settings pane
-    /// (`SoundNaming`). Looks in `presets` first (already read), and reads the
+    /// The Sound's name by TMBStore's rule (`SoundNaming`). Looks in `presets` first (already read), and reads the
     /// stored presets only for one hidden from the list.
     private func presetName(_ id: String) -> String {
         let stored =
@@ -252,7 +289,7 @@ public final class AppModel: ObservableObject {
     }
 
     /// True when the preset was deleted; otherwise `status` says why.
-    /// Profiles that used the preset fall back to the new-device default.
+    /// Profiles and headphones that used the preset fall back to Flat.
     @discardableResult
     public func deletePreset(_ id: String) -> Bool {
         writeUnwritten()
@@ -262,10 +299,105 @@ public final class AppModel: ObservableObject {
         }
         refreshPresets()
         refreshProfile()
-        globals = store.globals()  // the new-device default may have fallen back
+        globals = store.globals()  // re-read the globals: the store may have changed them
         refreshRemembered()
         succeeded(.ended)
         return true
+    }
+
+    // MARK: - Headphones
+
+    /// Shown for wired, USB and other outputs only (`OutputKind.holdsHeadphones`).
+    public var showsHeadphonesSwitcher: Bool { output.kind.holdsHeadphones }
+
+    public var activeHeadphonesName: String {
+        headphones.first { $0.id == activeHeadphonesId }?.name ?? HeadphonesInfo.defaultName
+    }
+
+    /// What an edit or an imported correction applies to: the output, and the
+    /// headphones unless they are Default ("USB-C Adapter · KZ ZSN").
+    public var targetName: String {
+        guard activeHeadphonesId != nil else { return output.displayName }
+        return "\(output.displayName) · \(activeHeadphonesName)"
+    }
+
+    /// Find's apply button.
+    public var applyCorrectionTitle: String { "Apply to \(targetName)" }
+
+    /// Makes `id` (nil for Default) the headphones whose layers play and are
+    /// edited: saved, then published. A live gesture is cancelled. A failure
+    /// goes to the status line and nothing changes.
+    public func selectHeadphones(_ id: String?) {
+        writeUnwritten()  // to the headphones it was made on, before they change
+        guard id != activeHeadphonesId else { return }
+        guard store.setActiveHeadphones(id, deviceId: output.deviceId, kind: output.kind) else {
+            status = .failure(Message.headphonesFailed)
+            refreshHeadphones()  // the list may be stale
+            return
+        }
+        headphonesChanged()
+    }
+
+    /// Adds headphones to this output; they start Flat with no correction and
+    /// become active. True when added; otherwise `status` says why. The name
+    /// is trimmed by the store and cut to `TextLimits.presetName`.
+    @discardableResult
+    public func addHeadphones(named name: String) -> Bool {
+        writeUnwritten()
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status = .refusal(Message.headphonesNameNeeded)
+            return false
+        }
+        let name = TextLimits.clipped(name, to: TextLimits.presetName)
+        guard store.addHeadphones(named: name, deviceId: output.deviceId, kind: output.kind) != nil
+        else {
+            status = .failure(Message.headphonesFailed)
+            return false
+        }
+        headphonesChanged()
+        return true
+    }
+
+    /// Renames a stored entry (Default has no stored name). True when renamed.
+    @discardableResult
+    public func renameHeadphones(_ id: String, to name: String) -> Bool {
+        writeUnwritten()
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status = .refusal(Message.headphonesNameNeeded)
+            return false
+        }
+        let name = TextLimits.clipped(name, to: TextLimits.presetName)
+        guard store.renameHeadphones(id, to: name, deviceId: output.deviceId) else {
+            status = .failure(Message.headphonesFailed)
+            return false
+        }
+        headphonesChanged()
+        return true
+    }
+
+    /// Deletes a stored entry and its Custom preset (Default cannot be
+    /// deleted). Deleting the active one makes Default active. True when deleted.
+    @discardableResult
+    public func deleteHeadphones(_ id: String) -> Bool {
+        writeUnwritten()
+        guard store.deleteHeadphones(id, deviceId: output.deviceId) else {
+            status = .failure(Message.headphonesFailed)
+            return false
+        }
+        headphonesChanged()
+        return true
+    }
+
+    /// After a stored headphones change: re-read (`refreshProfile` cancels a
+    /// live gesture if the active headphones changed) and publish.
+    private func headphonesChanged() {
+        refreshProfile()
+        refreshHeadphones()
+        succeeded(.ended)
+    }
+
+    private func refreshHeadphones() {
+        headphones = HeadphonesInfo.list(store.headphones(deviceId: output.deviceId))
     }
 
     // MARK: - Points (the selected layer)
@@ -510,6 +642,7 @@ public final class AppModel: ObservableObject {
         store.forget(deviceId: deviceId)
         refreshRemembered()
         refreshProfile()
+        refreshHeadphones()
         succeeded(.ended)
     }
 
@@ -536,7 +669,9 @@ public final class AppModel: ObservableObject {
             return RememberedOutputState(
                 output: device, enabled: profile.enabled,
                 soundPresetName: presetName(profile.soundPresetId),
-                correction: store.correction(deviceId: device.deviceId))
+                correction: store.correction(deviceId: device.deviceId),
+                headphones: HeadphonesInfo.list(store.headphones(deviceId: device.deviceId)),
+                activeHeadphonesId: profile.headphonesId)
         }
     }
 
@@ -545,6 +680,27 @@ public final class AppModel: ObservableObject {
     public enum Daemon: Equatable {
         case audiomxd
         case mediaserverd
+    }
+
+    /// The master switch: saved, then published through the coalescing
+    /// publisher. A write the store did not keep goes to the status line (the
+    /// switch then shows what is stored), and so does a failed publish.
+    public func setMasterEnabled(_ on: Bool) {
+        writeUnwritten()
+        store.setMasterEnabled(on)
+        globals = store.globals()
+        guard globals.enabled == on else {
+            status = .failure(Message.saveFailed)  // nothing changed: nothing to publish
+            return
+        }
+        succeeded(.ended)
+    }
+
+    /// A Home Screen quick action. It always writes and publishes, even when
+    /// the switch already matches: it is the safety net, so it re-sends the
+    /// stored state in case an earlier publish failed.
+    public func perform(_ action: QuickAction) {
+        setMasterEnabled(action.enables)
     }
 
     public func setAutoPreamp(_ on: Bool) {
@@ -577,26 +733,64 @@ public final class AppModel: ObservableObject {
         writeGlobal(.ended) { $0.setVerbose(on) }
     }
 
-    /// The Sound a device without a profile starts with.
-    public func setNewDeviceDefault(_ presetId: String) {
-        writeUnwritten()
-        guard store.setNewDeviceDefaultPresetId(presetId) else {
-            status = .refusal(Message.unknownPreset)
-            return
+    /// What the CORRECTION row does when tapped: there is nothing to edit or
+    /// remove without a correction, so it goes to Find; with one it opens
+    /// the correction's sheet.
+    public enum CorrectionRowIntent: Equatable {
+        case openFind
+        case showCorrectionSheet
+    }
+
+    /// The CORRECTION row was tapped. Opening Find is done here (the root
+    /// view reacts to `openFindRequests`); the sheet is the view's to show.
+    @discardableResult
+    public func correctionRowTapped() -> CorrectionRowIntent {
+        guard correction != nil else {
+            requestFind()
+            return .openFind
         }
-        globals = store.globals()
-        refreshRemembered()  // devices without a profile follow the default
-        refreshProfile()
-        succeeded(.ended)
+        return .showCorrectionSheet
     }
 
-    public var newDeviceDefaultName: String { presetName(globals.newDeviceDefaultPresetId) }
-
-    /// The presets a new device can start with: built-ins and named user
-    /// presets, not a device's own Custom preset.
-    public var newDeviceDefaultChoices: [PresetInfo] {
-        presets.filter { !$0.id.hasPrefix(Self.customPrefix) }
+    /// The one trigger for "open Find": the empty CORRECTION row and the
+    /// sheet's "Replace from Find" (the old correction stays until a new one
+    /// is applied).
+    public func requestFind() {
+        openFindRequests += 1
     }
+
+    /// What a correction belongs to: the output and its active headphones
+    /// (nil is Default). A sheet captures it when it opens, so a replug or a
+    /// headphones switch under an open sheet can never retarget its actions.
+    public struct CorrectionTarget: Equatable, Identifiable {
+        public let deviceId: String
+        public let headphonesId: String?
+        public var id: String { deviceId + "/" + (headphonesId ?? "") }
+    }
+
+    public var correctionTarget: CorrectionTarget {
+        CorrectionTarget(deviceId: output.deviceId, headphonesId: activeHeadphonesId)
+    }
+
+    public enum RemoveOutcome: Equatable {
+        case removed
+        /// The output or headphones changed since the target was captured;
+        /// nothing was touched.
+        case staleTarget
+        /// The store refused; `status` says so.
+        case failed
+    }
+
+    /// Removes the correction of `target` if it is still what plays; refuses
+    /// (touching nothing) when the output or headphones have changed.
+    public func removeCorrection(of target: CorrectionTarget) -> RemoveOutcome {
+        guard target == correctionTarget else { return .staleTarget }
+        return clearCorrection() ? .removed : .failed
+    }
+
+    /// The "Editing: Correction | Sound" switch is shown only when the
+    /// playing output has a correction to edit.
+    public var showsLayerSwitch: Bool { correction != nil }
 
     /// What "Check my setup" needs to know about this app's settings.
     public var diagnosticsContext: DiagnosticsContext {

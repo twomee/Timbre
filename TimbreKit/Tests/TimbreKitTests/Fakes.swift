@@ -1,14 +1,54 @@
 import Foundation
+import TimbreStoreObjC
 
 @testable import TimbreKit
 
 /// An in-memory store with the semantics of docs/STORE.md: per-device profiles
-/// with kind defaults, built-in and user presets, corrections, remembered outputs.
+/// with kind defaults, built-in and user presets, corrections, remembered
+/// outputs, and headphones (the Sound and Correction follow the active entry).
 final class FakeStore: SettingsStoring {
+    struct Headphones: Equatable {
+        var id: String
+        var name: String
+        var soundPresetId: String?
+        var correction: Correction?
+    }
+
     struct Profile: Equatable {
         var enabled: Bool?
         var soundPresetId: String?
         var correction: Correction?
+        var headphones: [Headphones] = []
+        var activeHeadphones: String?
+
+        /// The active entry's index; nil for Default (absent or stale).
+        var activeIndex: Int? {
+            guard let active = activeHeadphones else { return nil }
+            return headphones.firstIndex { $0.id == active }
+        }
+
+        /// The Sound of the active headphones, or Default's.
+        var activeSound: String? {
+            get { activeIndex.map { headphones[$0].soundPresetId } ?? soundPresetId }
+            set {
+                if let index = activeIndex {
+                    headphones[index].soundPresetId = newValue
+                } else {
+                    soundPresetId = newValue
+                }
+            }
+        }
+
+        var activeCorrection: Correction? {
+            get { activeIndex.map { headphones[$0].correction } ?? correction }
+            set {
+                if let index = activeIndex {
+                    headphones[index].correction = newValue
+                } else {
+                    correction = newValue
+                }
+            }
+        }
     }
 
     /// Everything the store holds, so a test can assert "nothing was written".
@@ -50,7 +90,8 @@ final class FakeStore: SettingsStoring {
         let stored = profiles[deviceId]
         return ProfileState(
             enabled: stored?.enabled ?? (kind != .speaker),
-            soundPresetId: stored?.soundPresetId ?? global.newDeviceDefaultPresetId)
+            soundPresetId: stored?.activeSound ?? "builtin.flat",
+            headphonesId: stored?.activeIndex.map { stored?.headphones[$0].id } ?? nil)
     }
 
     private func update(_ deviceId: String, kind: OutputKind, _ body: (inout Profile) -> Void) {
@@ -66,25 +107,28 @@ final class FakeStore: SettingsStoring {
 
     func setSoundPresetId(_ presetId: String, deviceId: String, kind: OutputKind) {
         guard !presetId.isEmpty else { return }
-        update(deviceId, kind: kind) { $0.soundPresetId = presetId }
+        update(deviceId, kind: kind) { $0.activeSound = presetId }
     }
 
-    func correction(deviceId: String) -> Correction? { profiles[deviceId]?.correction }
+    func correction(deviceId: String) -> Correction? { profiles[deviceId]?.activeCorrection }
 
     /// Makes every non-nil correction write fail, as a store that refuses it.
     var refusesCorrections = false
+    /// Makes removing a correction fail.
+    var refusesCorrectionClears = false
 
     func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) -> Bool {
         layerWrites += 1
         guard let correction else {
-            if profiles[deviceId] != nil { profiles[deviceId]?.correction = nil }
+            if refusesCorrectionClears { return false }
+            if profiles[deviceId] != nil { profiles[deviceId]?.activeCorrection = nil }
             return true
         }
         // A correction with no enabled filter is refused and the stored one kept.
         guard !refusesCorrections, correction.filters.contains(where: \.enabled) else {
             return false
         }
-        update(deviceId, kind: kind) { $0.correction = correction }
+        update(deviceId, kind: kind) { $0.activeCorrection = correction }
         return true
     }
 
@@ -134,12 +178,66 @@ final class FakeStore: SettingsStoring {
     func deleteUserPreset(_ presetId: String) -> Bool {
         guard users.contains(where: { $0.id == presetId }) else { return false }
         users.removeAll { $0.id == presetId }
-        for (id, profile) in profiles where profile.soundPresetId == presetId {
-            profiles[id]?.soundPresetId = nil
+        for (id, profile) in profiles {
+            if profile.soundPresetId == presetId { profiles[id]?.soundPresetId = nil }
+            for index in profile.headphones.indices
+            where profile.headphones[index].soundPresetId == presetId {
+                profiles[id]?.headphones[index].soundPresetId = nil
+            }
         }
-        if global.newDeviceDefaultPresetId == presetId {
-            global.newDeviceDefaultPresetId = "builtin.flat"
+        return true
+    }
+
+    // MARK: - Headphones
+
+    /// Makes every headphones write fail, as a store that refuses it.
+    var refusesHeadphonesWrites = false
+
+    func headphones(deviceId: String) -> [HeadphonesInfo] {
+        (profiles[deviceId]?.headphones ?? []).map { HeadphonesInfo(id: $0.id, name: $0.name) }
+    }
+
+    func addHeadphones(named name: String, deviceId: String, kind: OutputKind) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !refusesHeadphonesWrites, !trimmed.isEmpty, !deviceId.isEmpty else { return nil }
+        nextId += 1
+        let id = "hp.\(nextId)"
+        update(deviceId, kind: kind) {
+            $0.headphones.append(Headphones(id: id, name: trimmed))
+            $0.activeHeadphones = id
         }
+        return id
+    }
+
+    func renameHeadphones(_ id: String, to name: String, deviceId: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !refusesHeadphonesWrites, !trimmed.isEmpty,
+            let index = profiles[deviceId]?.headphones.firstIndex(where: { $0.id == id })
+        else { return false }
+        profiles[deviceId]?.headphones[index].name = trimmed
+        return true
+    }
+
+    func deleteHeadphones(_ id: String, deviceId: String) -> Bool {
+        guard !refusesHeadphonesWrites,
+            profiles[deviceId]?.headphones.contains(where: { $0.id == id }) == true
+        else { return false }
+        profiles[deviceId]?.headphones.removeAll { $0.id == id }
+        if profiles[deviceId]?.activeHeadphones == id { profiles[deviceId]?.activeHeadphones = nil }
+        _ = deleteUserPreset(TMBStore.customPresetId(forDeviceId: deviceId, headphonesId: id))
+        return true
+    }
+
+    func setActiveHeadphones(_ id: String?, deviceId: String, kind: OutputKind) -> Bool {
+        guard !refusesHeadphonesWrites, !deviceId.isEmpty else { return false }
+        guard let id else {
+            if profiles[deviceId] != nil { profiles[deviceId]?.activeHeadphones = nil }
+            return true
+        }
+        guard profiles[deviceId]?.headphones.contains(where: { $0.id == id }) == true else {
+            return false
+        }
+        profiles[deviceId]?.activeHeadphones = id
         return true
     }
 
@@ -154,6 +252,13 @@ final class FakeStore: SettingsStoring {
     }
 
     func globals() -> GlobalSettings { global }
+
+    /// Makes every master-switch write a no-op, as a store that lost it.
+    var refusesMasterWrites = false
+    func setMasterEnabled(_ on: Bool) {
+        guard !refusesMasterWrites else { return }
+        global.enabled = on
+    }
     func setAutoPreamp(_ on: Bool) { global.autoPreamp = on }
 
     func setPreamp(_ db: Double) {
@@ -166,12 +271,6 @@ final class FakeStore: SettingsStoring {
     func setAudiomxd(_ on: Bool) { global.audiomxd = on }
     func setMediaserverd(_ on: Bool) { global.mediaserverd = on }
     func setVerbose(_ on: Bool) { global.verbose = on }
-
-    func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
-        guard filters(presetId: presetId) != nil else { return false }
-        global.newDeviceDefaultPresetId = presetId
-        return true
-    }
 }
 
 /// The only way to publish is the coalescing entry point, as in

@@ -7,6 +7,17 @@ struct AboutView: View {
     static let autoEqURL = URL(string: "https://github.com/jaakkopasanen/AutoEq")!
     @ObservedObject var find: FindModel
 
+    /// Where corrections come from, true for the build: the AUTOEQ_SEARCH=0
+    /// build cannot fetch anything, so it only names pasting and importing.
+    private static let source =
+        BuildFeatures.autoEqSearch
+        ? "Corrections come from the AutoEq project by Jaakko Pasanen."
+        : "Corrections are pasted or imported, usually from the AutoEq project by Jaakko Pasanen."
+    private static let dataUse =
+        BuildFeatures.autoEqSearch
+        ? "Measurement data belongs to its sources; Timbre fetches it on request and never redistributes it."
+        : "Measurement data belongs to its sources. This build never fetches it: you paste or import each correction, and Timbre never redistributes it."
+
     private var version: String {
         PackageVersion.current() ?? ""
     }
@@ -31,7 +42,7 @@ struct AboutView: View {
 
                     SectionLabel("Headphone corrections")
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Corrections come from the AutoEq project by Jaakko Pasanen.")
+                        Text(Self.source)
                             .font(.system(size: 13))
                         Text("AutoEq's code is under the MIT licence.")
                             .font(.system(size: 13))
@@ -40,10 +51,8 @@ struct AboutView: View {
                             .foregroundColor(Theme.secondaryAccent)
                         Text("Corrections you import keep their source name.")
                             .font(.system(size: 13))
-                        Text(
-                            "Measurement data belongs to its sources; Timbre fetches it on request and never redistributes it."
-                        )
-                        .font(.system(size: 13))
+                        Text(Self.dataUse)
+                            .font(.system(size: 13))
                         Text("Timbre is not affiliated with AutoEq or with any measurement source.")
                             .font(.system(size: 11))
                             .opacity(0.6)

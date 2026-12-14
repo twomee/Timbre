@@ -122,6 +122,17 @@ final class AutoEqIndexTests: XCTestCase {
         }
     }
 
+    /// A hostile index can repeat a bullet. Equal entries would be equal
+    /// SwiftUI ids in the results list, so only the first is kept; the
+    /// repeat counts as skipped. Entries that differ in any field all stay.
+    func testParseDropsDuplicateEntries() {
+        let line = "- [Zeta One](./Lab%20Alpha/rig%20x/Zeta%20One) by Lab Alpha on rig"
+        let other = "- [Zeta One](./Bench%20Beta/rig%20x/Zeta%20One) by Bench Beta on rig"
+        let result = parse([line, line, other, line].joined(separator: "\n"))
+        XCTAssertEqual(result.entries.map(\.source), ["Lab Alpha", "Bench Beta"])
+        XCTAssertEqual(result.skipped, 2)
+    }
+
     func testParseKeepsParenthesesInNamesAndPaths() {
         let result = parse("- [M (2020) v2](./S/r/M%20(2020)%20v2) by S (old) on r 1\n")
         XCTAssertEqual(

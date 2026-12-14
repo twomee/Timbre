@@ -31,9 +31,12 @@ struct RootView: View {
 
     private func openPendingFind() {
         guard let query = model.takePendingFind() else { return }
-        // Filled in even with search off: the field is hidden and nothing is
-        // fetched (FindModel), but the text is there when search is turned on.
-        if !query.isEmpty { find.query = query }
+        // Every request states the search text: "" (the speaker's or an
+        // adapter's empty CORRECTION row, "Replace from Find", a bare link)
+        // clears an older one, so Find opens to the plain list. Filled in
+        // even with search off: the field is hidden and nothing is fetched
+        // (FindModel), but the text is there when search is turned on.
+        find.query = query
         selection = .find
     }
 

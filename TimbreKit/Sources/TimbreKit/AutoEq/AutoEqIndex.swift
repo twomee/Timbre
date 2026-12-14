@@ -32,7 +32,7 @@ public struct AutoEqEntry: Equatable, Hashable, Sendable {
 /// before those checks (they stay in `path`, which is what is fetched). The
 /// name must equal the model folder, the last path segment, as it does for
 /// every real entry; so a line cannot label one model's file with another
-/// model's name.
+/// model's name. A repeat of an entry already parsed is skipped too.
 ///
 /// The credit is split at the first " on ": no real source contains " on "
 /// (checked against the full index on 2026-12-14).
@@ -48,10 +48,15 @@ public enum AutoEqIndex {
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
 
         var entries: [AutoEqEntry] = []
+        // A repeated entry would be a duplicate SwiftUI id in the results
+        // list (the wrong row highlights): the first copy is kept.
+        var seen = Set<AutoEqEntry>()
         var skipped = 0
         // `split` on Character treats "\r\n" as one newline.
         for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("- ") {
-            if line.utf8.count <= maxLineBytes, let entry = parseLine(line) {
+            if line.utf8.count <= maxLineBytes, let entry = parseLine(line),
+                seen.insert(entry).inserted
+            {
                 entries.append(entry)
             } else {
                 skipped += 1

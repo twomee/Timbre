@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #include <unistd.h>
 
+#include "TMBNewDeviceNotifier.h"
 #include "TMBOutput.h"
 #include "TMBPublisher.h"
 #include "TMBRouteWatcher.h"
@@ -11,6 +12,56 @@
 #include "check.h"
 
 int g_failures, g_checks;
+
+/* Records what would be posted; no UserNotifications anywhere. */
+@interface FakePoster : NSObject <TMBNotificationPosting>
+@property(nonatomic, readonly) NSMutableArray<NSDictionary *> *posts;
+@end
+
+@implementation FakePoster
+- (instancetype)init
+{
+	if ((self = [super init])) _posts = [NSMutableArray array];
+	return self;
+}
+- (void)postTitle:(NSString *)t body:(NSString *)b url:(NSURL *)u identifier:(NSString *)i
+{
+	[_posts addObject:@{@"title" : t, @"body" : b, @"url" : u.absoluteString, @"id" : i}];
+}
+@end
+
+static NSString *suiteFor(NSString *tag)
+{
+	return [NSString stringWithFormat:@"com.timbreeq.tests.notifier.%@.%d", tag, getpid()];
+}
+
+static NSUserDefaults *freshDefaults(NSString *tag)
+{
+	NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suiteFor(tag)];
+	[defaults removePersistentDomainForName:suiteFor(tag)];
+	return defaults;
+}
+
+/* The publisher runs with its hooks: nothing reaches notifyd. */
+static void hookPublisher(TMBStore *store)
+{
+	[TMBPublisher setStoreForTesting:store];
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		(void)c;
+		return YES;
+	}];
+	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
+		return nil;
+	}];
+}
+
+static void unhookPublisher(void)
+{
+	[TMBPublisher waitForPendingPublishesForTesting];
+	[TMBPublisher setStoreForTesting:nil];
+	[TMBPublisher setOutputProviderForTesting:nil];
+	[TMBPublisher setPublishHookForTesting:nil];
+}
 
 static void testHandler(void)
 {
@@ -30,9 +81,10 @@ static void testHandler(void)
 	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
 		return current;
 	}];
+	FakePoster *poster = [FakePoster new];
 
 	/* nil route: no record, no publish. */
-	[TMBRouteWatcher handleOutput:nil store:store];
+	[TMBRouteWatcher handleOutput:nil store:store poster:poster];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 0);
 	CHECK(![defaults objectForKey:@"seen.speaker"]);
@@ -40,7 +92,7 @@ static void testHandler(void)
 	/* A call route is ignored (and never recorded). */
 	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"u1" name:@"Buds"];
 	current = hfp;
-	[TMBRouteWatcher handleOutput:hfp store:store];
+	[TMBRouteWatcher handleOutput:hfp store:store poster:poster];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 0);
 	CHECK(![defaults objectForKey:@"seen.bt.u1"]);
@@ -50,14 +102,14 @@ static void testHandler(void)
 	                                            uid:@"u1"
 	                                           name:@"Buds"];
 	current = a2dp;
-	[TMBRouteWatcher handleOutput:a2dp store:store];
+	[TMBRouteWatcher handleOutput:a2dp store:store poster:poster];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 1);
 	CHECK([defaults objectForKey:@"seen.bt.u1"] != nil);
 
 	/* The same device again: already seen, still republishes. */
 	CHECK(![store recordSeenDeviceId:a2dp.deviceId kind:a2dp.kind name:a2dp.displayName]);
-	[TMBRouteWatcher handleOutput:a2dp store:store];
+	[TMBRouteWatcher handleOutput:a2dp store:store poster:poster];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 2);
 
@@ -107,11 +159,328 @@ static void testRecordSeenOutput(void)
 	[defaults removePersistentDomainForName:suite];
 }
 
+/* A true first sighting of a non-speaker playback output posts once; a known
+ * device (a route change back, or after a respring) never does. The boot path
+ * records without posting. */
+static void testNotifiesOnlyNewNonSpeakerWhenOn(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"new");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	FakePoster *poster = [FakePoster new];
+
+	TMBOutput *speaker = [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"Speaker"];
+	[TMBRouteWatcher handleOutput:speaker store:store poster:poster];
+	CHECK([defaults objectForKey:@"seen.speaker"] != nil); /* recorded */
+	CHECK(poster.posts.count == 0);                        /* never offered */
+
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio"
+	                                           uid:@"moondrop-1"
+	                                          name:@"Moondrop Dongle"];
+	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	CHECK(poster.posts.count == 1);
+	NSDictionary *post = poster.posts.firstObject;
+	CHECK([post[@"title"] isEqualToString:@"Find a correction for Moondrop Dongle?"]);
+	CHECK([post[@"body"]
+	        isEqualToString:@"Timbre can look up a measured fix for these headphones."]);
+	CHECK([post[@"url"] isEqualToString:@"timbre://find?q=Moondrop%20Dongle"]);
+	CHECK([post[@"id"]
+	        isEqualToString:[@"com.timbreeq.newdevice." stringByAppendingString:usb.deviceId]]);
+
+	/* Back to the speaker, then the same adapter again: known, no post. */
+	[TMBRouteWatcher handleOutput:speaker store:store poster:poster];
+	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	CHECK(poster.posts.count == 1);
+
+	/* A respring: a new store over the same domain. The boot path records a
+	 * device it has never seen but does not post; the next route event for it
+	 * finds it known. A device seen before the respring stays known. */
+	TMBStore *afterRespring = [[TMBStore alloc] initWithDefaults:defaults];
+	TMBOutput *wired = [TMBOutput outputWithPortType:@"Headphones" uid:@"" name:@"Headphones"];
+	[TMBRouteWatcher recordSeenOutput:wired store:afterRespring];
+	[TMBRouteWatcher handleOutput:wired store:afterRespring poster:poster];
+	[TMBRouteWatcher handleOutput:usb store:afterRespring poster:poster];
+	CHECK(poster.posts.count == 1);
+
+	/* Another new device: one more post, with its own identifier. */
+	TMBOutput *buds = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
+	                                            uid:@"AA:BB-tacl"
+	                                           name:@"KZ ZSN & Co"];
+	[TMBRouteWatcher handleOutput:buds store:afterRespring poster:poster];
+	CHECK(poster.posts.count == 2);
+	CHECK([poster.posts[1][@"id"] isEqualToString:@"com.timbreeq.newdevice.bt.AA:BB"]);
+	/* Its HFP side (a call) is the same device and a call route: nothing. */
+	TMBOutput *budsCall = [TMBOutput outputWithPortType:@"BluetoothHFP"
+	                                                uid:@"AA:BB-tsco"
+	                                               name:@"KZ ZSN & Co"];
+	[TMBRouteWatcher handleOutput:budsCall store:afterRespring poster:poster];
+	CHECK(poster.posts.count == 2);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"new")];
+}
+
+/* The setting off, a call route, the receiver, no route: nothing is posted.
+ * A device first seen while the setting was off is never offered later. */
+static void testNoNotifyWhenOffOrCallRoute(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"off");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	FakePoster *poster = [FakePoster new];
+
+	[store setOfferCorrectionForNewDevices:NO]; /* the app's write, here for the test */
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"d1" name:@"Dongle"];
+	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	CHECK([defaults objectForKey:[@"seen." stringByAppendingString:usb.deviceId]] != nil);
+	CHECK(poster.posts.count == 0);
+	[store setOfferCorrectionForNewDevices:YES];
+	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	CHECK(poster.posts.count == 0); /* already seen */
+
+	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"C:D" name:@"Car"];
+	TMBOutput *receiver = [TMBOutput outputWithPortType:@"Receiver" uid:@"" name:@"Receiver"];
+	[TMBRouteWatcher handleOutput:hfp store:store poster:poster];
+	[TMBRouteWatcher handleOutput:receiver store:store poster:poster];
+	[TMBRouteWatcher handleOutput:nil store:store poster:poster];
+	CHECK(poster.posts.count == 0);
+
+	/* The notifier's own guards, called directly. */
+	TMBOutput *speaker = [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"Speaker"];
+	TMBOutput *fresh = [TMBOutput outputWithPortType:@"USBAudio" uid:@"d2" name:@"DAC"];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:speaker store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:hfp store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:receiver store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:nil store:store poster:poster];
+	CHECK(poster.posts.count == 0);
+	[store setOfferCorrectionForNewDevices:NO];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	CHECK(poster.posts.count == 0);
+	[store setOfferCorrectionForNewDevices:YES];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	CHECK(poster.posts.count == 1);
+
+	/* The notifier reads the setting and writes nothing. */
+	NSDictionary *before = [defaults dictionaryRepresentation];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	CHECK([[defaults dictionaryRepresentation] isEqual:before]);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"off")];
+}
+
+/* The name is percent-encoded with URLQueryAllowedCharacterSet minus &=+#. */
+static void testNotificationURLEncodesName(void)
+{
+	CHECK([[TMBNewDeviceNotifier findURLForName:@"KZ ZSN & Co"].absoluteString
+	        isEqualToString:@"timbre://find?q=KZ%20ZSN%20%26%20Co"]);
+	CHECK([[TMBNewDeviceNotifier findURLForName:@"a=b+c#d%e?f/g"].absoluteString
+	        isEqualToString:@"timbre://find?q=a%3Db%2Bc%23d%25e?f/g"]);
+	CHECK([[TMBNewDeviceNotifier findURLForName:@"Sennheiser HD 800 S"].absoluteString
+	        isEqualToString:@"timbre://find?q=Sennheiser%20HD%20800%20S"]);
+	NSURLComponents *c =
+	        [NSURLComponents componentsWithURL:[TMBNewDeviceNotifier findURLForName:@"Ü & 😀"]
+	                   resolvingAgainstBaseURL:NO];
+	CHECK(c.queryItems.count == 1);
+	CHECK([c.queryItems.firstObject.value isEqualToString:@"Ü & 😀"]);
+}
+
+/* A system-supplied name can hold anything: control and bidi characters,
+ * newlines, a query of its own, thousands of characters. The title and the
+ * link get the cleaned name, capped at 128 scalars before encoding; one that
+ * cleans to nothing posts nothing. */
+static void testHostileNameIsSanitised(void)
+{
+	NSMutableString *hostile =
+	        [NSMutableString stringWithString:@"‮evil\n\r\t\x01​ name&q=x#frag "];
+	for (int i = 0; i < 400; i++)
+		[hostile appendString:@"A"];
+	NSString *clean = [TMBNewDeviceNotifier sanitizedName:hostile];
+	CHECK([clean hasPrefix:@"evil name&q=x#frag AAA"]);
+	__block NSUInteger scalars = 0;
+	[clean enumerateSubstringsInRange:NSMakeRange(0, clean.length)
+	                          options:NSStringEnumerationByComposedCharacterSequences
+	                       usingBlock:^(NSString *sub, NSRange r1, NSRange r2, BOOL *stop) {
+		                       (void)r1, (void)r2, (void)stop;
+		                       scalars += [sub lengthOfBytesUsingEncoding:
+		                                                  NSUTF32StringEncoding] /
+		                                  4;
+	                       }];
+	CHECK(scalars == 128);
+	CHECK([clean rangeOfCharacterFromSet:[NSCharacterSet controlCharacterSet]].location ==
+	      NSNotFound);
+	CHECK([clean rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location ==
+	      NSNotFound);
+
+	/* An emoji at the cap is not split into half a surrogate pair. */
+	NSMutableString *emoji = [NSMutableString string];
+	for (int i = 0; i < 127; i++)
+		[emoji appendString:@"a"];
+	[emoji appendString:@"😀😀"];
+	NSString *cut = [TMBNewDeviceNotifier sanitizedName:emoji];
+	CHECK([cut hasSuffix:@"a😀"]);
+	CHECK(cut.length == 129); /* 127 + one surrogate pair */
+
+	NSUserDefaults *defaults = freshDefaults(@"hostile");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	FakePoster *poster = [FakePoster new];
+	TMBOutput *bad = [TMBOutput outputWithPortType:@"USBAudio" uid:@"h1" name:hostile];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:bad store:store poster:poster];
+	CHECK(poster.posts.count == 1);
+	NSString *title = poster.posts.firstObject[@"title"];
+	NSString *expected = [NSString stringWithFormat:@"Find a correction for %@?", clean];
+	CHECK([title isEqualToString:expected]);
+	NSURLComponents *c =
+	        [NSURLComponents componentsWithString:poster.posts.firstObject[@"url"]];
+	CHECK([c.scheme isEqualToString:@"timbre"] && [c.host isEqualToString:@"find"]);
+	CHECK(c.queryItems.count == 1);
+	CHECK([c.queryItems.firstObject.name isEqualToString:@"q"]);
+	CHECK([c.queryItems.firstObject.value isEqualToString:clean]);
+	CHECK(c.fragment == nil);
+
+	/* Nothing left after cleaning: no post. */
+	TMBOutput *blank = [TMBOutput outputWithPortType:@"USBAudio"
+	                                             uid:@"h2"
+	                                            name:@"‮​\x01 \n"];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:blank store:store poster:poster];
+	CHECK(poster.posts.count == 1);
+	CHECK([[TMBNewDeviceNotifier sanitizedName:@"  \x7f "] isEqualToString:@""]);
+	[defaults removePersistentDomainForName:suiteFor(@"hostile")];
+}
+
+#pragma mark - the live poster, over fake UserNotifications classes
+
+static NSInteger gFakeAuthorization;
+static NSMutableArray *gFakeRequests;
+
+@interface FakeUNSettings : NSObject
+@property(nonatomic) NSInteger authorizationStatus;
+@end
+@implementation FakeUNSettings
+@end
+
+@interface FakeUNCenter : NSObject
+@property(nonatomic, copy) NSString *bundleIdentifier;
+@end
+@implementation FakeUNCenter
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier
+{
+	if ((self = [super init])) _bundleIdentifier = [bundleIdentifier copy];
+	return self;
+}
+- (void)getNotificationSettingsWithCompletionHandler:(void (^)(id))handler
+{
+	FakeUNSettings *s = [FakeUNSettings new];
+	s.authorizationStatus = gFakeAuthorization;
+	handler(s);
+}
+- (void)addNotificationRequest:(id)request withCompletionHandler:(void (^)(NSError *))handler
+{
+	[gFakeRequests addObject:@[ self.bundleIdentifier, request ]];
+	if (handler) handler(nil);
+}
+@end
+
+/* A center without the private initializer (an iOS that dropped it). */
+@interface FakeUNCenterWithoutInit : NSObject
+@end
+@implementation FakeUNCenterWithoutInit
+@end
+
+@interface FakeUNContent : NSObject
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic, copy) NSString *body;
+@property(nonatomic, copy) NSDictionary *userInfo;
+@end
+@implementation FakeUNContent
+@end
+
+@interface FakeUNRequest : NSObject
+@property(nonatomic, copy) NSString *identifier;
+@property(nonatomic, strong) id content;
++ (instancetype)requestWithIdentifier:(NSString *)identifier
+                              content:(id)content
+                              trigger:(id)trigger;
+@end
+@implementation FakeUNRequest
++ (instancetype)requestWithIdentifier:(NSString *)identifier content:(id)content trigger:(id)trigger
+{
+	(void)trigger;
+	FakeUNRequest *r = [self new];
+	r.identifier = identifier;
+	r.content = content;
+	return r;
+}
+@end
+
+/* Review Focus 4: a missing private initializer or a denied permission posts
+ * nothing, never crashes, never retries, and logs one line. */
+static void testLivePosterGuardsMissingAPIAndAuthorization(void)
+{
+	gFakeRequests = [NSMutableArray array];
+	NSURL *url = [NSURL URLWithString:@"timbre://find?q=DAC"];
+
+	TMBLiveNotificationPoster *missing = [[TMBLiveNotificationPoster alloc]
+	        initWithCenterClass:[FakeUNCenterWithoutInit class]
+	               contentClass:[FakeUNContent class]
+	               requestClass:[FakeUNRequest class]
+	           bundleIdentifier:@"com.timbreeq.app"];
+	CHECK(!missing.available);
+	[missing postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	[missing postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gFakeRequests.count == 0);
+	CHECK(missing.failureLogCount == 1);
+
+	TMBLiveNotificationPoster *noClass =
+	        [[TMBLiveNotificationPoster alloc] initWithCenterClass:Nil
+	                                                  contentClass:Nil
+	                                                  requestClass:Nil
+	                                              bundleIdentifier:@"com.timbreeq.app"];
+	CHECK(!noClass.available);
+	[noClass postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(noClass.failureLogCount == 1);
+
+	TMBLiveNotificationPoster *live =
+	        [[TMBLiveNotificationPoster alloc] initWithCenterClass:[FakeUNCenter class]
+	                                                  contentClass:[FakeUNContent class]
+	                                                  requestClass:[FakeUNRequest class]
+	                                              bundleIdentifier:@"com.timbreeq.app"];
+	CHECK(live.available);
+	gFakeAuthorization = 1; /* denied */
+	[live postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	gFakeAuthorization = 0; /* not determined */
+	[live postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gFakeRequests.count == 0);
+	CHECK(live.failureLogCount == 1);
+
+	gFakeAuthorization = 2; /* authorized */
+	[live postTitle:@"Find a correction for DAC?"
+	              body:@"Timbre can look up a measured fix for these headphones."
+	               url:url
+	        identifier:@"com.timbreeq.newdevice.usb.d1"];
+	CHECK(gFakeRequests.count == 1);
+	CHECK([gFakeRequests.firstObject[0] isEqualToString:@"com.timbreeq.app"]);
+	FakeUNRequest *request = gFakeRequests.firstObject[1];
+	CHECK([request.identifier isEqualToString:@"com.timbreeq.newdevice.usb.d1"]);
+	FakeUNContent *content = request.content;
+	CHECK([content.title isEqualToString:@"Find a correction for DAC?"]);
+	CHECK([content.userInfo[@"url"] isEqualToString:@"timbre://find?q=DAC"]);
+	gFakeAuthorization = 3; /* provisional delivers quietly */
+	[live postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gFakeRequests.count == 2);
+	CHECK(live.failureLogCount == 1);
+}
+
 int main(void)
 {
 	@autoreleasepool {
 		RUN(testHandler);
 		RUN(testRecordSeenOutput);
+		RUN(testNotifiesOnlyNewNonSpeakerWhenOn);
+		RUN(testNoNotifyWhenOffOrCallRoute);
+		RUN(testNotificationURLEncodesName);
+		RUN(testHostileNameIsSanitised);
+		RUN(testLivePosterGuardsMissingAPIAndAuthorization);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

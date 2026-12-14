@@ -11,6 +11,7 @@
 
 #import "../Shared/TMBOutput.h"
 #import "../Shared/TMBStore.h"
+#import "TMBNewDeviceNotifier.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -23,16 +24,22 @@ NS_ASSUME_NONNULL_BEGIN
  * have a config after a reboot even if the route is still empty. */
 + (void)start;
 
-/* Records the output in `store` (logs "new device" when it is new). nil
- * output or a call route: nothing happens. Used by the event handler and by
- * the boot path, which then publishes unconditionally. Exposed for host
- * tests. */
-+ (void)recordSeenOutput:(nullable TMBOutput *)output store:(TMBStore *)store;
+/* Records the output in `store` (logs "new device" when it is new) and
+ * returns YES when it was new. nil output or a call route: nothing happens
+ * (NO). Used by the event handler and by the boot path, which then publishes
+ * unconditionally. The boot path never offers a correction: it runs at every
+ * respring, so only a route change can be a device's first connection.
+ * Exposed for host tests. */
++ (BOOL)recordSeenOutput:(nullable TMBOutput *)output store:(TMBStore *)store;
 
 /* The event handler's body. nil output or a call route: nothing happens.
- * Otherwise records the device in `store` (logs "new device" when it is new)
- * and publishes for the current output. Exposed for host tests. */
-+ (void)handleOutput:(nullable TMBOutput *)output store:(TMBStore *)store;
+ * Otherwise records the device in `store`; when it is new, offers a
+ * correction through `poster` (TMBNewDeviceNotifier decides; nil means the
+ * live poster, created only then). Then publishes for the current output.
+ * Exposed for host tests. */
++ (void)handleOutput:(nullable TMBOutput *)output
+               store:(TMBStore *)store
+              poster:(nullable id<TMBNotificationPosting>)poster;
 
 @end
 

@@ -7,7 +7,8 @@ who may write them is the next section. The Objective-C implementation is `Share
 ```
 Domain  com.timbreeq.prefs
 Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6),
-        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO)
+        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO),
+        offerCorrectionForNewDevices (bool, YES)
 profile.<deviceId>  dict, written by the app only:
         enabled (bool), soundPresetId (string or absent),
         correction (dict or absent: source, model, rig strings; fetchedAt date;
@@ -58,6 +59,33 @@ can never overwrite an edit.
 | `target`                   | int    | 0                | 0 auto, 1 mixer, 2 output, 3 all; out of range = 0 |
 | `audiomxd`, `mediaserverd` | bool   | YES              | which daemons process audio        |
 | `verbose`                  | bool   | NO               | daemon logging                     |
+| `offerCorrectionForNewDevices` | bool | YES            | new-device offer; see below        |
+
+### `offerCorrectionForNewDevices`
+
+Whether SpringBoard offers a correction the first time it sees an output
+(`Tweak/TMBNewDeviceNotifier.m`). The app writes it (Settings, "Offer a
+correction for new headphones"); SpringBoard only reads it, through
+`-[TMBStore offerCorrectionForNewDevices]`, so the single-writer rule holds
+(`scripts/check_single_writer.py` covers `setOfferCorrectionForNewDevices:`
+like every other setter). The engine never reads it, so changing it publishes
+nothing.
+
+The offer is a local notification, "Find a correction for <name>?", posted
+for the app's bundle id through the private
+`-[UNUserNotificationCenter initWithBundleIdentifier:]` behind runtime checks.
+It is posted only when `recordSeenDeviceId:` returns YES from a route change
+(so once per device id, ever: `seen.*` outlives resprings and "Forget"), never
+from the boot path, never for the speaker or a call route, and only if the app
+has notification permission. Its identifier is
+`com.timbreeq.newdevice.<deviceId>`; tapping it opens
+`timbre://find?q=<name>` (the name cleaned and capped at 128 scalars, then
+percent-encoded with URLQueryAllowedCharacterSet minus `&=+#`).
+
+The EQ tab's "No correction for <name> yet" banner follows the same setting.
+Which banners the user closed is app-local (`UserDefaults.standard`,
+`newDeviceBannerDismissed`, at most 200 device ids), as is the permission
+card's "Not now" (`notificationCardDismissed`); neither is in this domain.
 
 ## `profile.<deviceId>`
 

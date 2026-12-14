@@ -809,6 +809,35 @@ static void testSetMasterEnabledRoundTrips(void)
 	tearDownSuite();
 }
 
+/* offerCorrectionForNewDevices (docs/STORE.md): a global, YES when absent or
+ * not a bool-like value, written by the app only. Writing it touches no other key. */
+static void testOfferSettingRoundTripsDefaultYes(void)
+{
+	setUpSuite();
+	CHECK([gStore offerCorrectionForNewDevices]); /* absent: on */
+	[gDefaults setObject:@"junk" forKey:@"offerCorrectionForNewDevices"];
+	CHECK([gStore offerCorrectionForNewDevices]); /* wrong type: the default */
+
+	[gStore setMasterEnabled:YES];
+	NSDictionary *before = [gDefaults persistentDomainForName:gSuiteName];
+	[gStore setOfferCorrectionForNewDevices:NO];
+	CHECK(![gStore offerCorrectionForNewDevices]);
+	CHECK([[gDefaults objectForKey:@"offerCorrectionForNewDevices"] isEqual:@NO]);
+	NSMutableDictionary *after = [[gDefaults persistentDomainForName:gSuiteName] mutableCopy];
+	after[@"offerCorrectionForNewDevices"] = before[@"offerCorrectionForNewDevices"];
+	CHECK([after isEqual:before]); /* only that key changed */
+
+	[gStore setOfferCorrectionForNewDevices:YES];
+	CHECK([gStore offerCorrectionForNewDevices]);
+	CHECK([[gDefaults objectForKey:@"offerCorrectionForNewDevices"] isEqual:@YES]);
+
+	/* A nil-suite store reads the default and ignores the write. */
+	TMBStore *readOnly = [[TMBStore alloc] initWithDefaults:nil];
+	[readOnly setOfferCorrectionForNewDevices:NO];
+	CHECK([readOnly offerCorrectionForNewDevices]);
+	tearDownSuite();
+}
+
 /* Free text is trimmed and capped (docs/STORE.md): preset names at 64 UTF-16
  * units, a correction's source, model and rig at 128, never splitting a
  * character. A paste of a few hundred KB can't bloat every profile read. */
@@ -1372,6 +1401,7 @@ int main(void)
 		RUN(testSetUserPresetFiltersUpserts);
 		RUN(testBuiltinPresetsListsEveryBuiltin);
 		RUN(testSetMasterEnabledRoundTrips);
+		RUN(testOfferSettingRoundTripsDefaultYes);
 		RUN(testFreeTextIsCapped);
 		RUN(testSoundNameRule);
 		RUN(testHeadphonesResolveActiveSoundAndCorrection);

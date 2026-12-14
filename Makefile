@@ -3,7 +3,9 @@
 # arm64e binaries for system daemons need Apple clang's arm64e ABI.
 # The tweak needs public frameworks only (AudioToolbox, Foundation), so any iOS
 # SDK Theos can use works; CI passes Theos' 16.5 SDK. The app picks its own SDK
-# (App/Makefile).
+# (App/Makefile). UserNotifications is deliberately not linked: the dylib is
+# injected into the audio daemons too, and only SpringBoard's new-device
+# notifier uses it, looking its classes up at runtime (TMBNewDeviceNotifier.m).
 export THEOS_PACKAGE_SCHEME ?= rootless
 export ARCHS ?= arm64 arm64e
 export TARGET ?= iphone:clang:16.5:15.0
@@ -17,7 +19,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Timbre
 
-Timbre_FILES = Tweak/Tweak.x Tweak/TMBRouteWatcher.m \
+Timbre_FILES = Tweak/Tweak.x Tweak/TMBRouteWatcher.m Tweak/TMBNewDeviceNotifier.m \
 	Shared/geq_dsp.c Shared/geq_settings.c Shared/geq_policy.c Shared/geq_stream.c \
 	Shared/geq_chain.c Shared/geq_xfade.c Shared/geq_wire.c Shared/geq_publish.c Shared/geq_config_slot.c Shared/geq_status.c Shared/geq_device.c Shared/geq_profile.c Shared/geq_cpu.c \
 	Shared/TMBPublisher.m Shared/TMBStore.m Shared/TMBOutput.m Shared/TMBOutputs.m

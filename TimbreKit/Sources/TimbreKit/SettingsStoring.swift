@@ -106,11 +106,14 @@ public struct GlobalSettings: Equatable {
     public var audiomxd: Bool
     public var mediaserverd: Bool
     public var verbose: Bool
+    /// SpringBoard offers a correction (a notification) the first time it sees
+    /// an output; the EQ tab's banner follows it too. Read by SpringBoard only.
+    public var offerCorrectionForNewDevices: Bool
 
     public init(
         enabled: Bool = true, autoPreamp: Bool = true, preamp: Double = 0,
         target: ProcessingTarget = .auto, audiomxd: Bool = true, mediaserverd: Bool = true,
-        verbose: Bool = false
+        verbose: Bool = false, offerCorrectionForNewDevices: Bool = true
     ) {
         self.enabled = enabled
         self.autoPreamp = autoPreamp
@@ -119,6 +122,7 @@ public struct GlobalSettings: Equatable {
         self.audiomxd = audiomxd
         self.mediaserverd = mediaserverd
         self.verbose = verbose
+        self.offerCorrectionForNewDevices = offerCorrectionForNewDevices
     }
 }
 
@@ -176,4 +180,5 @@ public protocol SettingsStoring: AnyObject {
     func setAudiomxd(_ on: Bool)
     func setMediaserverd(_ on: Bool)
     func setVerbose(_ on: Bool)
+    func setOfferCorrectionForNewDevices(_ on: Bool)
 }

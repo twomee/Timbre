@@ -16,6 +16,7 @@ static NSString *const kTarget = @"target";
 static NSString *const kAudiomxd = @"audiomxd";
 static NSString *const kMediaserverd = @"mediaserverd";
 static NSString *const kVerbose = @"verbose";
+static NSString *const kOfferCorrection = @"offerCorrectionForNewDevices";
 static NSString *const kProfilePrefix = @"profile.";
 static NSString *const kSeenPrefix = @"seen.";
 static NSString *const kUserPresets = @"presets.user";
@@ -1033,6 +1034,18 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 - (void)setVerbose:(BOOL)on
 {
 	[_defaults setBool:on forKey:kVerbose];
+}
+
+#pragma mark - new-device offer (read by SpringBoard, written by the app)
+
+- (BOOL)offerCorrectionForNewDevices
+{
+	return TMBBoolFrom([_defaults objectForKey:kOfferCorrection], YES);
+}
+
+- (void)setOfferCorrectionForNewDevices:(BOOL)on
+{
+	[_defaults setBool:on forKey:kOfferCorrection];
 }
 
 @end

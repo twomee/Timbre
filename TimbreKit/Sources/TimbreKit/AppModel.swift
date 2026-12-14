@@ -67,6 +67,10 @@ public final class AppModel: ObservableObject {
     /// the EQ screen. The root view reacts to the change and switches tabs; a
     /// counter needs no reset, so a repeated request is never missed.
     @Published public private(set) var openFindRequests = 0
+    /// The query the latest "open Find" request carries ("" for none), until
+    /// the root view takes it. Kept apart from the counter so a request made
+    /// before any view exists (a notification tap on a cold launch) waits.
+    private var pendingFind: String?
     /// Built-ins, then user presets in stored order.
     @Published public private(set) var presets: [PresetInfo] = []
     @Published public private(set) var rememberedOutputs: [RememberedOutput] = []
@@ -82,6 +86,7 @@ public final class AppModel: ObservableObject {
     private let outputs: OutputProviding
     private let clock: ThrottleClock
     private let scheduler: ThrottleScheduler
+    private let dismissals: NewDeviceBannerDismissals
     private var gesture = GestureGate()
     /// Layers edited in memory by a live gesture and not yet written.
     private var unwrittenLayers: Set<Layer> = []
@@ -93,13 +98,14 @@ public final class AppModel: ObservableObject {
 
     public init(
         store: SettingsStoring, publisher: Publishing, outputs: OutputProviding,
-        clock: ThrottleClock, scheduler: ThrottleScheduler
+        clock: ThrottleClock, scheduler: ThrottleScheduler, dismissals: NewDeviceBannerDismissals
     ) {
         self.store = store
         self.publisher = publisher
         self.outputs = outputs
         self.clock = clock
         self.scheduler = scheduler
+        self.dismissals = dismissals
         self.output = outputs.current()
         reload()
         outputs.onChange = { [weak self] in self?.reload() }
@@ -734,6 +740,44 @@ public final class AppModel: ObservableObject {
         writeGlobal(.ended) { $0.setVerbose(on) }
     }
 
+    /// "Offer a correction for new headphones". Stored, never published: only
+    /// SpringBoard reads it, from the store, when it sees a new device. A write
+    /// the store did not keep goes to the status line.
+    public func setOfferCorrectionForNewDevices(_ on: Bool) {
+        store.setOfferCorrectionForNewDevices(on)
+        globals = store.globals()
+        status = globals.offerCorrectionForNewDevices == on ? nil : .failure(Message.saveFailed)
+    }
+
+    // MARK: - New-device banner
+
+    /// "No correction for <name> yet": while the playing output has no
+    /// correction, is not the speaker or a call, the offer setting is on and
+    /// the user has not closed it for this device (app-local, so it stays
+    /// closed after a relaunch).
+    public var showsNewDeviceBanner: Bool {
+        globals.offerCorrectionForNewDevices && output.kind != .speaker && !output.isCallRoute
+            && correction == nil && !dismissals.isDismissed(deviceId: output.deviceId)
+    }
+
+    /// The output's name as the banner shows it and Find searches it: a
+    /// system-supplied name, cleaned and capped by the deep link's rule.
+    public var newDeviceBannerName: String {
+        let name = RootTab.cleanFindQuery(output.displayName)
+        return name.isEmpty ? output.kind.genericName : name
+    }
+
+    /// The banner's close button: hidden for this device from now on.
+    public func dismissNewDeviceBanner() {
+        objectWillChange.send()
+        dismissals.dismiss(deviceId: output.deviceId)
+    }
+
+    /// The banner's "Find one": Find, searching for the output's name.
+    public func findCorrectionFromBanner() {
+        requestFind(query: newDeviceBannerName)
+    }
+
     /// What the CORRECTION row does when tapped: there is nothing to edit or
     /// remove without a correction, so it goes to Find; with one it opens
     /// the correction's sheet.
@@ -753,11 +797,21 @@ public final class AppModel: ObservableObject {
         return .showCorrectionSheet
     }
 
-    /// The one trigger for "open Find": the empty CORRECTION row and the
+    /// The one trigger for "open Find": the empty CORRECTION row, the
     /// sheet's "Replace from Find" (the old correction stays until a new one
-    /// is applied).
-    public func requestFind() {
+    /// is applied), the new-device banner and a `timbre://find?q=` link or
+    /// notification, which pass the search text (cleaned by the link's rule).
+    public func requestFind(query: String? = nil) {
+        pendingFind = query.map(RootTab.cleanFindQuery) ?? ""
         openFindRequests += 1
+    }
+
+    /// The latest request's query ("" for none), once; nil when there is no
+    /// request waiting. The root view takes it when the counter changes and
+    /// when it first appears.
+    public func takePendingFind() -> String? {
+        defer { pendingFind = nil }
+        return pendingFind
     }
 
     /// What a correction belongs to: the output and its active headphones

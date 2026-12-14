@@ -205,6 +205,12 @@ enum {
 - (void)setMediaserverd:(BOOL)on;
 - (void)setVerbose:(BOOL)on;
 
+/* offerCorrectionForNewDevices (YES when absent or not a bool): whether
+ * SpringBoard offers a correction (a local notification) the first time it
+ * sees an output. SpringBoard only reads it; the app is its only writer. */
+- (BOOL)offerCorrectionForNewDevices;
+- (void)setOfferCorrectionForNewDevices:(BOOL)on;
+
 /* Records that a device was seen. Writes only seen.<deviceId> (SpringBoard
  * must never touch anything else). YES if the device was new. An empty
  * deviceId is a no-op returning NO. */

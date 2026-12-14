@@ -271,6 +271,26 @@ final class FakeStore: SettingsStoring {
     func setAudiomxd(_ on: Bool) { global.audiomxd = on }
     func setMediaserverd(_ on: Bool) { global.mediaserverd = on }
     func setVerbose(_ on: Bool) { global.verbose = on }
+
+    /// Makes every offerCorrectionForNewDevices write a no-op.
+    var refusesOfferWrites = false
+    func setOfferCorrectionForNewDevices(_ on: Bool) {
+        guard !refusesOfferWrites else { return }
+        global.offerCorrectionForNewDevices = on
+    }
+}
+
+/// The app-local new-device memory, in memory: dismissed banners in order,
+/// and the permission card's "Not now".
+final class InMemoryBannerDismissals: NewDeviceBannerDismissals, NotificationCardMemory {
+    private(set) var ids: [String] = []
+    var cardDismissed = false
+
+    func isDismissed(deviceId: String) -> Bool { ids.contains(deviceId) }
+
+    func dismiss(deviceId: String) {
+        if !ids.contains(deviceId) { ids.append(deviceId) }
+    }
 }
 
 /// The only way to publish is the coalescing entry point, as in

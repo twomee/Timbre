@@ -7,6 +7,7 @@ struct RootView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var check: CheckSetupModel
     @ObservedObject var find: FindModel
+    @ObservedObject var permission: NotificationPermissionModel
 
     var body: some View {
         TabView(selection: $selection) {
@@ -16,12 +17,23 @@ struct RootView: View {
                     .tag(tab)
             }
         }
-        // The EQ screen's empty CORRECTION row asks for Find through the model.
-        .onChange(of: model.openFindRequests) { _ in selection = .find }
+        // Every "open Find" goes through the model (the EQ screen's empty
+        // CORRECTION row, the new-device banner, a timbre://find link or a
+        // notification tap), with the search text when it has one. A request
+        // made before this view existed (a cold launch) is taken on appear.
+        .onChange(of: model.openFindRequests) { _ in openPendingFind() }
+        .onAppear(perform: openPendingFind)
         // The AutoEq index is asked for once per entry into Find. The rule is
         // FindModel.tabSelected's (tested there); a view's onAppear or task
         // could run again whenever SwiftUI rebuilds it, so never call open here.
         .onChange(of: selection) { find.tabSelected($0) }
+    }
+
+    private func openPendingFind() {
+        guard let query = model.takePendingFind() else { return }
+        // With search off the field is hidden: no query to keep.
+        if !query.isEmpty, find.searchEnabled { find.query = query }
+        selection = .find
     }
 
     @ViewBuilder
@@ -29,7 +41,8 @@ struct RootView: View {
         switch tab {
         case .eq: EQView(model: model)
         case .outputs: OutputsView(model: model)
-        case .settings: SettingsView(model: model, check: check, find: find)
+        case .settings:
+            SettingsView(model: model, check: check, find: find, permission: permission)
         case .find: FindView(model: model, find: find)
         }
     }

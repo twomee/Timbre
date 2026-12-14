@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The EQ tab: the header card, the curve, the selected point, the Sound
+/// The EQ tab: the header card, the new-device banner, the curve, the selected point, the Sound
 /// chips and the filter total. The model decides everything; this view
 /// lays out and keeps the curve in step with the filters. `model.status` is
 /// shown as a status line in the values card, never as a dialog.
@@ -13,6 +13,7 @@ struct EQView: View {
             Theme.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 8) {
                 HeaderCard(model: model)
+                if model.showsNewDeviceBanner { NewDeviceBanner(model: model) }
                 if model.showsLayerSwitch { layerSwitch }
                 CurveView(model: model, curve: curve)
                     .frame(minHeight: 140, maxHeight: 240)

@@ -39,9 +39,17 @@ public enum RootTab: Hashable, CaseIterable {
             URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .percentEncodedQueryItems?.first { $0.name == "q" }?.value?
             .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+        return cleanFindQuery(spaced ?? raw)
+    }
+
+    /// The rule for any text that fills Find's search field (a link's `q`, an
+    /// output's name from the new-device banner): control and format
+    /// characters removed, a newline read as a space, trimmed, at most
+    /// `maxFindQuery` scalars.
+    public static func cleanFindQuery(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
         scalars.append(
-            contentsOf: (spaced ?? raw).unicodeScalars.filter {
+            contentsOf: text.unicodeScalars.filter {
                 !CharacterSet.controlCharacters.contains($0) || $0 == "\n"
             })
         let cleaned = String(scalars).replacingOccurrences(of: "\n", with: " ")

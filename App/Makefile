@@ -44,7 +44,7 @@ endif
 Timbre_FILES = $(sort $(shell find Sources -name '*.swift')) \
 	$(sort $(shell find ../TimbreKit/Sources/TimbreKit -name '*.swift')) \
 	$(TIMBRE_C_FILES) $(TIMBRE_OBJC_FILES)
-Timbre_FRAMEWORKS = UIKit SwiftUI Combine
+Timbre_FRAMEWORKS = UIKit SwiftUI Combine UserNotifications
 Timbre_CFLAGS = -fobjc-arc -Wall -Werror
 Timbre_CODESIGN_FLAGS = -Sentitlements.plist
 

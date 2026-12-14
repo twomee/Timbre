@@ -14,23 +14,35 @@ if it does not match the repository it runs in.
 
 **Tags.** Git refuses `~` in a tag name, so the tag spells Debian's `~` as `-`:
 `Version: 1.0.0~beta1` is tag `v1.0.0-beta1`, `Version: 1.0.0` is `v1.0.0`.
-`release.yml` fails if the tag and the package version disagree.
+`release.yml` fails if the tag and the package version disagree, or if the
+tagged commit is not on `main`.
+
+**One suite, latest only.** `gh-pages` is rebuilt from scratch on every
+release, so the repo serves only the newest .deb. Sileo does not downgrade:
+to roll back, ship a higher version with the old code. A pre-release tag
+(`v1.0.1-beta1`) replaces the stable package for everyone who added the repo.
+
+**This file is public.** Never write a personal name or email here; the
+commands below use placeholders.
 
 ## Release blockers
 
 | Blocker | Owner | Status |
 |---|---|---|
 | AutoEq licence: option A (on-demand fetch, nothing redistributed, every source credited, search can be turned off) | plan 4 tasks 1-2 | done in code |
+| Owner's AutoEq kill switch: `make package AUTOEQ_SEARCH=0` (CONTRIBUTING.md), built in CI | plan 4 task 4 | done |
 | Courtesy issue to AutoEq ([draft](autoeq-courtesy-issue.md)) | owner | drafted; not posted (step 7) |
 | Name check ([name-check.md](name-check.md)) | owner | partly done: repos clear; Procursus index and USPTO "not checked" |
 | Battery and CPU numbers | owner | open (step 1) |
 | Device checklist | owner | open (step 2) |
 | Community beta: one tester on iOS 15 or 16, one on another 17.x | owner | open |
-| Full-history secret scan and author emails | owner | open (step 3) |
-| README screenshots (`docs/images/`, each under 500 KB) | owner | open: not taken (the app is a Theos build with no simulator target here) |
+| Full-history secret scan | owner | open (step 3) |
+| Author names and emails in the history: pick option A, B or C | owner | open (step 3); B recommended |
+| README screenshots (`docs/screenshots/`, each under 400 KB, from the Simulator) | plan 4 task 4 | done |
+| In-app version from `control` (About, User-Agent; `CFBundleShortVersionString` = numeric base) | plan 4 task 4 | done; checked in CI |
 | LICENSE (MIT), CONTRIBUTING.md, user README | plan 4 task 4 | done |
 | `control`: Name "Timbre EQ", Version `1.0.0~beta1`, Maintainer/Author `twomee <twomee@users.noreply.github.com>` | plan 4 task 4 | done |
-| Sileo repo builder (`scripts/make_repo_index.py`) and `release.yml` | plan 4 task 4 | done; tested locally, never run on GitHub |
+| Sileo repo builder (`scripts/make_repo_index.py`) and `release.yml` | plan 4 task 4 | done; tested locally, never run on GitHub (see "Before the first tag") |
 
 ## Outward actions (owner only)
 
@@ -64,38 +76,105 @@ dragging, settings republished after a reboot, "Check my setup" correct.
 Also try AutoEq search: search, preview, apply, then airplane mode and search
 again (works from the cache). Record the iOS version.
 
-### 3. Full-history secret scan
+### 3. Secret scan, then decide what the history shows
 
-Everything in the history becomes public in step 5.
+Everything in the history becomes public in step 5: code, and every commit's
+author and committer name and email.
 
 ```bash
 gitleaks git --redact --no-banner .          # every commit, not only HEAD
 trivy fs --exit-code 1 --severity HIGH,CRITICAL --skip-dirs .build --skip-dirs .ci-local .
-git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u   # every author/committer
+git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u   # every identity in the history
+git log --all --format=%B | grep -iE '<a name or email you want gone>'   # message text too
 ```
 
-`scripts/ci-local.sh security` runs the first two. If the last command lists
-a personal email, decide before going public: rewrite the history (for
-example `git filter-repo --mailmap`) or accept it. Set the noreply address
-for future commits with
-`git config user.email twomee@users.noreply.github.com`.
+`scripts/ci-local.sh security` runs the first two. Today the history carries
+the owner's personal email and two spellings of a personal name on over 100
+commits. Pick one option:
 
-### 4. Rename the repo to Timbre
-
-GitHub: twomee/GlobalEQ > Settings > General > Repository name: `Timbre` >
-Rename. Or:
+**Option B (recommended): rewrite a copy, publish it as a new repo, keep
+GlobalEQ private.** Why a new repo and not a rewrite in place: GitHub keeps
+`refs/pull/<n>/head` for every pull request (#1 to #9 here), users cannot
+delete them, and they pin the original commits. After a force-push in place,
+the old commits, with the old name and email, stay reachable at
+`/pull/<n>/commits` and by SHA once the repo is public. A new repo has no such
+refs. Costs: pull request and issue history stays in GlobalEQ, Dependabot
+re-opens its PRs, and commit SHAs quoted in docs change.
 
 ```bash
-gh repo rename Timbre -R twomee/GlobalEQ
-git remote set-url origin https://github.com/twomee/Timbre.git
+pip install git-filter-repo
+WORK=$(mktemp -d) && cd "$WORK"
+git clone --mirror https://github.com/twomee/GlobalEQ.git timbre.git
+cd timbre.git
+# One line per identity from the `git log` above. Format:
+#   <proper name> <proper email> <old name> <old email>
+# A line with only the old email maps every name used with it.
+cat > ../mailmap <<'MAP'
+twomee <twomee@users.noreply.github.com> <PERSONAL_EMAIL>
+twomee <twomee@users.noreply.github.com> <OLD_NAME_1> <PERSONAL_EMAIL>
+twomee <twomee@users.noreply.github.com> <OLD_NAME_2> <PERSONAL_EMAIL>
+MAP
+# Drop the pull-request and Dependabot refs the mirror fetched.
+git for-each-ref --format='delete %(refname)' refs/pull refs/heads/dependabot | git update-ref --stdin
+git filter-repo --mailmap ../mailmap
+git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u   # must print only the noreply identity
 ```
 
-GitHub redirects the old URL.
+Then create the new repo **private** and push `main` (and any tags) to it:
+
+```bash
+gh repo create twomee/Timbre --private --description "System-wide EQ for rootless jailbreaks"
+git push https://github.com/twomee/Timbre.git main
+git push https://github.com/twomee/Timbre.git --tags
+gh repo archive twomee/GlobalEQ --yes        # stays private, read-only, the untouched backup
+```
+
+Work from a fresh clone of `twomee/Timbre` from now on, with
+`git config user.name twomee` and
+`git config user.email twomee@users.noreply.github.com`. That plain address
+is not personal, but GitHub only links commits to the profile with the
+ID-prefixed form (`<id>+twomee@users.noreply.github.com`, shown under
+Settings > Emails); either is fine.
+
+**Option A: keep the history as it is.** Zero work. The personal email and
+the real name stay public for good (an email alias can be disabled later; the
+name cannot). Then do step 4 as a rename.
+
+**Option C: one squashed initial commit.** Simplest clean history; all
+history is lost in the public repo (GlobalEQ keeps it, private).
+
+```bash
+git clone https://github.com/twomee/GlobalEQ.git timbre && cd timbre
+git checkout --orphan public main
+git -c user.name=twomee -c user.email=twomee@users.noreply.github.com \
+  commit -m "Timbre 1.0.0~beta1"
+gh repo create twomee/Timbre --private
+git push https://github.com/twomee/Timbre.git public:main
+gh repo archive twomee/GlobalEQ --yes
+```
+
+### 4. The repo named Timbre
+
+- **Options B and C:** done in step 3 (`twomee/Timbre`, private).
+- **Option A only:** rename. GitHub: twomee/GlobalEQ > Settings > General >
+  Repository name: `Timbre` > Rename. Or:
+
+  ```bash
+  gh repo rename Timbre -R twomee/GlobalEQ
+  git remote set-url origin https://github.com/twomee/Timbre.git
+  ```
+
+  GitHub redirects the old URL.
+
+In every case, enable the checks again on the new repo: Settings > Branches
+(or Rules) > protect `main`, require the `ci` and `security` checks; and
+optionally a tag rule so only you can create `v*` tags (release.yml also
+refuses a tag that is not on `main`).
 
 ### 5. Make it public
 
-GitHub: Settings > General > Danger Zone > Change repository visibility >
-Make public. Or:
+GitHub: twomee/Timbre > Settings > General > Danger Zone > Change repository
+visibility > Make public. Or:
 
 ```bash
 gh repo edit twomee/Timbre --visibility public --accept-visibility-change-consequences
@@ -128,7 +207,9 @@ gh issue create -R jaakkopasanen/AutoEq \
   --body-file courtesy-body.md
 ```
 
-If the maintainer or a source objects, remove search in the next release.
+If the maintainer or a source objects, release the next version built with
+`AUTOEQ_SEARCH=0` (CONTRIBUTING.md): set it in the `make package` line of the
+`build` job in `.github/workflows/ci.yml`, which the release reuses.
 
 ### 8. Tag and push the release
 
@@ -151,3 +232,16 @@ curl -fsS https://twomee.github.io/Timbre/Packages
 ```
 
 In Sileo, add `https://twomee.github.io/Timbre/`, install Timbre EQ, respring.
+
+## Before the first tag (recommended)
+
+The workflows have only been checked locally (YAML parse, the step scripts run
+by hand; actionlint was not available). After step 5, run `actionlint` (and
+`zizmor` if you like) locally. Let the beta tag (`v1.0.0-beta1`) be the first
+real run: watch it, and if publishing fails, fix it on `main`, delete the tag
+(`git push origin :refs/tags/v1.0.0-beta1`), and tag again. Nothing is
+public until a run succeeds and Pages is on.
+
+After the first publish, consider pointing `Depiction:` in `control` at
+`https://twomee.github.io/Timbre/` (the generated, phone-friendly page)
+instead of the GitHub repo page.

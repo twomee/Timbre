@@ -37,6 +37,27 @@ are arm64e, and only Apple clang emits the arm64e ABI that iOS loads; a
 Linux-built dylib is silently refused and the EQ never loads.
 `scripts/check_arm64e_abi.py` detects this.
 
+### Building without AutoEq search
+
+`make package AUTOEQ_SEARCH=0 ...` builds Timbre with no AutoEq search at all.
+It is the owner's switch in case AutoEq or a measurement source asks for
+search to go (see [the courtesy issue](docs/release/autoeq-courtesy-issue.md)):
+
+- the app is compiled with `TIMBRE_NO_AUTOEQ_SEARCH`: it makes no AutoEq
+  client, and the network adapters (`URLSessionFetcher`, `FileIndexCache`) are
+  left out of the binary, so it cannot fetch anything;
+- Settings hides "AutoEq search", the new-headphones offer and the list of
+  measurement sources; Find shows only "Import a ParametricEQ.txt file" and
+  "Paste text", and the CORRECTION row still opens it;
+- the SpringBoard notifier never offers a correction.
+
+CI and `scripts/ci-local.sh build` build this variant on every run and check
+that its app does not link `NSURLSession`, so the switch keeps working.
+
+The version shown in About and sent in the AutoEq User-Agent comes from
+`control` (App/Makefile writes it into the built Info.plist); change it only
+there.
+
 If packaging stops with `exec of lzma -c9 failed: Bad CPU type`, an x86_64
 `lzma` is first on `PATH` on an Apple-silicon Mac without Rosetta: put the
 native one first (`PATH=/opt/homebrew/bin:$PATH make package ...`).

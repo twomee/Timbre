@@ -4,3 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # release.yml downloads what ci.yml uploads: bump both together.
+      artifact-actions:
+        patterns:
+          - "actions/upload-artifact"
+          - "actions/download-artifact"

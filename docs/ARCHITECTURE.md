@@ -363,6 +363,13 @@ to on; off means nothing is fetched and import still works. An applied
 correction stores `source` = `AutoEq · <source>`, plus rig and model. Settings
 > About lists AutoEq and every source in the cached index.
 
+**The owner's kill switch.** `make package AUTOEQ_SEARCH=0` compiles the app
+with `TIMBRE_NO_AUTOEQ_SEARCH`: Find gets `DisabledAutoEqLoader` and
+`DisabledSearchSetting` (always off, refuses on), `URLSessionFetcher` and
+`FileIndexCache` are left out of the binary, Settings hides search and the
+new-headphones offer, and the notifier offers nothing. CI builds this variant
+and checks that its app does not link `NSURLSession`.
+
 **Why a protocol boundary.** The index is untrusted input from the network.
 Keeping parsing, validation and the cache policy pure (scripted `Fetching`
 fakes in tests) means the hostile cases (`../`, an encoded `%2F`, a 10 KB

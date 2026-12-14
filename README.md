@@ -7,6 +7,13 @@ changes apply live.
 
 Free and open source under the [MIT licence](LICENSE).
 
+<p>
+  <img src="docs/screenshots/eq.png" width="200" alt="The EQ tab: a USB DAC with an AutoEq correction applied, its curve and the Sound row">
+  <img src="docs/screenshots/find-search.png" width="200" alt="Find: AutoEq search results for HD 800, each with its measurement source">
+  <img src="docs/screenshots/outputs.png" width="200" alt="Outputs: the connected DAC with its correction, and a remembered USB-C adapter">
+  <img src="docs/screenshots/settings.png" width="200" alt="Settings: the master switch, auto preamp, AutoEq search and the new-headphones offer">
+</p>
+
 ## Requirements
 
 - A **rootless** jailbreak (for example Dopamine or palera1n rootless).

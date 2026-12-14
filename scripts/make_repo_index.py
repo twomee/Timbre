@@ -53,8 +53,11 @@ REPO_URL = "https://twomee.github.io/Timbre/"
 
 REQUIRED_FIELDS = ("Package", "Version", "Architecture", "Maintainer", "Description")
 ARCHITECTURES = ("iphoneos-arm64", "all")
-# Written by this script; a control file's own copies are dropped.
+# Written by this script; a control file's own copies are dropped. APT field
+# names are case-insensitive, and SHA512 is dropped too, since a stale hash
+# left beside the real ones would fail the download.
 GENERATED_FIELDS = ("Filename", "Size", "MD5sum", "SHA1", "SHA256")
+DROPPED_FIELDS = {f.lower() for f in GENERATED_FIELDS} | {"sha512"}
 HASHES = (("MD5Sum", "md5"), ("SHA1", "sha1"), ("SHA256", "sha256"))
 RELEASE_FIELDS = (
     ("Origin", "Timbre"),
@@ -186,7 +189,7 @@ def describe(deb: Path) -> list[tuple[str, str]]:
             f"{deb.name}: Architecture {values['Architecture']} is not iphoneos-arm64"
         )
     data = deb.read_bytes()
-    stanza = [(k, v) for k, v in fields if k not in GENERATED_FIELDS]
+    stanza = [(k, v) for k, v in fields if k.lower() not in DROPPED_FIELDS]
     stanza += [
         ("Filename", f"debs/{deb.name}"),
         ("Size", str(len(data))),

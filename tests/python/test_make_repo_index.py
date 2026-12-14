@@ -192,6 +192,23 @@ class RepoIndexTest(unittest.TestCase):
                     listed[name], (hashlib.new(algo, blob).hexdigest(), len(blob))
                 )
 
+    def test_drops_the_controls_own_generated_fields_in_any_case(self):
+        stale = "Filename: elsewhere.deb\nMD5Sum: 0\nsha1: 0\nSha256: 0\nSHA512: 0\nsize: 1\n"
+        deb = build_deb(self.debs, "tiny.deb", CONTROL + stale)
+        code, err = self.run_script()
+        self.assertEqual(code, 0, err)
+        text = (self.out / "Packages").read_text()
+        keys = [
+            line.split(":")[0].lower()
+            for line in text.splitlines()
+            if not line.startswith(" ")
+        ]
+        for key in ("filename", "size", "md5sum", "sha1", "sha256"):
+            self.assertEqual(keys.count(key), 1, key)
+        self.assertNotIn("sha512", keys)
+        (stanza,) = parse_stanzas(text)
+        self.assertEqual(stanza["SHA256"], hashlib.sha256(deb.read_bytes()).hexdigest())
+
     def test_skips_non_deb_files(self):
         build_deb(self.debs, "tiny.deb", CONTROL)
         (self.debs / "README.txt").write_text("not a package\n")

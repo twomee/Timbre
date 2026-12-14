@@ -1,0 +1,90 @@
+name: release
+
+# Publishes the Sileo/Zebra repo (https://twomee.github.io/Timbre/, the
+# REPO_URL in scripts/make_repo_index.py) to the gh-pages branch, which GitHub
+# Pages serves, when a version tag is pushed.
+#
+# Tags: git refuses "~" in a tag, so the tag spells Debian's "~" as "-":
+# control "Version: 1.0.0~beta1" is tag v1.0.0-beta1, "1.0.0" is v1.0.0. The
+# publish job fails if the tag and the .deb's version disagree.
+#
+# Runs only on a public repo: a private one has no Pages for free and the
+# owner has not released yet (docs/release/checklist.md). On a private repo
+# both jobs are skipped, so a stray tag publishes nothing.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Every CI gate (lint, tests, swift, the macOS package build and its checks)
+  # exactly as on a PR; its build job uploads the .deb as Timbre-rootless.
+  ci:
+    if: github.event.repository.private == false
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    needs: ci
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push to gh-pages
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Timbre-rootless
+          path: debs
+      - name: Check the tag matches the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=(debs/*.deb)
+          if [ "${#debs[@]}" -ne 1 ]; then
+            echo "::error::expected one .deb, found ${#debs[@]}"
+            exit 1
+          fi
+          version=$(dpkg-deb -f "${debs[0]}" Version)
+          want="v${version//\~/-}"
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::tag $TAG does not match control Version $version (its tag is $want)"
+            exit 1
+          fi
+      - name: Check the repo URL matches this repository
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY%%/*}
+          owner=$(printf %s "$owner" | tr "[:upper:]" "[:lower:]")
+          want="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/"
+          got=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import make_repo_index as m; print(m.REPO_URL)')
+          if [ "$got" != "$want" ]; then
+            echo "::error::REPO_URL is $got but this repository serves $want (rename the repo first)"
+            exit 1
+          fi
+      - name: Build the repo index
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          python3 scripts/make_repo_index.py debs repo
+          cat repo/Packages
+      # Orphan: gh-pages holds only the latest release, so old .debs do not
+      # pile up in its history. The action adds .nojekyll itself.
+      - uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0 (tag v4)
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./repo
+          force_orphan: true
+          commit_message: "Publish ${{ github.ref_name }}"

@@ -1,17 +1,20 @@
 #import "TMBNewDeviceNotifier.h"
 
-#import <dlfcn.h>
 #import <os/log.h>
+
+static NSString *const kFindURLPrefix = @"timbre://find?q=";
+/* RootTab.maxFindQuery: the app keeps at most this many scalars of a query. */
+static const NSUInteger kMaxNameScalars = 128;
+
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
+#import <dlfcn.h>
 #import <stdatomic.h>
 
 /* Wording (spec, "New-device prompt"). */
 static NSString *const kTitleFormat = @"Find a correction for %@?";
 static NSString *const kBody = @"Timbre can look up a measured fix for these headphones.";
 static NSString *const kIdentifierPrefix = @"com.timbreeq.newdevice.";
-static NSString *const kFindURLPrefix = @"timbre://find?q=";
 static NSString *const kAppBundleId = @"com.timbreeq.app";
-/* RootTab.maxFindQuery: the app keeps at most this many scalars of a query. */
-static const NSUInteger kMaxNameScalars = 128;
 
 static os_log_t TMBNotifierLog(void)
 {
@@ -22,18 +25,20 @@ static os_log_t TMBNotifierLog(void)
 	});
 	return log;
 }
+#endif
 
 @implementation TMBNewDeviceNotifier
 
 + (void)offerCorrectionForOutput:(TMBOutput *)output
                            store:(TMBStore *)store
-                          poster:(id<TMBNotificationPosting>)poster
+                  posterProvider:(TMBPosterProvider)posterProvider
 {
 #ifdef TIMBRE_NO_AUTOEQ_SEARCH
 	/* AUTOEQ_SEARCH=0 (the owner's kill switch): the app has no search for the
 	 * notification to open, so nothing is ever offered. */
+	(void)output, (void)store, (void)posterProvider;
 	return;
-#endif
+#else
 	if (!output || output.isCallRoute || ![self offersForOutput:output]) return;
 	if (![store offerCorrectionForNewDevices]) return;
 	NSString *name = [self sanitizedName:output.displayName];
@@ -43,10 +48,14 @@ static os_log_t TMBNotifierLog(void)
 		       output.deviceId);
 		return;
 	}
+	/* Every check has passed: only now is the poster (and, live, the private
+	 * API behind it) asked for. */
+	id<TMBNotificationPosting> poster = posterProvider ? posterProvider() : nil;
 	[poster postTitle:[NSString stringWithFormat:kTitleFormat, name]
 	              body:kBody
 	               url:url
 	        identifier:[kIdentifierPrefix stringByAppendingString:output.deviceId]];
+#endif
 }
 
 + (BOOL)offersForOutput:(TMBOutput *)output
@@ -125,6 +134,7 @@ static os_log_t TMBNotifierLog(void)
 
 @end
 
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
 #pragma mark - live poster
 
 /* The parts of UserNotifications used, declared here rather than imported, so
@@ -295,7 +305,11 @@ static BOOL TMBCanDeliver(NSInteger status)
 }
 
 /* On the settings callback's queue. Every private-API touch is inside
- * @try: an exception or a nil disables the poster instead of crashing. */
+ * @try: an exception or a nil disables the poster instead of crashing.
+ * ARC is not exception-safe by default (no -fobjc-arc-exceptions): objects
+ * retained in a frame that an exception unwinds are leaked. That is bounded:
+ * the poster turns itself off after the first exception, so it leaks at most
+ * once per process. */
 - (void)deliverTitle:(NSString *)t
                 body:(NSString *)b
             userInfo:(NSDictionary *)userInfo
@@ -348,3 +362,4 @@ static BOOL TMBCanDeliver(NSInteger status)
 }
 
 @end
+#endif /* !TIMBRE_NO_AUTOEQ_SEARCH: live poster */

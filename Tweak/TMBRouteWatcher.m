@@ -36,18 +36,28 @@ static os_log_t TMBWatcherLog(void)
 }
 
 + (void)handleOutput:(TMBOutput *)output
-               store:(TMBStore *)store
-              poster:(id<TMBNotificationPosting>)poster
+                 store:(TMBStore *)store
+        posterProvider:(TMBPosterProvider)posterProvider
 {
 	const BOOL isNew = [self recordSeenOutput:output store:store];
 	if (!output || output.isCallRoute) return;
 
-	/* Once per device id ever: recordSeenDeviceId: said YES only now. */
+#ifdef TIMBRE_NO_AUTOEQ_SEARCH
+	/* AUTOEQ_SEARCH=0: nothing is offered and no poster exists. */
+	(void)isNew, (void)posterProvider;
+#else
+	/* Once per device id ever: recordSeenDeviceId: said YES only now, after
+	 * its write stuck. The notifier calls the provider only once its own
+	 * checks pass, so the live poster (the private API) starts only for an
+	 * offer that will be made. */
 	if (isNew)
 		[TMBNewDeviceNotifier
 		        offerCorrectionForOutput:output
 		                           store:store
-		                          poster:poster ?: [TMBLiveNotificationPoster shared]];
+		                  posterProvider:posterProvider ?: ^id<TMBNotificationPosting> {
+			                  return [TMBLiveNotificationPoster shared];
+		                  }];
+#endif
 
 	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
 		if (!ok)
@@ -77,8 +87,8 @@ static os_log_t TMBWatcherLog(void)
 		void (^handler)(NSNotification *) = ^(NSNotification *note) {
 			(void)note;
 			[self handleOutput:[TMBOutputs currentOutput]
-			             store:TMBStore.shared
-			            poster:nil];
+			                 store:TMBStore.shared
+			        posterProvider:nil];
 		};
 		NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 		[center addObserverForName:@"AVAudioSessionRouteChangeNotification"

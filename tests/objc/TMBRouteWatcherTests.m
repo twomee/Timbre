@@ -30,6 +30,53 @@ int g_failures, g_checks;
 }
 @end
 
+/* Hands out a fixed poster. */
+static TMBPosterProvider providerFor(id<TMBNotificationPosting> poster)
+{
+	return ^id<TMBNotificationPosting>
+	{
+		return poster;
+	};
+}
+
+/* Counts how often the poster is asked for: the live poster's factory is
+ * what starts the private UserNotifications API in SpringBoard, so it must
+ * only run once every offer check has passed. */
+@interface CountingPosterFactory : NSObject
+@property(nonatomic, readonly) FakePoster *poster;
+@property(nonatomic, readonly) NSUInteger calls;
+- (TMBPosterProvider)provider;
+@end
+
+@implementation CountingPosterFactory
+- (instancetype)init
+{
+	if ((self = [super init])) _poster = [FakePoster new];
+	return self;
+}
+- (TMBPosterProvider)provider
+{
+	__weak CountingPosterFactory *weakSelf = self;
+	return ^id<TMBNotificationPosting>
+	{
+		CountingPosterFactory *strongSelf = weakSelf;
+		strongSelf->_calls++;
+		return strongSelf.poster;
+	};
+}
+@end
+
+/* Defaults whose writes never stick: a store that cannot persist seen.*. */
+@interface ForgetfulDefaults : NSUserDefaults
+@end
+
+@implementation ForgetfulDefaults
+- (void)setObject:(id)value forKey:(NSString *)key
+{
+	(void)value, (void)key;
+}
+@end
+
 static NSString *suiteFor(NSString *tag)
 {
 	return [NSString stringWithFormat:@"com.timbreeq.tests.notifier.%@.%d", tag, getpid()];
@@ -84,7 +131,7 @@ static void testHandler(void)
 	FakePoster *poster = [FakePoster new];
 
 	/* nil route: no record, no publish. */
-	[TMBRouteWatcher handleOutput:nil store:store poster:poster];
+	[TMBRouteWatcher handleOutput:nil store:store posterProvider:providerFor(poster)];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 0);
 	CHECK(![defaults objectForKey:@"seen.speaker"]);
@@ -92,7 +139,7 @@ static void testHandler(void)
 	/* A call route is ignored (and never recorded). */
 	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"u1" name:@"Buds"];
 	current = hfp;
-	[TMBRouteWatcher handleOutput:hfp store:store poster:poster];
+	[TMBRouteWatcher handleOutput:hfp store:store posterProvider:providerFor(poster)];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 0);
 	CHECK(![defaults objectForKey:@"seen.bt.u1"]);
@@ -102,14 +149,14 @@ static void testHandler(void)
 	                                            uid:@"u1"
 	                                           name:@"Buds"];
 	current = a2dp;
-	[TMBRouteWatcher handleOutput:a2dp store:store poster:poster];
+	[TMBRouteWatcher handleOutput:a2dp store:store posterProvider:providerFor(poster)];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 1);
 	CHECK([defaults objectForKey:@"seen.bt.u1"] != nil);
 
 	/* The same device again: already seen, still republishes. */
 	CHECK(![store recordSeenDeviceId:a2dp.deviceId kind:a2dp.kind name:a2dp.displayName]);
-	[TMBRouteWatcher handleOutput:a2dp store:store poster:poster];
+	[TMBRouteWatcher handleOutput:a2dp store:store posterProvider:providerFor(poster)];
 	[TMBPublisher waitForPendingPublishesForTesting];
 	CHECK(publishes == 2);
 
@@ -159,6 +206,7 @@ static void testRecordSeenOutput(void)
 	[defaults removePersistentDomainForName:suite];
 }
 
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH /* these offers post: the kill-switch build never does */
 /* A true first sighting of a non-speaker playback output posts once; a known
  * device (a route change back, or after a respring) never does. The boot path
  * records without posting. */
@@ -170,14 +218,14 @@ static void testNotifiesOnlyNewNonSpeakerWhenOn(void)
 	FakePoster *poster = [FakePoster new];
 
 	TMBOutput *speaker = [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"Speaker"];
-	[TMBRouteWatcher handleOutput:speaker store:store poster:poster];
+	[TMBRouteWatcher handleOutput:speaker store:store posterProvider:providerFor(poster)];
 	CHECK([defaults objectForKey:@"seen.speaker"] != nil); /* recorded */
 	CHECK(poster.posts.count == 0);                        /* never offered */
 
 	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio"
 	                                           uid:@"moondrop-1"
 	                                          name:@"Moondrop Dongle"];
-	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 	NSDictionary *post = poster.posts.firstObject;
 	CHECK([post[@"title"] isEqualToString:@"Find a correction for Moondrop Dongle?"]);
@@ -188,8 +236,8 @@ static void testNotifiesOnlyNewNonSpeakerWhenOn(void)
 	        isEqualToString:[@"com.timbreeq.newdevice." stringByAppendingString:usb.deviceId]]);
 
 	/* Back to the speaker, then the same adapter again: known, no post. */
-	[TMBRouteWatcher handleOutput:speaker store:store poster:poster];
-	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	[TMBRouteWatcher handleOutput:speaker store:store posterProvider:providerFor(poster)];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 
 	/* A respring: a new store over the same domain. The boot path records a
@@ -198,22 +246,24 @@ static void testNotifiesOnlyNewNonSpeakerWhenOn(void)
 	TMBStore *afterRespring = [[TMBStore alloc] initWithDefaults:defaults];
 	TMBOutput *wired = [TMBOutput outputWithPortType:@"Headphones" uid:@"" name:@"Headphones"];
 	[TMBRouteWatcher recordSeenOutput:wired store:afterRespring];
-	[TMBRouteWatcher handleOutput:wired store:afterRespring poster:poster];
-	[TMBRouteWatcher handleOutput:usb store:afterRespring poster:poster];
+	[TMBRouteWatcher handleOutput:wired store:afterRespring posterProvider:providerFor(poster)];
+	[TMBRouteWatcher handleOutput:usb store:afterRespring posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 
 	/* Another new device: one more post, with its own identifier. */
 	TMBOutput *buds = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
 	                                            uid:@"AA:BB-tacl"
 	                                           name:@"KZ ZSN & Co"];
-	[TMBRouteWatcher handleOutput:buds store:afterRespring poster:poster];
+	[TMBRouteWatcher handleOutput:buds store:afterRespring posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 2);
 	CHECK([poster.posts[1][@"id"] isEqualToString:@"com.timbreeq.newdevice.bt.AA:BB"]);
 	/* Its HFP side (a call) is the same device and a call route: nothing. */
 	TMBOutput *budsCall = [TMBOutput outputWithPortType:@"BluetoothHFP"
 	                                                uid:@"AA:BB-tsco"
 	                                               name:@"KZ ZSN & Co"];
-	[TMBRouteWatcher handleOutput:budsCall store:afterRespring poster:poster];
+	[TMBRouteWatcher handleOutput:budsCall
+	                        store:afterRespring
+	               posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 2);
 
 	unhookPublisher();
@@ -231,38 +281,52 @@ static void testNoNotifyWhenOffOrCallRoute(void)
 
 	[store setOfferCorrectionForNewDevices:NO]; /* the app's write, here for the test */
 	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"d1" name:@"Dongle"];
-	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:providerFor(poster)];
 	CHECK([defaults objectForKey:[@"seen." stringByAppendingString:usb.deviceId]] != nil);
 	CHECK(poster.posts.count == 0);
 	[store setOfferCorrectionForNewDevices:YES];
-	[TMBRouteWatcher handleOutput:usb store:store poster:poster];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 0); /* already seen */
 
 	TMBOutput *hfp = [TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"C:D" name:@"Car"];
 	TMBOutput *receiver = [TMBOutput outputWithPortType:@"Receiver" uid:@"" name:@"Receiver"];
-	[TMBRouteWatcher handleOutput:hfp store:store poster:poster];
-	[TMBRouteWatcher handleOutput:receiver store:store poster:poster];
-	[TMBRouteWatcher handleOutput:nil store:store poster:poster];
+	[TMBRouteWatcher handleOutput:hfp store:store posterProvider:providerFor(poster)];
+	[TMBRouteWatcher handleOutput:receiver store:store posterProvider:providerFor(poster)];
+	[TMBRouteWatcher handleOutput:nil store:store posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 0);
 
 	/* The notifier's own guards, called directly. */
 	TMBOutput *speaker = [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"Speaker"];
 	TMBOutput *fresh = [TMBOutput outputWithPortType:@"USBAudio" uid:@"d2" name:@"DAC"];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:speaker store:store poster:poster];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:hfp store:store poster:poster];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:receiver store:store poster:poster];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:nil store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:speaker
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:hfp
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:receiver
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:nil
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 0);
 	[store setOfferCorrectionForNewDevices:NO];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 0);
 	[store setOfferCorrectionForNewDevices:YES];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 
 	/* The notifier reads the setting and writes nothing. */
 	NSDictionary *before = [defaults dictionaryRepresentation];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:fresh
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK([[defaults dictionaryRepresentation] isEqual:before]);
 
 	unhookPublisher();
@@ -294,7 +358,9 @@ static void testOffersOnlyForUSBAndBluetooth(void)
 	NSUInteger expected = 0;
 	for (NSArray<NSString *> *c in cases) {
 		TMBOutput *o = [TMBOutput outputWithPortType:c[0] uid:c[1] name:c[2]];
-		[TMBNewDeviceNotifier offerCorrectionForOutput:o store:store poster:poster];
+		[TMBNewDeviceNotifier offerCorrectionForOutput:o
+		                                         store:store
+		                                posterProvider:providerFor(poster)];
 		expected += (NSUInteger)c[3].integerValue;
 		if (poster.posts.count != expected)
 			fprintf(stderr, "  kind case %s (%s)\n", c[0].UTF8String,
@@ -304,6 +370,8 @@ static void testOffersOnlyForUSBAndBluetooth(void)
 	CHECK(expected == 3);
 	[defaults removePersistentDomainForName:suiteFor(@"kinds")];
 }
+
+#endif
 
 /* The name is percent-encoded with URLQueryAllowedCharacterSet minus &=+#. */
 static void testNotificationURLEncodesName(void)
@@ -321,6 +389,7 @@ static void testNotificationURLEncodesName(void)
 	CHECK([c.queryItems.firstObject.value isEqualToString:@"Ü & 😀"]);
 }
 
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
 /* A system-supplied name can hold anything: control and bidi characters,
  * newlines, a query of its own, thousands of characters. The title and the
  * link get the cleaned name, capped at 128 scalars before encoding; one that
@@ -361,7 +430,9 @@ static void testHostileNameIsSanitised(void)
 	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
 	FakePoster *poster = [FakePoster new];
 	TMBOutput *bad = [TMBOutput outputWithPortType:@"USBAudio" uid:@"h1" name:hostile];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:bad store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:bad
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 	NSString *title = poster.posts.firstObject[@"title"];
 	NSString *expected = [NSString stringWithFormat:@"Find a correction for %@?", clean];
@@ -378,12 +449,154 @@ static void testHostileNameIsSanitised(void)
 	TMBOutput *blank = [TMBOutput outputWithPortType:@"USBAudio"
 	                                             uid:@"h2"
 	                                            name:@"‮​\x01 \n"];
-	[TMBNewDeviceNotifier offerCorrectionForOutput:blank store:store poster:poster];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:blank
+	                                         store:store
+	                                posterProvider:providerFor(poster)];
 	CHECK(poster.posts.count == 1);
 	CHECK([[TMBNewDeviceNotifier sanitizedName:@"  \x7f "] isEqualToString:@""]);
 	[defaults removePersistentDomainForName:suiteFor(@"hostile")];
 }
 
+#endif
+
+#pragma mark - the poster factory runs only after every offer check (I1)
+
+/* Every output that is never offered, as a first sighting through the event
+ * handler: the speaker, wired, line out, AirPlay, CarPlay, HDMI, the receiver,
+ * the shared fallback ids and a Bluetooth call route. */
+static NSArray<TMBOutput *> *excludedOutputs(void)
+{
+	return @[
+		[TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@"Speaker"],
+		[TMBOutput outputWithPortType:@"Headphones" uid:@"" name:@"Headphones"],
+		[TMBOutput outputWithPortType:@"LineOut" uid:@"" name:@"Line Out"],
+		[TMBOutput outputWithPortType:@"AirPlay" uid:@"ap1" name:@"Living Room"],
+		[TMBOutput outputWithPortType:@"CarAudio" uid:@"car1" name:@"My Car"],
+		[TMBOutput outputWithPortType:@"HDMIOutput" uid:@"h1" name:@"TV"],
+		[TMBOutput outputWithPortType:@"Receiver" uid:@"" name:@"Receiver"],
+		[TMBOutput outputWithPortType:@"USBAudio" uid:@"" name:@""],
+		[TMBOutput outputWithPortType:@"BluetoothA2DPOutput" uid:@"" name:@""],
+		[TMBOutput outputWithPortType:@"BluetoothHFP" uid:@"C:D-tsco" name:@"Car"],
+	];
+}
+
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
+/* The control: a real first sighting of USB headphones with the setting on
+ * asks for the poster exactly once, and posts once. */
+static void testPosterFactoryCalledOnceForRealOffer(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"factory.on");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	CountingPosterFactory *factory = [CountingPosterFactory new];
+
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"f1" name:@"DAC"];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:factory.provider];
+	CHECK(factory.calls == 1);
+	CHECK(factory.poster.posts.count == 1);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"factory.on")];
+}
+#endif
+
+/* The setting off: a first sighting of USB and Bluetooth headphones never
+ * asks for the poster. */
+static void testPosterFactoryNotCalledWhenOff(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"factory.off");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	CountingPosterFactory *factory = [CountingPosterFactory new];
+	[store setOfferCorrectionForNewDevices:NO]; /* the app's write, here for the test */
+
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"f2" name:@"DAC"];
+	TMBOutput *bt = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
+	                                          uid:@"F:2-tacl"
+	                                         name:@"Buds"];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:factory.provider];
+	[TMBRouteWatcher handleOutput:bt store:store posterProvider:factory.provider];
+	CHECK([defaults objectForKey:[@"seen." stringByAppendingString:usb.deviceId]] != nil);
+	CHECK(factory.calls == 0);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"factory.off")];
+}
+
+/* Each excluded kind, first seen with the setting on: no poster. */
+static void testPosterFactoryNotCalledForExcludedKinds(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"factory.kinds");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	for (TMBOutput *o in excludedOutputs()) {
+		CountingPosterFactory *factory = [CountingPosterFactory new];
+		[TMBRouteWatcher handleOutput:o store:store posterProvider:factory.provider];
+		if (factory.calls != 0)
+			fprintf(stderr, "  excluded kind %s (%s) asked for the poster\n",
+			        o.portType.UTF8String, o.deviceId.UTF8String);
+		CHECK(factory.calls == 0);
+	}
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"factory.kinds")];
+}
+
+/* A device already seen (a route change back, a respring), or a seen.* write
+ * that did not stick, is not a first sighting: no poster. */
+static void testPosterFactoryNotCalledWhenAlreadySeen(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"factory.seen");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	CountingPosterFactory *factory = [CountingPosterFactory new];
+
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"f3" name:@"DAC"];
+	CHECK([TMBRouteWatcher recordSeenOutput:usb store:store]); /* the boot path */
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:factory.provider];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:factory.provider];
+	CHECK(factory.calls == 0);
+
+	/* The write is not confirmed: every sighting looks new to the read
+	 * before it, but none is recorded, so none is offered. */
+	NSString *suite = suiteFor(@"factory.forgetful");
+	ForgetfulDefaults *forgetful = [[ForgetfulDefaults alloc] initWithSuiteName:suite];
+	TMBStore *noPersist = [[TMBStore alloc] initWithDefaults:forgetful];
+	TMBOutput *bt = [TMBOutput outputWithPortType:@"BluetoothA2DPOutput"
+	                                          uid:@"F:3-tacl"
+	                                         name:@"Buds"];
+	[TMBRouteWatcher handleOutput:bt store:noPersist posterProvider:factory.provider];
+	CHECK(factory.calls == 0);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"factory.seen")];
+}
+
+#ifdef TIMBRE_NO_AUTOEQ_SEARCH
+/* The kill-switch build: even a real offer never asks for a poster, and the
+ * live poster is not compiled in at all. */
+static void testKillSwitchNeverAsksForPoster(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"factory.killswitch");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	hookPublisher(store);
+	CountingPosterFactory *factory = [CountingPosterFactory new];
+
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"k1" name:@"DAC"];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:factory.provider];
+	[TMBRouteWatcher handleOutput:usb store:store posterProvider:nil];
+	TMBOutput *other = [TMBOutput outputWithPortType:@"USBAudio" uid:@"k2" name:@"DAC 2"];
+	[TMBNewDeviceNotifier offerCorrectionForOutput:other
+	                                         store:store
+	                                posterProvider:factory.provider];
+	CHECK(factory.calls == 0);
+	CHECK(NSClassFromString(@"TMBLiveNotificationPoster") == Nil);
+
+	unhookPublisher();
+	[defaults removePersistentDomainForName:suiteFor(@"factory.killswitch")];
+}
+#endif
+
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
 #pragma mark - the live poster, over fake UserNotifications classes
 
 static NSInteger gFakeAuthorization;
@@ -616,18 +829,28 @@ static void testLivePosterContainsExceptions(void)
 	CHECK(nilRequest.failureLogCount == 1);
 }
 
+#endif /* !TIMBRE_NO_AUTOEQ_SEARCH: the live poster */
+
 int main(void)
 {
 	@autoreleasepool {
 		RUN(testHandler);
 		RUN(testRecordSeenOutput);
+		RUN(testNotificationURLEncodesName);
+		RUN(testPosterFactoryNotCalledWhenOff);
+		RUN(testPosterFactoryNotCalledForExcludedKinds);
+		RUN(testPosterFactoryNotCalledWhenAlreadySeen);
+#ifdef TIMBRE_NO_AUTOEQ_SEARCH
+		RUN(testKillSwitchNeverAsksForPoster);
+#else
 		RUN(testNotifiesOnlyNewNonSpeakerWhenOn);
 		RUN(testNoNotifyWhenOffOrCallRoute);
-		RUN(testNotificationURLEncodesName);
 		RUN(testHostileNameIsSanitised);
 		RUN(testLivePosterGuardsMissingAPIAndAuthorization);
 		RUN(testLivePosterContainsExceptions);
 		RUN(testOffersOnlyForUSBAndBluetooth);
+		RUN(testPosterFactoryCalledOnceForRealOffer);
+#endif
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

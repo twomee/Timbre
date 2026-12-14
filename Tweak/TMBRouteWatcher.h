@@ -33,13 +33,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)recordSeenOutput:(nullable TMBOutput *)output store:(TMBStore *)store;
 
 /* The event handler's body. nil output or a call route: nothing happens.
- * Otherwise records the device in `store`; when it is new, offers a
- * correction through `poster` (TMBNewDeviceNotifier decides; nil means the
- * live poster, created only then). Then publishes for the current output.
- * Exposed for host tests. */
+ * Otherwise records the device in `store`; when it is new (the seen.* write
+ * confirmed), offers a correction (TMBNewDeviceNotifier decides). The
+ * notifier calls `posterProvider` only when the offer passes every check;
+ * nil means the live poster, created only then. The AUTOEQ_SEARCH=0 build
+ * never offers and never calls the provider. Then publishes for the current
+ * output. Exposed for host tests. */
 + (void)handleOutput:(nullable TMBOutput *)output
-               store:(TMBStore *)store
-              poster:(nullable id<TMBNotificationPosting>)poster;
+                 store:(TMBStore *)store
+        posterProvider:(nullable TMBPosterProvider)posterProvider;
 
 @end
 

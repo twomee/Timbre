@@ -10,10 +10,15 @@
  * writer; see scripts/check_single_writer.py).
  *
  * Posting goes through TMBNotificationPosting so the decision is host-tested
- * with a fake. The live poster uses the private
- * -[UNUserNotificationCenter initWithBundleIdentifier:] for the app's bundle id,
- * behind runtime checks: if the API is missing or the app has no permission it
- * posts nothing and logs one line, once.
+ * with a fake. The poster comes from a provider that is called only after
+ * every check has passed, so the live poster (and with it the private API) is
+ * never started for an output that is not offered. The live poster uses the
+ * private -[UNUserNotificationCenter initWithBundleIdentifier:] for the app's
+ * bundle id, behind runtime checks: if the API is missing or the app has no
+ * permission it posts nothing and logs one line, once.
+ *
+ * In the AUTOEQ_SEARCH=0 build (TIMBRE_NO_AUTOEQ_SEARCH) nothing is offered
+ * and TMBLiveNotificationPoster is not compiled in at all.
  */
 #import <Foundation/Foundation.h>
 
@@ -27,15 +32,20 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)postTitle:(NSString *)t body:(NSString *)b url:(NSURL *)u identifier:(NSString *)i;
 @end
 
+/* Gives the poster to post through. Called at most once per offer, and only
+ * once the offer is certain; nil posts nothing. */
+typedef id<TMBNotificationPosting> _Nullable (^TMBPosterProvider)(void);
+
 @interface TMBNewDeviceNotifier : NSObject
 
 /* Posts the offer for `output` when it is a USB or Bluetooth output
  * (offersForOutput:), not a call route (BluetoothHFP), the setting is on and
- * its name cleans to something. The identifier is
- * "com.timbreeq.newdevice.<deviceId>". */
+ * its name cleans to something. Only then is `posterProvider` called. The
+ * identifier is "com.timbreeq.newdevice.<deviceId>". The AUTOEQ_SEARCH=0
+ * build returns at once and never calls the provider. */
 + (void)offerCorrectionForOutput:(nullable TMBOutput *)output
                            store:(TMBStore *)store
-                          poster:(id<TMBNotificationPosting>)poster;
+                  posterProvider:(TMBPosterProvider)posterProvider;
 
 /* USB or Bluetooth, and not a shared fallback id (usb.unknown, bt.unknown).
  * Never the speaker, wired (one id for every plug) or OTHER (AirPlay, CarPlay,
@@ -55,13 +65,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-/* The live TMBNotificationPosting over UserNotifications. */
+#ifndef TIMBRE_NO_AUTOEQ_SEARCH
+/* The live TMBNotificationPosting over UserNotifications. Not built in the
+ * AUTOEQ_SEARCH=0 flavour. */
 @interface TMBLiveNotificationPoster : NSObject <TMBNotificationPosting>
 
-/* For the app's bundle id (com.timbreeq.app). Built on first use, never at
- * SpringBoard start. UserNotifications is not linked (the dylib is also
- * injected into the audio daemons): the classes are looked up at runtime,
- * loading the framework only if SpringBoard has not already. */
+/* For the app's bundle id (com.timbreeq.app). Built on first use (the first
+ * offer that passes every check), never at SpringBoard start. UserNotifications is not linked (the
+ * dylib is also injected into the audio daemons): the classes are looked up at runtime, loading the
+ * framework only if SpringBoard has not already. */
 + (instancetype)shared;
 
 /* Tests pass stand-in classes. A nil class, or a center class whose instances
@@ -82,5 +94,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, copy, nullable) NSString *failureReason;
 
 @end
+#endif /* !TIMBRE_NO_AUTOEQ_SEARCH */
 
 NS_ASSUME_NONNULL_END

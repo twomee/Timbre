@@ -75,7 +75,9 @@ The offer is a local notification, "Find a correction for <name>?", posted
 for the app's bundle id through the private
 `-[UNUserNotificationCenter initWithBundleIdentifier:]` behind runtime checks
 (a missing selector, an exception or a nil answer logs one line and turns the
-poster off until SpringBoard restarts). It is posted only when
+poster off until SpringBoard restarts). That poster is created only for an
+offer that passes every check below, and the `AUTOEQ_SEARCH=0` build does not
+contain it. It is posted only when
 `recordSeenDeviceId:` returns YES from a route change, and that is YES only
 when the `seen.<id>` write reads back, so once per device id, ever: `seen.*`
 outlives resprings and "Forget". Never from the boot path, never for a call

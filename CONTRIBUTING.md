@@ -49,7 +49,8 @@ search to go (see [the courtesy issue](docs/release/autoeq-courtesy-issue.md)):
 - Settings hides "AutoEq search", the new-headphones offer and the list of
   measurement sources; Find shows only "Import a ParametricEQ.txt file" and
   "Paste text", and the CORRECTION row still opens it;
-- the SpringBoard notifier never offers a correction.
+- the SpringBoard notifier never offers a correction, and the private
+  UserNotifications poster is not compiled in.
 
 The shipped flavour is one line: `AUTOEQ_SEARCH: "1"` in the `env` of the
 `build` job in `.github/workflows/ci.yml` (the release reuses that job).

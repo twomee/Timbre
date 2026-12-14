@@ -291,6 +291,52 @@ static void testPublishForOutputUsesHook(void)
 	tearDownSuite();
 }
 
+/* The publisher follows the active headphones through profileForDeviceId:. */
+static void testPublishUsesActiveHeadphones(void)
+{
+	setUpSuite();
+	__block int calls = 0;
+	__block geq_config seen;
+	[TMBPublisher setPublishHookForTesting:^BOOL(const geq_config *c) {
+		calls++;
+		seen = *c;
+		return YES;
+	}];
+	TMBOutput *usb = [TMBOutput outputWithPortType:@"USBAudio" uid:@"adapter" name:@"USB-C"];
+	[gStore setSoundPresetId:@"builtin.bass-boost" forDeviceId:usb.deviceId kind:usb.kind];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4); /* bass-boost's non-zero bands */
+
+	NSString *hp = [gStore addHeadphonesNamed:@"KZ ZSN" forDeviceId:usb.deviceId kind:usb.kind];
+	CHECK(hp != nil);
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 0); /* new headphones play Flat */
+
+	[gStore setCorrection:@{
+		@"filters" : @[ pk(100, 2), pk(1000, -3) ]
+	}
+	          forDeviceId:usb.deviceId
+	                 kind:usb.kind];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 2);
+	CHECK_NEAR(seen.eq.filters[0].freq_hz, 100, 1e-9);
+
+	/* Back on Default: its own Sound, no correction. */
+	CHECK([gStore setActiveHeadphones:nil forDeviceId:usb.deviceId kind:usb.kind]);
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4);
+	CHECK(calls == 4);
+
+	/* A stale active id publishes Default. */
+	NSMutableDictionary *p = [[gDefaults
+	        dictionaryForKey:[@"profile." stringByAppendingString:usb.deviceId]] mutableCopy];
+	p[@"activeHeadphones"] = @"hp.gone";
+	[gDefaults setObject:p forKey:[@"profile." stringByAppendingString:usb.deviceId]];
+	CHECK([TMBPublisher publishForOutput:usb]);
+	CHECK(seen.eq.count == 4);
+	tearDownSuite();
+}
+
 /* Ruling R10/R11: publishing for the CURRENT output skips call routes. */
 static void checkCurrentCallRouteSkipped(TMBOutput *call)
 {
@@ -504,6 +550,7 @@ int main(void)
 		RUN(testResolveBluetoothWithCorrectionAndSound);
 		RUN(testResolveOverBudgetDropsSound);
 		RUN(testPublishForOutputUsesHook);
+		RUN(testPublishUsesActiveHeadphones);
 		RUN(testCurrentCallRoutesAreSkipped);
 		RUN(testPublishForCurrentOutputCoalesces);
 		RUN(testPublishForCurrentOutputBlocking);

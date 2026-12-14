@@ -1,6 +1,10 @@
 import Combine
 import Foundation
 
+#if canImport(TimbreStoreObjC)
+    import TimbreStoreObjC
+#endif
+
 /// The stored correction is already the value the UI shows.
 public typealias CorrectionInfo = Correction
 /// A built-in or user preset as the Sound picker lists it.
@@ -132,8 +136,14 @@ public final class AppModel: ObservableObject {
         presets = store.builtinPresets() + users
     }
 
+    /// Recognises every Custom preset, a headphones entry's
+    /// (`user.custom.<deviceId>/<hpId>`) included.
     private static let customPrefix = "user.custom."
-    private var customPresetId: String { Self.customPrefix + output.deviceId }
+    /// Built by TMBStore, the one place the shape lives. Default's for now;
+    /// the active headphones' id is passed once the app knows it (Task 4).
+    private var customPresetId: String {
+        TMBStore.customPresetId(forDeviceId: output.deviceId, headphonesId: nil)
+    }
 
     /// The Sound's filters come from `presets` when it is listed (already
     /// decoded by `refreshPresets`, which runs after every preset write), so a

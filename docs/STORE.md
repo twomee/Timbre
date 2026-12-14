@@ -11,10 +11,13 @@ Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6)
 profile.<deviceId>  dict, written by the app only:
         enabled (bool), soundPresetId (string or absent),
         correction (dict or absent: source, model, rig strings; fetchedAt date;
-        preampDb number; filters array of filter dicts)
+        preampDb number; filters array of filter dicts),
+        headphones (array of {id: "hp.<uuid>", name, soundPresetId?,
+        correction?}), activeHeadphones (string or absent)
 seen.<deviceId>     dict, written by SpringBoard only:
         kind (int, a geq_device_kind), displayName (string), lastSeen (date)
-presets.user        array of {id: "user.<uuid>", name, filters}
+presets.user        array of {id: "user.<uuid>" | "user.custom.<deviceId>" |
+                    "user.custom.<deviceId>/<hpId>", name, filters}
 hiddenDevices       dict deviceId -> date, written by the app only: devices the
                     user removed from the list (see "hiddenDevices")
 Built-in IDs        builtin.<slug> from the geq_presets names (lowercase, spaces
@@ -73,6 +76,44 @@ is rejected (readers return the default profile, writers do nothing).
   A correction with no `filters` array, or whose filters all decode to
   nothing (`filters: []`, all disabled or malformed), is ignored: the profile
   has no correction and `preampDb` is ignored too.
+- `headphones` (array, optional) and `activeHeadphones` (string, optional):
+  see the next section.
+
+### Headphones
+
+One output can hold several named headphones, because an analog plug on a
+USB-C to 3.5 mm adapter reports no identity: the OS sees only the adapter. The
+user picks which headphones are plugged in.
+
+- `headphones`: an array of `{id, name, soundPresetId?, correction?}`. `id` is
+  `hp.<uuid>`; `name` is a string, trimmed and capped at 64 UTF-16 units
+  (`TMBMaxPresetNameLength`) at a character boundary. `soundPresetId` and
+  `correction` have the same types and defaults as the profile's own keys. An
+  entry has no `enabled`: the switch belongs to the output, and one written
+  into an entry is ignored.
+- `activeHeadphones`: the id of the entry in use, or absent.
+
+**Resolution.** `-[TMBStore profileForDeviceId:kind:]` is the only place it
+happens, so the publisher, SpringBoard's route watcher and the app all follow
+the active headphones with no code of their own. When `activeHeadphones`
+names a well-formed entry, the Sound and Correction are that entry's.
+Otherwise they are the profile's own keys, which the app shows as headphones
+named "Default". Default is not an entry. An id that names no entry (deleted,
+or edited out by hand), or one that is not a string, means Default.
+
+**Writers.** The Sound and Correction setters (`setSoundPresetId:…`,
+`setCorrection:…`, its clear) and `correctionDictForDeviceId:` act on the
+active headphones. Adding headphones makes them active; they start Flat with
+no correction. Deleting the active headphones makes Default active. Deleting
+any headphones deletes their Custom preset. Selecting Default never creates a
+profile. `forgetDeviceId:` removes the whole profile, headphones included.
+
+**Decoding.** An entry that is not a dict, has an id that is not `hp.<x>`, or
+has a name that is not a string is skipped, as is a second entry with the same
+id. A `headphones` value that is not an array is ignored. Each decode logs once
+if it skipped anything. Writers keep entries they do not understand as
+stored, except that adding headphones replaces a `headphones` value that is
+not an array.
 
 ## `seen.<deviceId>`
 
@@ -89,7 +130,7 @@ back the next time it connects.
 
 ## `presets.user`
 
-An array of `{id, name, filters}`. Two id families:
+An array of `{id, name, filters}`. Three id families:
 
 - `user.<uuid>`: a named preset, made with "Save as…". Shared: editing it on
   one device changes it everywhere it is used.
@@ -99,15 +140,20 @@ An array of `{id, name, filters}`. Two id families:
   Each device sees only its own in the app's list; the app never edits
   another device's (it copies it into this device's instead). It can be
   deleted, but not renamed, because the next edit of a built-in writes to it.
+- `user.custom.<deviceId>/<hpId>`: the same, for one headphones entry of that
+  device. Default keeps `user.custom.<deviceId>`. One class method builds both
+  shapes: `+[TMBStore customPresetIdForDeviceId:headphonesId:]`, where a nil
+  `headphonesId` means Default.
 
 `name` is trimmed and capped at 64 UTF-16 units (`TMBMaxPresetNameLength`),
 cut at a character boundary. Deleting a preset removes `soundPresetId` from
-every profile that used it, so they fall back to Flat. Entries with a malformed id
+every profile and every headphones entry that used it, so they fall back to
+Flat. Entries with a malformed id
 or without a `filters` array are skipped. Built-in IDs may not appear here.
 
 The Sound's display name follows one rule, `+[TMBStore
 soundNameForPresetId:storedName:]`, which TimbreKit's `SoundNaming` mirrors: the preset's name; "Untitled" for a blank name; "Custom" for a
-`user.custom.<deviceId>` id that is not stored (the next edit re-creates it);
+`user.custom.` id that is not stored (a headphones entry's included) (the next edit re-creates it);
 "Missing preset" for any other id that is not stored (it plays flat).
 
 ## Built-in preset IDs

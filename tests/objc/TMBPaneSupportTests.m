@@ -71,52 +71,49 @@ static void testDisplayNames(void)
 	CHECK([[TMBPaneSupport genericNameForKind:GEQ_DEVICE_OTHER] isEqualToString:@"Other"]);
 }
 
-static NSDictionary *pk(double freq, double gain)
-{
-	return @{
-		@"type" : @"PK",
-		@"freq" : @(freq),
-		@"gain" : @(gain),
-		@"q" : @1.41,
-		@"enabled" : @YES
-	};
-}
-
-static void testSliderGains(void)
+static void testSoundNames(void)
 {
 	NSString *suite = [NSString stringWithFormat:@"com.timbreeq.tests.pane.%d", getpid()];
 	NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
 	[defaults removePersistentDomainForName:suite];
 	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
-	int g[GEQ_NUM_BANDS];
 
-	/* A built-in is a ten-band preset. */
-	[TMBPaneSupport sliderGains:g forPresetId:@"builtin.bass-boost" store:store];
-	CHECK(g[0] > 0);
+	/* Built-ins show their geq_presets name. */
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"builtin.bass-boost"
+	                                      store:store] isEqualToString:@"Bass Boost"]);
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"builtin.flat"
+	                                      store:store] isEqualToString:@"Flat"]);
 
-	/* nil and unknown ids show flat sliders. */
-	for (int i = 0; i < GEQ_NUM_BANDS; i++)
-		g[i] = 5;
-	[TMBPaneSupport sliderGains:g forPresetId:nil store:store];
-	for (int i = 0; i < GEQ_NUM_BANDS; i++)
-		CHECK(g[i] == 0);
-	[TMBPaneSupport sliderGains:g forPresetId:@"user.nope" store:store];
-	CHECK(g[3] == 0);
+	/* A user preset shows its own name. */
+	NSString *pid = [store addUserPresetNamed:@"Late night"
+	                                  filters:@[
+		                                  @{@"type" : @"PK",
+			                            @"freq" : @100,
+			                            @"gain" : @3}
+	                                  ]];
+	CHECK([[TMBPaneSupport soundNameForPresetId:pid
+	                                      store:store] isEqualToString:@"Late night"]);
 
-	/* A hand-edited ten-band preset holding +-24 is clamped to the sliders. */
-	static const double f[GEQ_NUM_BANDS] = {32,   64,   125,  250,  500,
-	                                        1000, 2000, 4000, 8000, 16000};
-	NSMutableArray *filters = [NSMutableArray array];
-	for (int i = 0; i < GEQ_NUM_BANDS; i++)
-		[filters addObject:pk(f[i], i == 0 ? 24 : (i == 1 ? -24 : 3))];
-	[defaults setObject:@[
-		@{@"id" : @"user.custom.dev", @"name" : @"Custom", @"filters" : filters}
-	]
+	/* A hand-made preset without a name is not flat. */
+	[defaults setObject:@[ @{
+			  @"id" : @"user.noname",
+			  @"name" : @"",
+			  @"filters" :
+			          @[ @{@"type" : @"PK",
+				       @"freq" : @100,
+				       @"gain" : @3} ]
+		  } ]
 	             forKey:@"presets.user"];
-	[TMBPaneSupport sliderGains:g forPresetId:@"user.custom.dev" store:store];
-	CHECK(g[0] == 12);
-	CHECK(g[1] == -12);
-	CHECK(g[2] == 3);
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.noname"
+	                                      store:store] isEqualToString:@"Untitled"]);
+
+	/* nil and unknown ids play flat and say so, as in the app (TMBStore's rule). */
+	CHECK([[TMBPaneSupport soundNameForPresetId:nil
+	                                      store:store] isEqualToString:@"Missing preset"]);
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.nope"
+	                                      store:store] isEqualToString:@"Missing preset"]);
+	CHECK([[TMBPaneSupport soundNameForPresetId:@"user.custom.bt.AA"
+	                                      store:store] isEqualToString:@"Custom"]);
 
 	/* The slug helper matches the stored ids. */
 	CHECK([[TMBStore builtinPresetIdForName:"Bass Boost"]
@@ -130,7 +127,7 @@ int main(void)
 		RUN(testSpeakerFallback);
 		RUN(testCallRoutes);
 		RUN(testDisplayNames);
-		RUN(testSliderGains);
+		RUN(testSoundNames);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

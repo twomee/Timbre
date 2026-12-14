@@ -24,3 +24,12 @@ repos:
     rev: v8.30.1
     hooks:
       - id: gitleaks
+  - repo: local
+    hooks:
+      # Needs the Swift toolchain; the Ubuntu CI lint job sets SKIP=swift-format
+      # and the macOS swift job (pinned Xcode) runs it instead.
+      - id: swift-format
+        name: swift format lint
+        entry: swift format lint --strict
+        language: system
+        types: [swift]

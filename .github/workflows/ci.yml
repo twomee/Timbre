@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - run: pip install pre-commit
       - run: ./scripts/lint.sh
+        env:
+          SKIP: swift-format
 
   test:
     runs-on: ubuntu-latest
@@ -31,25 +33,103 @@ jobs:
       - name: Coverage gate (Shared/ >= 80%)
         run: make -C tests coverage MIN_COVERAGE=80
 
+  # The Swift package (TimbreKit): models, parser, curve math over the shared
+  # C engine and Objective-C store. macOS because the store needs Foundation.
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Pinned: swift-format output changes between toolchains, so an unpinned
+      # runner default could flip `--strict` lint. The same format output was verified on 26.6 (CI) and local Xcode 27.
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          swift --version
+      - name: Format check
+        run: swift format lint --strict --recursive Package.swift TimbreKit App
+      - name: Tests
+        run: swift test --enable-code-coverage
+      - name: Coverage gate (TimbreKit >= 80%)
+        run: |
+          BIN=$(find .build -path '*.xctest/Contents/MacOS/*' -type f | head -1)
+          PROF=$(swift test --show-codecov-path | xargs dirname)/default.profdata
+          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift | tee coverage.txt
+          python3 - <<'PY'
+          import sys
+          total = [l for l in open("coverage.txt") if l.startswith("TOTAL")][0].split()
+          # Columns: regions, missed, cover, functions, missed, cover, lines, missed, cover, ...
+          lines_cover = float(total[9].rstrip("%"))
+          print(f"TimbreKit line coverage: {lines_cover}%")
+          sys.exit(0 if lines_cover >= 80 else 1)
+          PY
+
   # Release build. macOS on purpose: audiomxd/mediaserverd are arm64e and only
   # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux
   # toolchains produce an old-ABI arm64e slice that the daemons refuse to load.
   build:
-    needs: [lint, test]
+    needs: [lint, test, swift]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Objective-C store tests
         run: make objc-test
+      # The tweak and Prefs bundle build against Theos' patched 16.5 SDK; the app
+      # (Swift/SwiftUI, deployment target iOS 15.0) against the runner Xcode's own
+      # iOS SDK (App/Makefile). Print the toolchain so a change is visible here.
+      - name: Toolchain
+        run: |
+          xcode-select -p
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Build rootless package
         run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
-      # Both binaries load into arm64e processes (the daemons / SpringBoard and
-      # the Settings app); dyld silently refuses either one with the old ABI.
+      # Checks the shipped .deb itself, not the staging tree.
+      - name: Extract the package
+        run: |
+          DEB=$(ls packages/*.deb)
+          mkdir -p deb/data
+          (cd deb && ar -x "$GITHUB_WORKSPACE/$DEB")
+          tar -xf deb/data.tar.* -C deb/data
+          tar -tf deb/data.tar.* | sed 's|^\./||' | sort > contents.txt
+      - name: Verify the package contents
+        run: |
+          for f in var/jb/Applications/Timbre.app/Timbre \
+                   var/jb/Applications/Timbre.app/Info.plist \
+                   var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib \
+                   var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs; do
+            grep -qx "$f" contents.txt || { echo "missing from the .deb: $f"; cat contents.txt; exit 1; }
+          done
+      # Code injected into an arm64e process (the dylib into audiomxd /
+      # mediaserverd, the Prefs bundle into Preferences) needs a ptrauth-ABI
+      # arm64e slice; dyld silently refuses the old ABI. The app is its own
+      # process and ships arm64 only, so it is the one allow-listed exception.
+      # Every Mach-O is found by magic number, so a new binary is covered
+      # without editing this step; at least three ship today.
       - name: Verify arm64e slices use the ptrauth ABI
         run: |
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib
-          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs
+          python3 scripts/check_arm64e_abi.py --tree deb/data --min-count 3 \
+            --allow-arm64-only var/jb/Applications/Timbre.app/Timbre
+      - name: Verify the app is arm64 only
+        run: test "$(lipo -archs deb/data/var/jb/Applications/Timbre.app/Timbre)" = arm64
+      - name: Verify the app entitlements
+        run: |
+          APP=deb/data/var/jb/Applications/Timbre.app/Timbre
+          ldid -e "$APP" > ent.plist
+          cat ent.plist
+          python3 - <<'PY'
+          import plistlib, re
+          # ldid prints one plist per slice (one today: the app is arm64 only);
+          # every slice must carry exactly these.
+          want = {"platform-application", "com.apple.private.security.no-container",
+                  "com.apple.private.security.no-sandbox"}
+          docs = re.findall(rb"<\?xml.*?</plist>", open("ent.plist", "rb").read(), re.S)
+          assert docs, "no entitlements"
+          for doc in docs:
+              got = plistlib.loads(doc)
+              assert set(got) == want and all(v is True for v in got.values()), got
+          print(f"{len(docs)} slice(s): exactly {sorted(want)}")
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Timbre-rootless

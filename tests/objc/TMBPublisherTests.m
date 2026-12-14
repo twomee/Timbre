@@ -53,6 +53,24 @@ static BOOL runMainUntil(BOOL (^done)(void), double seconds)
 	return done();
 }
 
+/* Publishes the current output with the async entry point and waits for its
+ * completion on the main queue; the result, or NO if it never completed. */
+static BOOL publishCurrentAndWait(void)
+{
+	__block BOOL done = NO;
+	__block BOOL result = NO;
+	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
+		result = ok;
+		done = YES;
+	}];
+	return runMainUntil(
+	               ^BOOL {
+		               return done;
+	               },
+	               5.0) &&
+	       result;
+}
+
 static dispatch_time_t timeoutIn(double seconds)
 {
 	return dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC));
@@ -236,15 +254,15 @@ static void testPublishForOutputUsesHook(void)
 	CHECK(seen.enabled == 1);
 	CHECK(seen.eq.count == 4);
 
-	/* The thin wrapper publishes the current output: none -> speaker. */
-	CHECK([TMBPublisher publishFromPreferences]);
+	/* The current output: none -> speaker. */
+	CHECK(publishCurrentAndWait());
 	CHECK(calls == 2);
 	CHECK(seen.enabled == 0);
 
 	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
 		return wired;
 	}];
-	CHECK([TMBPublisher publishFromPreferences]);
+	CHECK(publishCurrentAndWait());
 	CHECK(seen.eq.count == 4);
 
 	/* A failing publish is reported. */
@@ -254,11 +272,11 @@ static void testPublishForOutputUsesHook(void)
 	}];
 	CHECK(![TMBPublisher publishForOutput:wired]);
 
-	/* The async wrapper completes on the main queue. */
+	/* The async entry point completes on the main queue. */
 	__block int completions = 0;
 	__block BOOL lastOk = YES;
 	__block BOOL onMain = NO;
-	[TMBPublisher publishFromPreferencesAsync:^(BOOL ok) {
+	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
 		completions++;
 		lastOk = ok;
 		onMain = [NSThread isMainThread];
@@ -304,25 +322,6 @@ static void checkCurrentCallRouteSkipped(TMBOutput *call)
 	CHECK(onMain);
 	CHECK(calls == 0);
 
-	/* The async wrapper too. */
-	completions = 0;
-	result = NO;
-	[TMBPublisher publishFromPreferencesAsync:^(BOOL ok) {
-		completions++;
-		result = ok;
-	}];
-	CHECK(runMainUntil(
-	        ^BOOL {
-		        return completions == 1;
-	        },
-	        5.0));
-	CHECK(result);
-	CHECK(calls == 0);
-
-	/* Sync wrapper (SpringBoard's boot path): YES, nothing published. */
-	CHECK([TMBPublisher publishFromPreferences]);
-	CHECK(calls == 0);
-
 	/* An explicit publishForOutput: is unconditional. */
 	CHECK(![TMBPublisher publishForOutput:call]);
 	CHECK(calls == 1);
@@ -347,7 +346,7 @@ static void testCurrentCallRoutesAreSkipped(void)
 	[TMBPublisher setOutputProviderForTesting:^TMBOutput *_Nullable {
 		return [TMBOutput outputWithPortType:@"BluetoothA2DPOutput" uid:@"u1" name:@"Buds"];
 	}];
-	CHECK([TMBPublisher publishFromPreferences]);
+	CHECK(publishCurrentAndWait());
 	CHECK(calls == 1);
 	tearDownSuite();
 }

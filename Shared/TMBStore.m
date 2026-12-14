@@ -20,6 +20,7 @@ static NSString *const kNewDevicePreset = @"newDeviceDefaultPresetId";
 static NSString *const kProfilePrefix = @"profile.";
 static NSString *const kSeenPrefix = @"seen.";
 static NSString *const kUserPresets = @"presets.user";
+static NSString *const kHiddenDevices = @"hiddenDevices";
 
 static NSString *const kBuiltinPrefix = @"builtin.";
 static NSString *const kUserPrefix = @"user.";
@@ -29,14 +30,9 @@ static NSString *const kDefaultPresetId = @"builtin.flat";
 /* Value ranges of a decoded filter are the GEQ_* limits of geq_dsp.h, shared
  * with the wire format and the chain, so what the store accepts is exactly
  * what can be published. */
-/* Manual preamp range (geq_profile.h) and the pane's band slider range. */
+/* Manual preamp range (geq_profile.h). */
 #define TMB_MANUAL_PREAMP_MIN (-24.0)
 #define TMB_MANUAL_PREAMP_MAX 6.0
-#define TMB_BAND_MIN_DB       (-12)
-#define TMB_BAND_MAX_DB       12
-/* tenBandGains: how close a preset must be to the ISO bands. */
-#define TMB_BAND_FREQ_TOLERANCE_HZ 0.5
-#define TMB_BAND_Q_TOLERANCE       0.01
 
 static os_log_t TMBStoreLog(void)
 {
@@ -398,55 +394,309 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	return ok;
 }
 
-- (NSString *)saveCustomBands:(const int *)gains forDeviceId:(NSString *)deviceId
+#pragma mark - user presets (app)
+
+/* Validates `filters` exactly as a read would and returns the clamped dicts to
+ * store; nil when none survive. */
+static NSArray<NSDictionary *> *TMBNormalizedFilters(NSArray *filters, NSString *what)
 {
-	if (deviceId.length == 0 || !gains) {
-		os_log_error(TMBStoreLog(),
-		             "refusing to save a custom preset: empty device id or NULL gains");
+	geq_filter_set set;
+	TMBDecodeFilters(TMBArray(filters) ?: @[], &set, what);
+	if (set.count == 0) return nil;
+	NSMutableArray *out = [NSMutableArray arrayWithCapacity:(NSUInteger)set.count];
+	for (int i = 0; i < set.count; i++)
+		[out addObject:TMBEncodeFilter(&set.filters[i])];
+	return out;
+}
+
+static BOOL TMBIsUserId(NSString *presetId)
+{
+	return [presetId hasPrefix:kUserPrefix] && presetId.length > kUserPrefix.length;
+}
+
+- (NSArray<NSDictionary *> *)builtinPresets
+{
+	NSMutableArray *out = [NSMutableArray arrayWithCapacity:(NSUInteger)geq_preset_count];
+	for (int i = 0; i < geq_preset_count; i++) {
+		NSString *presetId = TMBBuiltinId(geq_presets[i].name);
+		[out addObject:@{
+			@"id" : presetId,
+			@"name" : @(geq_presets[i].name),
+			@"filters" : [self filterDictsForPresetId:presetId] ?: @[],
+		}];
+	}
+	return out;
+}
+
+- (NSArray<NSDictionary *> *)userPresets
+{
+	NSMutableArray *out = [NSMutableArray array];
+	for (id entry in TMBArray([_defaults objectForKey:kUserPresets])) {
+		NSDictionary *d = TMBDict(entry);
+		NSString *presetId = TMBString(d[@"id"]);
+		NSArray *filters = TMBArray(d[@"filters"]);
+		if (!TMBIsUserId(presetId) || !filters) continue;
+		/* Decoded exactly as the engine reads them: bad entries dropped,
+		 * values clamped, the list capped. */
+		[out addObject:@{
+			@"id" : presetId,
+			@"name" : TMBString(d[@"name"]) ?: @"",
+			@"filters" : TMBNormalizedFilters(filters, presetId) ?: @[],
+		}];
+	}
+	return out;
+}
+
+static NSString *TMBTrimmed(NSString *s)
+{
+	return [TMBString(s)
+	        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+/* Trimmed, then cut to at most `max` UTF-16 units without splitting a
+ * character (an emoji or a combining sequence is left out whole). */
+static NSString *TMBCapped(NSString *s, NSUInteger max)
+{
+	NSString *trimmed = TMBTrimmed(s);
+	if (trimmed.length <= max) return trimmed;
+	NSUInteger end = [trimmed rangeOfComposedCharacterSequenceAtIndex:max].location;
+	return TMBTrimmed([trimmed substringToIndex:end]);
+}
+
++ (NSString *)soundNameForPresetId:(NSString *)presetId storedName:(NSString *)name
+{
+	if (name) return TMBTrimmed(name).length ? name : @"Untitled";
+	if ([presetId hasPrefix:@"user.custom."]) return @"Custom";
+	return @"Missing preset";
+}
+
+- (NSString *)addUserPresetNamed:(NSString *)name filters:(NSArray<NSDictionary *> *)filters
+{
+	NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
+	if (trimmed.length == 0) {
+		os_log_error(TMBStoreLog(), "refusing a user preset with an empty name");
 		return nil;
 	}
-	int clamped[GEQ_NUM_BANDS];
-	for (int b = 0; b < GEQ_NUM_BANDS; b++) {
-		const int g = gains[b];
-		clamped[b] = g < TMB_BAND_MIN_DB ? TMB_BAND_MIN_DB
-		                                 : (g > TMB_BAND_MAX_DB ? TMB_BAND_MAX_DB : g);
+	NSArray *stored = TMBNormalizedFilters(filters, @"new user preset");
+	if (!stored) {
+		os_log_error(TMBStoreLog(),
+		             "refusing a user preset whose filters decode to nothing");
+		return nil;
 	}
-	geq_filter_set set;
-	geq_filters_from_bands(clamped, &set);
-	NSMutableArray *filters = [NSMutableArray arrayWithCapacity:(NSUInteger)set.count];
-	for (int i = 0; i < set.count; i++)
-		[filters addObject:TMBEncodeFilter(&set.filters[i])];
-
-	NSString *presetId = [kCustomPrefix stringByAppendingString:deviceId];
-	NSDictionary *entry = @{@"id" : presetId, @"name" : @"Custom", @"filters" : filters};
-
-	/* Upsert; entries of other presets are kept as they are (even malformed
-	 * ones, which are not ours to delete). */
-	NSMutableArray *list = [NSMutableArray array];
-	for (id e in TMBArray([_defaults objectForKey:kUserPresets])) {
-		if ([TMBString(TMBDict(e)[@"id"]) isEqualToString:presetId]) continue;
-		[list addObject:e];
-	}
-	[list addObject:entry];
+	NSString *presetId = [kUserPrefix stringByAppendingString:[NSUUID UUID].UUIDString];
+	/* Entries we do not understand are kept as stored: not ours to delete. */
+	NSMutableArray *list = [TMBArray([_defaults objectForKey:kUserPresets]) mutableCopy]
+	                               ?: [NSMutableArray array];
+	[list addObject:@{@"id" : presetId, @"name" : trimmed, @"filters" : stored}];
 	[_defaults setObject:list forKey:kUserPresets];
 	return presetId;
 }
 
-- (BOOL)tenBandGains:(int *)gains forPresetId:(NSString *)presetId
+/* Every index of a stored entry with this id (duplicates from a hand edit
+ * included); empty when `list` is nil or has none. */
+static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 {
-	geq_filter_set set;
-	if (!gains || ![self soundFilters:&set forPresetId:presetId]) return NO;
-	if (set.count != GEQ_NUM_BANDS) return NO;
-	int out[GEQ_NUM_BANDS];
-	for (int b = 0; b < GEQ_NUM_BANDS; b++) {
-		const geq_filter *f = &set.filters[b];
-		if (f->type != GEQ_FILTER_PEAK) return NO;
-		if (fabs(f->freq_hz - geq_band_freqs[b]) > TMB_BAND_FREQ_TOLERANCE_HZ) return NO;
-		if (fabs(f->q - GEQ_BAND_Q) > TMB_BAND_Q_TOLERANCE) return NO;
-		out[b] = (int)lround(f->gain_db);
-	}
-	memcpy(gains, out, sizeof out);
+	if (!TMBIsUserId(presetId) || !list) return [NSIndexSet indexSet];
+	return [list indexesOfObjectsPassingTest:^BOOL(id e, NSUInteger idx, BOOL *stop) {
+		(void)idx;
+		(void)stop;
+		return [TMBString(TMBDict(e)[@"id"]) isEqualToString:presetId];
+	}];
+}
+
+- (BOOL)renameUserPreset:(NSString *)presetId to:(NSString *)name
+{
+	NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
+	NSMutableArray *list = [TMBArray([_defaults objectForKey:kUserPresets]) mutableCopy];
+	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
+	if (trimmed.length == 0 || found.count == 0) return NO;
+	[found enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+		(void)stop;
+		NSMutableDictionary *entry = [list[i] mutableCopy];
+		entry[@"name"] = trimmed;
+		list[i] = entry;
+	}];
+	[_defaults setObject:list forKey:kUserPresets];
 	return YES;
+}
+
+- (BOOL)setUserPresetFilters:(NSArray<NSDictionary *> *)filters
+                 forPresetId:(NSString *)presetId
+                   nameIfNew:(NSString *)name
+{
+	if (!TMBIsUserId(presetId)) return NO;
+	NSArray *input = TMBArray(filters) ?: @[];
+	NSArray *stored = input.count ? TMBNormalizedFilters(input, presetId) : @[];
+	if (!stored) {
+		os_log_error(TMBStoreLog(), "refusing preset filters that decode to nothing");
+		return NO;
+	}
+	id raw = [_defaults objectForKey:kUserPresets];
+	NSMutableArray *list = [TMBArray(raw) mutableCopy];
+	if (raw && !list) {
+		os_log_error(TMBStoreLog(), "%{public}@ is not an array; not overwritten",
+		             kUserPresets);
+		return NO;
+	}
+	if (!list) list = [NSMutableArray array];
+	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
+	if (found.count == 0) {
+		NSString *trimmed = TMBCapped(name, TMBMaxPresetNameLength);
+		if (trimmed.length == 0) return NO;
+		[list addObject:@{@"id" : presetId, @"name" : trimmed, @"filters" : stored}];
+	} else {
+		[found enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+			(void)stop;
+			NSMutableDictionary *entry = [list[i] mutableCopy];
+			entry[@"filters"] = stored;
+			list[i] = entry;
+		}];
+	}
+	[_defaults setObject:list forKey:kUserPresets];
+	return YES;
+}
+
+- (BOOL)deleteUserPreset:(NSString *)presetId
+{
+	NSMutableArray *list = [TMBArray([_defaults objectForKey:kUserPresets]) mutableCopy];
+	NSIndexSet *found = TMBIndexesOfUserPreset(presetId, list);
+	if (found.count == 0) return NO;
+	[list removeObjectsAtIndexes:found];
+	[_defaults setObject:list forKey:kUserPresets];
+
+	/* Anything that pointed at it falls back to the new-device default. */
+	if ([TMBString([_defaults objectForKey:kNewDevicePreset]) isEqualToString:presetId])
+		[_defaults removeObjectForKey:kNewDevicePreset];
+	for (NSString *key in [[_defaults dictionaryRepresentation] allKeys]) {
+		if (![key hasPrefix:kProfilePrefix]) continue;
+		NSDictionary *profile = TMBDict([_defaults objectForKey:key]);
+		if (![TMBString(profile[@"soundPresetId"]) isEqualToString:presetId]) continue;
+		NSMutableDictionary *reset = [profile mutableCopy];
+		[reset removeObjectForKey:@"soundPresetId"];
+		[_defaults setObject:reset forKey:key];
+	}
+	return YES;
+}
+
+- (NSArray<NSDictionary *> *)filterDictsForPresetId:(NSString *)presetId
+{
+	if (presetId.length == 0) return nil;
+	if ([presetId hasPrefix:kBuiltinPrefix]) {
+		geq_filter_set set;
+		if (!TMBBuiltinFilters(presetId, &set)) return nil;
+		NSMutableArray *out = [NSMutableArray arrayWithCapacity:(NSUInteger)set.count];
+		for (int i = 0; i < set.count; i++)
+			[out addObject:TMBEncodeFilter(&set.filters[i])];
+		return out;
+	}
+	for (NSDictionary *preset in [self userPresets])
+		if ([preset[@"id"] isEqualToString:presetId]) return preset[@"filters"];
+	return nil;
+}
+
+#pragma mark - corrections (app)
+
+- (void)setCorrection:(NSDictionary *)correction
+          forDeviceId:(NSString *)deviceId
+                 kind:(geq_device_kind)kind
+{
+	if (!correction) {
+		/* Clearing never creates a profile. */
+		if (deviceId.length == 0 || ![self storedProfileForDeviceId:deviceId]) return;
+		[self updateProfileForDeviceId:deviceId
+		                          kind:kind
+		                         block:^(NSMutableDictionary *p) {
+			                         [p removeObjectForKey:@"correction"];
+		                         }];
+		return;
+	}
+	NSArray *filters = TMBNormalizedFilters(correction[@"filters"], @"correction");
+	if (!filters) {
+		os_log_error(TMBStoreLog(),
+		             "refusing a correction whose filters decode to nothing");
+		return;
+	}
+	NSMutableDictionary *stored = [NSMutableDictionary dictionary];
+	for (NSString *key in @[ @"source", @"model", @"rig" ])
+		if (TMBString(correction[key]))
+			stored[key] = TMBCapped(correction[key], TMBMaxCorrectionTextLength);
+	if ([correction[@"fetchedAt"] isKindOfClass:[NSDate class]])
+		stored[@"fetchedAt"] = correction[@"fetchedAt"];
+	NSNumber *preamp = TMBFiniteNumber(correction[@"preampDb"]);
+	if (preamp)
+		stored[@"preampDb"] =
+		        @(TMBClamp(preamp.doubleValue, -GEQ_PREAMP_LIMIT_DB, GEQ_PREAMP_LIMIT_DB));
+	stored[@"filters"] = filters;
+	[self updateProfileForDeviceId:deviceId
+	                          kind:kind
+	                         block:^(NSMutableDictionary *p) {
+		                         p[@"correction"] = stored;
+	                         }];
+}
+
+- (NSDictionary *)correctionDictForDeviceId:(NSString *)deviceId
+{
+	if (deviceId.length == 0) return nil;
+	NSDictionary *c = TMBDict(TMBDict([self storedProfileForDeviceId:deviceId])[@"correction"]);
+	NSArray *filters = TMBNormalizedFilters(TMBArray(c[@"filters"]),
+	                                        [kProfilePrefix stringByAppendingString:deviceId]);
+	if (!filters) return nil;
+	/* Only what the engine would apply, with typed values. */
+	NSMutableDictionary *out = [NSMutableDictionary dictionary];
+	for (NSString *key in @[ @"source", @"model", @"rig" ])
+		if (TMBString(c[key])) out[key] = c[key];
+	if ([c[@"fetchedAt"] isKindOfClass:[NSDate class]]) out[@"fetchedAt"] = c[@"fetchedAt"];
+	NSNumber *preamp = TMBFiniteNumber(c[@"preampDb"]);
+	if (preamp)
+		out[@"preampDb"] =
+		        @(TMBClamp(preamp.doubleValue, -GEQ_PREAMP_LIMIT_DB, GEQ_PREAMP_LIMIT_DB));
+	out[@"filters"] = filters;
+	return out;
+}
+
+#pragma mark - remembered outputs (app)
+
+- (NSArray<NSDictionary *> *)seenDevices
+{
+	NSDictionary *hidden = TMBDict([_defaults objectForKey:kHiddenDevices]);
+	NSMutableArray *out = [NSMutableArray array];
+	NSDictionary *all = [_defaults dictionaryRepresentation];
+	for (NSString *key in all) {
+		if (![key hasPrefix:kSeenPrefix] || key.length == kSeenPrefix.length) continue;
+		NSDictionary *d = TMBDict(all[key]);
+		NSDate *lastSeen =
+		        [d[@"lastSeen"] isKindOfClass:[NSDate class]] ? d[@"lastSeen"] : nil;
+		NSNumber *rawKind = TMBNumber(d[@"kind"]);
+		if (!lastSeen || !rawKind) continue;
+		const NSInteger k = rawKind.integerValue;
+		NSNumber *kind = (k >= GEQ_DEVICE_SPEAKER && k <= GEQ_DEVICE_OTHER)
+		                         ? @(k)
+		                         : @(GEQ_DEVICE_OTHER);
+		NSString *deviceId = [key substringFromIndex:kSeenPrefix.length];
+		NSDate *hiddenAt =
+		        [hidden[deviceId] isKindOfClass:[NSDate class]] ? hidden[deviceId] : nil;
+		if (hiddenAt && [lastSeen compare:hiddenAt] != NSOrderedDescending) continue;
+		[out addObject:@{
+			@"deviceId" : deviceId,
+			@"kind" : kind,
+			@"displayName" : TMBString(d[@"displayName"]) ?: @"",
+			@"lastSeen" : lastSeen,
+		}];
+	}
+	[out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+		return [b[@"lastSeen"] compare:a[@"lastSeen"]];
+	}];
+	return out;
+}
+
+- (void)forgetDeviceId:(NSString *)deviceId
+{
+	if (deviceId.length == 0) return;
+	[_defaults removeObjectForKey:[kProfilePrefix stringByAppendingString:deviceId]];
+	NSMutableDictionary *hidden = [TMBDict([_defaults objectForKey:kHiddenDevices]) mutableCopy]
+	                                      ?: [NSMutableDictionary dictionary];
+	hidden[deviceId] = [NSDate date];
+	[_defaults setObject:hidden forKey:kHiddenDevices];
 }
 
 #pragma mark - seen devices
@@ -490,6 +740,59 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	in.correction = NULL;
 	in.sound = NULL;
 	return in;
+}
+
+#pragma mark - global setters (app)
+
+- (void)setAutoPreamp:(BOOL)autoPreamp
+{
+	[_defaults setBool:autoPreamp forKey:kAutoPreamp];
+}
+
+- (void)setPreamp:(double)preampDb
+{
+	if (!isfinite(preampDb)) return;
+	[_defaults setDouble:TMBClamp(preampDb, TMB_MANUAL_PREAMP_MIN, TMB_MANUAL_PREAMP_MAX)
+	              forKey:kPreamp];
+}
+
+- (void)setTarget:(NSInteger)target
+{
+	/* Out of range means Auto, as on read. */
+	[_defaults
+	        setInteger:(target >= GEQ_TARGET_AUTO && target <= GEQ_TARGET_ALL) ? target
+	                                                                           : GEQ_TARGET_AUTO
+	            forKey:kTarget];
+}
+
+- (void)setAudiomxd:(BOOL)on
+{
+	[_defaults setBool:on forKey:kAudiomxd];
+}
+
+- (void)setMediaserverd:(BOOL)on
+{
+	[_defaults setBool:on forKey:kMediaserverd];
+}
+
+- (void)setVerbose:(BOOL)on
+{
+	[_defaults setBool:on forKey:kVerbose];
+}
+
+- (void)setNewDeviceDefaultPresetId:(NSString *)presetId
+{
+	NSString *trimmed = TMBTrimmed(presetId);
+	if (trimmed.length == 0 || ![self filterDictsForPresetId:trimmed]) {
+		os_log_error(TMBStoreLog(), "refusing an unknown new-device default preset");
+		return;
+	}
+	[_defaults setObject:trimmed forKey:kNewDevicePreset];
+}
+
+- (NSString *)newDeviceDefaultPresetId
+{
+	return [self defaultPresetId];
 }
 
 @end

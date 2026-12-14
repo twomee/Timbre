@@ -48,12 +48,8 @@ extern NSString *const TMBKeyVerbose;
  * queued. */
 + (void)publishForCurrentOutputAsync:(nullable void (^)(BOOL ok))completion;
 
-/* Wrappers kept for existing callers. publishFromPreferences is the blocking
- * form of publishForCurrentOutputAsync: (same call-route skip, YES when
- * skipped); publishFromPreferencesAsync: is publishForCurrentOutputAsync:.
- * publishForOutput: has no skip: it publishes whatever output it is given. */
-+ (BOOL)publishFromPreferences;
-+ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion;
+/* publishForOutput: has no call-route skip: it publishes whatever output it
+ * is given. */
 
 /* The config publishForOutput: would send, without publishing. A nil output
  * resolves the speaker profile. An unknown sound preset id means no sound

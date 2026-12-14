@@ -1,0 +1,23 @@
+#!/var/jb/bin/sh
+# Unregister the app so SpringBoard drops its icon. This runs in prerm, while
+# /var/jb/Applications/Timbre.app still exists: uicache resolves the bundle id
+# from the bundle's Info.plist, which is gone by the time postrm runs.
+# `remove` covers both dpkg -r and dpkg -P (purge runs prerm with `remove`);
+# `purge` is matched too in case a frontend passes it. Not on upgrade (the new
+# postinst registers the app again) nor on deconfigure/failed-upgrade.
+# uicache exits 0 even on failure and reports on stderr, so any output counts
+# too. A failure only leaves a stale icon until `uicache -a`; never fatal.
+# Rootless: /bin/sh does not exist on stock iOS.
+PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
+
+case "$1" in
+remove | purge)
+	out=$(uicache -u /var/jb/Applications/Timbre.app 2>&1)
+	status=$?
+	if [ "$status" -ne 0 ] || [ -n "$out" ]; then
+		[ -n "$out" ] && printf '%s\n' "$out" >&2
+		echo "Timbre: uicache -u exited $status; run 'uicache -a' if a stale app icon remains" >&2
+	fi
+	;;
+esac
+exit 0

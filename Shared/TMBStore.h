@@ -27,18 +27,40 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) geq_filter_set correction;
 @end
 
+/* Caps on free text, in UTF-16 units (NSString length): a preset's name, and a
+ * correction's source, model and rig. Setters trim, then cut at a character
+ * boundary; the app's text fields use the same numbers. */
+enum {
+	TMBMaxPresetNameLength = 64,
+	TMBMaxCorrectionTextLength = 128,
+};
+
 @interface TMBStore : NSObject
+
+/* Thread safety: none. Updates are unlocked read-modify-writes, so the single
+ * writer must call the store from one queue (the app: one actor or the main
+ * queue). Writers decode like readers, so out-of-range or malformed filters
+ * are clamped or dropped without telling the caller; read the stored dicts
+ * back (userPresets, correctionDictForDeviceId:) to see what was kept. */
 
 /* The id of a built-in preset from its geq_presets name ("Bass Boost" ->
  * "builtin.bass-boost"). The single place the slug rule lives. */
 + (NSString *)builtinPresetIdForName:(const char *)name;
 
+/* The name shown for a Sound: the one rule the pane and the app share. `name`
+ * is the stored name of the preset with this id, or nil when there is none.
+ * A blank stored name reads "Untitled"; a missing "user.custom.<deviceId>"
+ * preset reads "Custom" (the next edit re-creates it); any other missing id
+ * (nil included) plays flat and reads "Missing preset". */
++ (NSString *)soundNameForPresetId:(nullable NSString *)presetId
+                        storedName:(nullable NSString *)name;
+
 /* Tests inject a private suite. */
 /* A nil `defaults` gives a store that reads defaults and ignores writes.
  * Caveat for such a nil-suite store (the domain failed to open): nothing is
  * persisted, so recordSeenDeviceId: returns YES on every call (the device is
- * never remembered) and saveCustomBands:forDeviceId: still returns the preset
- * id although nothing was stored under it. */
+ * never remembered) and addUserPresetNamed:filters: still returns an id
+ * although nothing was stored under it. */
 - (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 /* The com.timbreeq.prefs suite. If the suite cannot be opened (logged), the
@@ -55,22 +77,93 @@ NS_ASSUME_NONNULL_BEGIN
  * unknown id; *out is then left untouched. */
 - (BOOL)soundFilters:(geq_filter_set *)out forPresetId:(nullable NSString *)presetId;
 
-/* Writers for the pane and the app. An empty deviceId is a no-op. `kind` only
- * decides the defaults of keys the profile does not have yet. */
+/* Writers for the app (the pane writes only the global `enabled`). An empty deviceId is a no-op.
+ * `kind` only decides the defaults of keys the profile does not have yet. */
 - (void)setProfileEnabled:(BOOL)enabled forDeviceId:(NSString *)deviceId kind:(geq_device_kind)kind;
 - (void)setSoundPresetId:(NSString *)presetId
              forDeviceId:(NSString *)deviceId
                     kind:(geq_device_kind)kind;
 
-/* Upserts the user preset "user.custom.<deviceId>" named "Custom" holding the
- * GEQ_NUM_BANDS gains (clamped to -12..+12) as 10 PK filters, and returns its
- * id. Returns nil for an empty deviceId or NULL gains. */
-- (nullable NSString *)saveCustomBands:(nullable const int *)gains forDeviceId:(NSString *)deviceId;
+#pragma mark - User presets (app)
 
-/* YES only when the preset is exactly the 10 ISO peaks (frequencies within
- * 0.5 Hz, GEQ_BAND_Q): the built-ins and saveCustomBands presets. Gains are
- * rounded to whole dB. */
-- (BOOL)tenBandGains:(int *)gains forPresetId:(nullable NSString *)presetId;
+/* The built-in presets, in geq_presets order: {id, name, filters} like
+ * userPresets (Swift cannot read the geq_presets C array itself). */
+- (NSArray<NSDictionary *> *)builtinPresets;
+
+/* The decoded entries of presets.user, in stored order: {id, name, filters}.
+ * Entries with a malformed id or without a filters array are left out.
+ * `filters` are normalized from the decoded filters (what the engine applies):
+ * bad ones dropped, values clamped, at most 24. */
+- (NSArray<NSDictionary *> *)userPresets;
+
+/* Adds a preset and returns its new id ("user.<uuid>"). nil, and nothing
+ * written, when the name is empty after trimming or the filters decode to no
+ * filter. The stored filters are the decoded (clamped, validated) ones. Names
+ * here and in the two setters below are trimmed and capped at
+ * TMBMaxPresetNameLength. */
+- (nullable NSString *)addUserPresetNamed:(NSString *)name
+                                  filters:(NSArray<NSDictionary *> *)filters;
+/* NO when the id is not a stored user preset or the name is blank. */
+- (BOOL)renameUserPreset:(NSString *)presetId to:(NSString *)name;
+/* Replaces the filters of the user preset `presetId`, or adds it (named
+ * `name`, trimmed) when there is none: how the app saves an edited Sound,
+ * e.g. the device's "user.custom.<deviceId>" preset. An existing entry keeps
+ * its name. An empty `filters` array stores a flat preset. NO, and nothing
+ * written, for a built-in or malformed id, a blank name for a new entry,
+ * non-empty filters that decode to nothing, or a presets.user value that is
+ * not an array. */
+- (BOOL)setUserPresetFilters:(NSArray<NSDictionary *> *)filters
+                 forPresetId:(NSString *)presetId
+                   nameIfNew:(NSString *)name;
+/* Removes the preset. Every profile that used it, and newDeviceDefaultPresetId
+ * if it pointed at it, loses that key and so falls back to the new-device
+ * default. NO when the id is not a stored user preset. */
+- (BOOL)deleteUserPreset:(NSString *)presetId;
+
+/* The filter dicts of a built-in (ten PK dicts at the ISO bands) or a user
+ * preset (its decoded filters, normalized as above). nil for a nil or unknown id. */
+- (nullable NSArray<NSDictionary *> *)filterDictsForPresetId:(nullable NSString *)presetId;
+
+#pragma mark - Corrections (app)
+
+/* Stores `correction` (source, model, rig, fetchedAt, preampDb, filters) as the
+ * device's correction; nil clears it. Source, model and rig are trimmed and
+ * capped at TMBMaxCorrectionTextLength. A correction whose filters decode to
+ * nothing is refused (logged) and the stored one is kept. An empty deviceId is
+ * a no-op. */
+- (void)setCorrection:(nullable NSDictionary *)correction
+          forDeviceId:(NSString *)deviceId
+                 kind:(geq_device_kind)kind;
+/* The correction as the engine reads it (typed fields, normalized filters,
+ * clamped preampDb), or nil when the profile has no usable one. */
+- (nullable NSDictionary *)correctionDictForDeviceId:(NSString *)deviceId;
+
+#pragma mark - Remembered outputs (app)
+
+/* Devices SpringBoard has seen, as {deviceId, kind, displayName, lastSeen},
+ * newest first. A device the user forgot stays out until it is seen again
+ * after it was hidden. */
+- (NSArray<NSDictionary *> *)seenDevices;
+/* Removes profile.<id> and hides the device (hiddenDevices[<id>] = now). The
+ * app cannot delete seen.*, which belongs to SpringBoard. */
+- (void)forgetDeviceId:(NSString *)deviceId;
+
+#pragma mark - Globals (app)
+
+/* Each setter stores its value clamped to the range in docs/STORE.md. A
+ * non-finite preamp is refused. There is no setter for the master `enabled`:
+ * the pane's switch cell is its only writer (single-writer rule). */
+- (void)setAutoPreamp:(BOOL)autoPreamp;
+- (void)setPreamp:(double)preampDb;
+- (void)setTarget:(NSInteger)target;
+- (void)setAudiomxd:(BOOL)on;
+- (void)setMediaserverd:(BOOL)on;
+- (void)setVerbose:(BOOL)on;
+/* A blank id, or one that is not a built-in or stored user preset, is refused. */
+- (void)setNewDeviceDefaultPresetId:(NSString *)presetId;
+/* The stored new-device default ("builtin.flat" when absent or blank). It may
+ * name a preset that no longer exists; such a device then plays flat. */
+- (NSString *)newDeviceDefaultPresetId;
 
 /* Records that a device was seen. Writes only seen.<deviceId> (SpringBoard
  * must never touch anything else). YES if the device was new. An empty

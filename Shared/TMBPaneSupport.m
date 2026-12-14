@@ -1,8 +1,5 @@
 #import "TMBPaneSupport.h"
 
-static const int kSliderMin = -12;
-static const int kSliderMax = 12;
-
 @implementation TMBPaneSupport
 
 + (TMBOutput *)outputOrSpeaker:(TMBOutput *)output
@@ -53,16 +50,23 @@ static const int kSliderMax = 12;
 	return name.length ? output.displayName : [self genericNameForKind:output.kind];
 }
 
-+ (void)sliderGains:(int *)out forPresetId:(NSString *)presetId store:(TMBStore *)store
++ (NSString *)soundNameForPresetId:(NSString *)presetId store:(TMBStore *)store
 {
-	if (![store tenBandGains:out forPresetId:presetId]) {
-		for (int i = 0; i < GEQ_NUM_BANDS; i++)
-			out[i] = 0;
-		return;
-	}
-	for (int i = 0; i < GEQ_NUM_BANDS; i++)
-		out[i] = out[i] < kSliderMin ? kSliderMin
-		                             : (out[i] > kSliderMax ? kSliderMax : out[i]);
+	return [TMBStore soundNameForPresetId:presetId
+	                           storedName:[self storedNameForPresetId:presetId store:store]];
+}
+
+/* The stored name of a built-in or user preset; nil when no preset has the id. */
++ (NSString *)storedNameForPresetId:(NSString *)presetId store:(TMBStore *)store
+{
+	if (presetId.length == 0) return nil;
+	for (int i = 0; i < geq_preset_count; i++)
+		if ([[TMBStore builtinPresetIdForName:geq_presets[i].name]
+		            isEqualToString:presetId])
+			return @(geq_presets[i].name);
+	for (NSDictionary *preset in [store userPresets])
+		if ([preset[@"id"] isEqualToString:presetId]) return preset[@"name"] ?: @"";
+	return nil;
 }
 
 @end

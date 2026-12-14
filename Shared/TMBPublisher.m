@@ -324,18 +324,6 @@ static atomic_bool gUnknownPresetLogged;
 	});
 }
 
-+ (BOOL)publishFromPreferences
-{
-	geq_config config;
-	if (![self resolveCurrentOutputConfig:&config]) return YES; /* call route: skipped */
-	return [self publishConfig:&config];
-}
-
-+ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion
-{
-	[self publishForCurrentOutputAsync:completion];
-}
-
 #ifdef TMB_TESTING
 + (void)setOutputProviderForTesting:(TMBOutput *_Nullable (^_Nullable)(void))provider
 {

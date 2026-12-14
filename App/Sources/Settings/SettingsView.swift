@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// The Settings tab: the preamp, "Check my setup", Advanced and About.
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var check: CheckSetupModel
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.background.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionLabel("Preamp")
+                        PreampCard(model: model)
+                        SectionLabel("Help")
+                        LinkCard(title: "Check my setup", systemImage: "stethoscope") {
+                            CheckSetupView(model: model, check: check)
+                        }
+                        SectionLabel("Advanced")
+                        AdvancedCard(model: model)
+                        LinkCard(title: "About Timbre", systemImage: "info.circle") {
+                            AboutView()
+                        }
+                        .padding(.top, 6)
+                        if let status = model.status {
+                            StatusLine(status: status) { model.status = nil }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+            }
+            .navigationTitle("Settings")
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
+/// Auto preamp, and with it off the manual preamp slider (-24...+6 dB, 0.1 dB steps).
+private struct PreampCard: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(get: { model.globals.autoPreamp }, set: model.setAutoPreamp)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Auto preamp").font(.system(size: 14, weight: .semibold))
+                    Text("Lowers the volume by the curve's highest boost, so it never clips.")
+                        .font(.system(size: 11))
+                        .opacity(0.65)
+                }
+            }
+            .tint(Theme.accent)
+            if !model.globals.autoPreamp {
+                HStack {
+                    Text("Preamp").font(.system(size: 13))
+                    Spacer()
+                    Text(EQText.gain(model.globals.preamp))
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundColor(Theme.secondaryAccent)
+                }
+                Slider(
+                    value: Binding(
+                        get: { model.globals.preamp },
+                        set: { model.setPreamp($0, phase: .changed) }),
+                    in: GlobalSettings.preampRange, step: 0.1,
+                    label: { Text("Preamp") },
+                    minimumValueLabel: { Text("−24").font(.system(size: 10)).opacity(0.6) },
+                    maximumValueLabel: { Text("+6").font(.system(size: 10)).opacity(0.6) },
+                    onEditingChanged: { editing in
+                        // The release is published at once, never one throttle step behind.
+                        if !editing { model.setPreamp(model.globals.preamp, phase: .ended) }
+                    }
+                )
+                .tint(Theme.accent)
+            }
+        }
+        .padding(12)
+        .timbreCard()
+    }
+}
+
+/// Target and the daemon switches: for diagnosing an unusual setup.
+private struct AdvancedCard: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Where Timbre processes audio")
+                .font(.system(size: 13, weight: .semibold))
+            Picker(
+                "Target",
+                selection: Binding(get: { model.globals.target }, set: model.setTarget)
+            ) {
+                ForEach(ProcessingTarget.allCases, id: \.self) { target in
+                    Text(target.title).tag(target)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text("Auto suits almost everyone. All may process audio twice.")
+                .font(.system(size: 11))
+                .opacity(0.65)
+            Divider().opacity(0.3)
+            switchRow("audiomxd", isOn: model.globals.audiomxd) {
+                model.setDaemon(.audiomxd, on: $0)
+            }
+            switchRow("mediaserverd", isOn: model.globals.mediaserverd) {
+                model.setDaemon(.mediaserverd, on: $0)
+            }
+            switchRow("Verbose logging", isOn: model.globals.verbose, set: model.setVerbose)
+        }
+        .padding(12)
+        .timbreCard()
+    }
+
+    private func switchRow(_ title: String, isOn: Bool, set: @escaping (Bool) -> Void)
+        -> some View
+    {
+        Toggle(title, isOn: Binding(get: { isOn }, set: set))
+            .font(.system(size: 13))
+            .tint(Theme.accent)
+    }
+}
+
+/// A card that opens another page.
+private struct LinkCard<Destination: View>: View {
+    let title: String
+    let systemImage: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination()) {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .foregroundColor(Theme.secondaryAccent)
+                    .frame(width: 22)
+                Text(title).font(.system(size: 14, weight: .semibold))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .opacity(0.4)
+            }
+            .padding(12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .timbreCard()
+    }
+}

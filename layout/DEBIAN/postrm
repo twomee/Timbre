@@ -1,6 +1,9 @@
 #!/var/jb/bin/sh
 # Restart the audio daemons so the tweak is (un)loaded. launchd respawns them;
 # audio drops for about a second. Rootless: /bin/sh does not exist on stock iOS.
+#
+# The app is unregistered in prerm, not here: by the time postrm runs, dpkg has
+# deleted Timbre.app and `uicache -u` can no longer read its bundle id.
 PATH="/var/jb/usr/bin:/var/jb/bin:/usr/bin:/bin:$PATH"
 killall -9 audiomxd mediaserverd >/dev/null 2>&1 || true
 exit 0

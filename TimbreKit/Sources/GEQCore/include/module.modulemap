@@ -1,0 +1,4 @@
+module GEQCore {
+    umbrella header "GEQCore.h"
+    export *
+}

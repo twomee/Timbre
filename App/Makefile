@@ -48,4 +48,42 @@ Timbre_FRAMEWORKS = UIKit SwiftUI Combine UserNotifications
 Timbre_CFLAGS = -fobjc-arc -Wall -Werror
 Timbre_CODESIGN_FLAGS = -Sentitlements.plist
 
+# The version comes from ../control, the single source. Before anything is
+# compiled or signed, a copy of Resources/Info.plist gets
+#   TMBPackageVersion          the full package version (1.0.0~beta1), which
+#                              About and the AutoEq User-Agent show;
+#   CFBundleShortVersionString its numeric base (1.0.0): Apple's key must be
+#                              dot-separated integers.
+# The copy sits in a resource dir listed after Resources, so it replaces the
+# original in the bundle (Theos rsyncs the dirs in order).
+TIMBRE_VERSION := $(shell sed -n 's/^Version:[[:space:]]*//p' ../control)
+TIMBRE_SHORT_VERSION := $(shell printf '%s' '$(TIMBRE_VERSION)' | sed -E 's/[~+-].*$$//')
+ifeq ($(shell printf '%s' '$(TIMBRE_VERSION)' | grep -Ex '[0-9][0-9A-Za-z.+~-]*'),)
+$(error control has no usable Version (got "$(TIMBRE_VERSION)"))
+endif
+ifeq ($(shell printf '%s' '$(TIMBRE_SHORT_VERSION)' | grep -Ex '[0-9]+(\.[0-9]+){0,2}'),)
+$(error the numeric base of Version $(TIMBRE_VERSION) is not 1 to 3 integers: "$(TIMBRE_SHORT_VERSION)")
+endif
+# One fixed folder (THEOS_OBJ_DIR changes per architecture pass); its content
+# depends only on control.
+TIMBRE_GENERATED_RESOURCES := .theos/generated-resources
+_TIMBRE_PLIST := $(shell mkdir -p '$(TIMBRE_GENERATED_RESOURCES)' \
+	&& cp Resources/Info.plist '$(TIMBRE_GENERATED_RESOURCES)/Info.plist' \
+	&& plutil -replace CFBundleShortVersionString -string '$(TIMBRE_SHORT_VERSION)' '$(TIMBRE_GENERATED_RESOURCES)/Info.plist' \
+	&& plutil -replace TMBPackageVersion -string '$(TIMBRE_VERSION)' '$(TIMBRE_GENERATED_RESOURCES)/Info.plist' \
+	&& echo ok)
+ifneq ($(_TIMBRE_PLIST),ok)
+$(error could not write the versioned Info.plist into $(TIMBRE_GENERATED_RESOURCES))
+endif
+Timbre_RESOURCE_DIRS = Resources $(TIMBRE_GENERATED_RESOURCES)
+
+# The owner's AutoEq kill switch (the top-level Makefile exports it):
+# AUTOEQ_SEARCH=0 compiles the app with TIMBRE_NO_AUTOEQ_SEARCH and leaves the
+# network adapters out, so the binary has no code that can reach AutoEq.
+AUTOEQ_SEARCH ?= 1
+ifeq ($(AUTOEQ_SEARCH),0)
+Timbre_SWIFTFLAGS += -DTIMBRE_NO_AUTOEQ_SEARCH
+Timbre_FILES := $(filter-out %/Live/URLSessionFetcher.swift %/Live/FileIndexCache.swift,$(Timbre_FILES))
+endif
+
 include $(THEOS_MAKE_PATH)/application.mk

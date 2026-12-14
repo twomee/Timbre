@@ -314,8 +314,11 @@ public final class FindModel: ObservableObject {
     /// the download, and forgets the index and the query, so nothing more is
     /// fetched. On asks for nothing by itself: the next entry into Find does
     /// (the switch lives on the Settings tab).
-    public func setSearchEnabled(_ on: Bool) {
-        setting.isEnabled = on
+    /// The setting is read back: a build without search (`DisabledSearchSetting`)
+    /// refuses "on".
+    public func setSearchEnabled(_ requested: Bool) {
+        setting.isEnabled = requested
+        let on = setting.isEnabled
         guard on != searchEnabled else { return }
         searchEnabled = on
         guard !on else { return }

@@ -29,6 +29,11 @@ static os_log_t TMBNotifierLog(void)
                            store:(TMBStore *)store
                           poster:(id<TMBNotificationPosting>)poster
 {
+#ifdef TIMBRE_NO_AUTOEQ_SEARCH
+	/* AUTOEQ_SEARCH=0 (the owner's kill switch): the app has no search for the
+	 * notification to open, so nothing is ever offered. */
+	return;
+#endif
 	if (!output || output.isCallRoute || ![self offersForOutput:output]) return;
 	if (![store offerCorrectionForNewDevices]) return;
 	NSString *name = [self sanitizedName:output.displayName];

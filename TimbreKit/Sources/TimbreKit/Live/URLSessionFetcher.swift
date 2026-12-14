@@ -42,10 +42,13 @@ public final class URLSessionFetcher: Fetching {
         allowedHost = base.host
     }
 
-    /// `Timbre/<CFBundleShortVersionString>`, no personal data.
+    /// `Timbre/<package version>` (see `PackageVersion`), no personal data.
     public static func defaultUserAgent(bundle: Bundle = .main) -> String {
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return version.map { "Timbre/\($0)" } ?? "Timbre"
+        userAgent(info: bundle.infoDictionary ?? [:])
+    }
+
+    static func userAgent(info: [String: Any]) -> String {
+        PackageVersion.resolve(info: info).map { "Timbre/\($0)" } ?? "Timbre"
     }
 
     public func fetch(_ url: URL, etag: String?, maxBytes: Int) async throws -> FetchResult {

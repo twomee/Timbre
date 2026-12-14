@@ -18,9 +18,11 @@ struct SettingsView: View {
                         MasterSwitchCard(model: model)
                         SectionLabel("Preamp")
                         PreampCard(model: model)
-                        SectionLabel("Find")
-                        AutoEqSearchCard(find: find)
-                        NewDeviceOfferCard(model: model, permission: permission)
+                        if BuildFeatures.autoEqSearch {
+                            SectionLabel("Find")
+                            AutoEqSearchCard(find: find)
+                            NewDeviceOfferCard(model: model, permission: permission)
+                        }
                         SectionLabel("Help")
                         LinkCard(title: "Check my setup", systemImage: "stethoscope") {
                             CheckSetupView(model: model, check: check)

@@ -103,7 +103,30 @@ for doc in docs:
     assert set(got) == want and all(v is True for v in got.values()), got
 print(f"{len(docs)} slice(s): exactly {sorted(want)}")
 PY
+	local app=.ci-local/data/var/jb/Applications/Timbre.app
+	python3 scripts/check_app_version.py "$app/Info.plist" control
+	strings "$app/Info.plist" | grep -qF "$(sed -n 's/^Version:[[:space:]]*//p' control)"
+	# The default build has AutoEq search, so it links NSURLSession.
+	nm -m "$app/Timbre" | grep -q NSURLSession
 	echo "package: $deb"
+
+	step "AUTOEQ_SEARCH=0 variant (the owner's kill switch)"
+	make package FINALPACKAGE=1 AUTOEQ_SEARCH=0 THEOS_OBJ_DIR_NAME=obj-noautoeq \
+		THEOS_PACKAGE_DIR="$ROOT/.ci-local/noautoeq" \
+		TARGET="iphone:clang:$(xcrun --sdk iphoneos --show-sdk-version):15.0" \
+		SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+	local vdeb
+	vdeb=$(ls "$ROOT"/.ci-local/noautoeq/*.deb)
+	mkdir -p .ci-local/noautoeq/data
+	(cd .ci-local/noautoeq && ar -x "$vdeb")
+	tar -xf .ci-local/noautoeq/data.tar.* -C .ci-local/noautoeq/data
+	local variant=.ci-local/noautoeq/data/var/jb/Applications/Timbre.app/Timbre
+	test -f "$variant"
+	if nm -m "$variant" | grep NSURLSession; then
+		echo "the AUTOEQ_SEARCH=0 app still links NSURLSession"
+		return 1
+	fi
+	echo "variant: no network code in the app"
 }
 
 job_security() {

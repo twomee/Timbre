@@ -141,8 +141,31 @@ jobs:
               assert set(got) == want and all(v is True for v in got.values()), got
           print(f"{len(docs)} slice(s): exactly {sorted(want)}")
           PY
+      # control is the version's single source (App/Makefile): the app shows
+      # and sends the full version, and Apple's key gets the numeric base.
+      - name: Verify the app version matches control
+        run: |
+          APP=deb/data/var/jb/Applications/Timbre.app
+          python3 scripts/check_app_version.py "$APP/Info.plist" control
+          # The default build has AutoEq search, so it links NSURLSession.
+          nm -m "$APP/Timbre" | grep -q NSURLSession
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Timbre-rootless
           path: packages/*.deb
           if-no-files-found: error
+      # The owner's AutoEq kill switch must keep building: AUTOEQ_SEARCH=0
+      # leaves search and its network code out of the app. Own obj and package
+      # dirs, so the uploaded .deb above is untouched.
+      - name: Build the AUTOEQ_SEARCH=0 variant
+        run: |
+          make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0 AUTOEQ_SEARCH=0 \
+            THEOS_OBJ_DIR_NAME=obj-noautoeq THEOS_PACKAGE_DIR="$GITHUB_WORKSPACE/noautoeq"
+          mkdir -p noautoeq/data
+          (cd noautoeq && ar -x "$(ls "$GITHUB_WORKSPACE"/noautoeq/*.deb)")
+          tar -xf noautoeq/data.tar.* -C noautoeq/data
+          APP=noautoeq/data/var/jb/Applications/Timbre.app/Timbre
+          test -f "$APP"
+          if nm -m "$APP" | grep NSURLSession; then
+            echo "the AUTOEQ_SEARCH=0 app still links NSURLSession"; exit 1
+          fi

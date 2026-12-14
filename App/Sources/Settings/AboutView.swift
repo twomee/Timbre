@@ -8,7 +8,7 @@ struct AboutView: View {
     @ObservedObject var find: FindModel
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        PackageVersion.current() ?? ""
     }
 
     var body: some View {
@@ -52,23 +52,9 @@ struct AboutView: View {
                     .padding(12)
                     .timbreCard()
 
-                    SectionLabel("Measurement sources")
-                    VStack(alignment: .leading, spacing: 4) {
-                        if find.sourcesForCredits.isEmpty {
-                            Text(
-                                "The sources are listed here once AutoEq search has loaded its index."
-                            )
-                            .font(.system(size: 12))
-                            .opacity(0.6)
-                        } else {
-                            ForEach(find.sourcesForCredits, id: \.self) { source in
-                                Text(source).font(.system(size: 13))
-                            }
-                        }
+                    if BuildFeatures.autoEqSearch {
+                        sourcesSection
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .timbreCard()
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -78,5 +64,26 @@ struct AboutView: View {
         .onAppear { find.loadCredits() }
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Every source in the cached index; a build without search has none.
+    @ViewBuilder private var sourcesSection: some View {
+        SectionLabel("Measurement sources")
+        VStack(alignment: .leading, spacing: 4) {
+            if find.sourcesForCredits.isEmpty {
+                Text(
+                    "The sources are listed here once AutoEq search has loaded its index."
+                )
+                .font(.system(size: 12))
+                .opacity(0.6)
+            } else {
+                ForEach(find.sourcesForCredits, id: \.self) { source in
+                    Text(source).font(.system(size: 13))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .timbreCard()
     }
 }

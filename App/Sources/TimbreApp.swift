@@ -22,15 +22,23 @@ struct TimbreApp: App {
 
     /// AutoEq search over the live network and cache. The cache lives in
     /// Caches (the system may purge it; the index is simply fetched again).
+    /// A build with AUTOEQ_SEARCH=0 makes no client at all: App/Makefile
+    /// leaves the network adapters out of the binary.
     private static func makeFindModel() -> FindModel {
-        let directory =
-            FileIndexCache.defaultDirectory()
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("autoeq")
-        let client = AutoEqClient(
-            fetcher: URLSessionFetcher(), cache: FileIndexCache(directory: directory))
-        return FindModel(
-            loader: client, setting: UserDefaultsSearchSetting(),
-            executor: DispatchWorkExecutor(), scheduler: MainQueueTiming())
+        #if TIMBRE_NO_AUTOEQ_SEARCH
+            return FindModel(
+                loader: DisabledAutoEqLoader(), setting: DisabledSearchSetting(),
+                executor: DispatchWorkExecutor(), scheduler: MainQueueTiming())
+        #else
+            let directory =
+                FileIndexCache.defaultDirectory()
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent("autoeq")
+            let client = AutoEqClient(
+                fetcher: URLSessionFetcher(), cache: FileIndexCache(directory: directory))
+            return FindModel(
+                loader: client, setting: UserDefaultsSearchSetting(),
+                executor: DispatchWorkExecutor(), scheduler: MainQueueTiming())
+        #endif
     }
 
     var body: some Scene {

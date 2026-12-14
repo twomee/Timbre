@@ -13,6 +13,8 @@ public enum AutoEqIndexState: Equatable, Sendable {
 public enum AutoEqError: Error, Equatable, Sendable {
     /// The entry's path is not a safe AutoEq path; nothing was fetched.
     case invalidPath
+    /// This build has no AutoEq search (`AUTOEQ_SEARCH=0`); nothing was fetched.
+    case disabled
 }
 
 /// The AutoEq index and corrections, behind `Fetching` and `IndexCaching`.

@@ -29,7 +29,7 @@ static os_log_t TMBNotifierLog(void)
                            store:(TMBStore *)store
                           poster:(id<TMBNotificationPosting>)poster
 {
-	if (!output || output.isCallRoute || output.kind == GEQ_DEVICE_SPEAKER) return;
+	if (!output || output.isCallRoute || ![self offersForOutput:output]) return;
 	if (![store offerCorrectionForNewDevices]) return;
 	NSString *name = [self sanitizedName:output.displayName];
 	NSURL *url = name.length ? [self findURLForName:name] : nil;
@@ -44,6 +44,21 @@ static os_log_t TMBNotifierLog(void)
 	        identifier:[kIdentifierPrefix stringByAppendingString:output.deviceId]];
 }
 
++ (BOOL)offersForOutput:(TMBOutput *)output
+{
+	/* The one allowlist: USB and Bluetooth, the outputs that are a particular
+	 * pair of headphones (or a DAC). Wired is one shared id ("wired") for any
+	 * plug; the speaker and OTHER (AirPlay, CarPlay, HDMI, the receiver) are
+	 * not headphones. A Bluetooth car stereo or speaker still passes: nothing
+	 * in the route tells it apart (docs/STORE.md, known limitation). */
+	if (output.kind != GEQ_DEVICE_USB && output.kind != GEQ_DEVICE_BLUETOOTH) return NO;
+	/* The shared fallback ids (geq_device.c) stand for any unnamed device. */
+	return ![output.deviceId isEqualToString:@"usb.unknown"] &&
+	       ![output.deviceId isEqualToString:@"bt.unknown"];
+}
+
+/* The app cleans a query again by RootTab.cleanFindQuery (Swift); this rule is
+ * stricter (it also collapses whitespace), so the app's pass changes nothing. */
 + (NSString *)sanitizedName:(NSString *)name
 {
 	if (![name isKindOfClass:[NSString class]]) return @"";
@@ -143,6 +158,10 @@ static BOOL TMBCanDeliver(NSInteger status)
 	Class _contentClass;
 	Class _requestClass;
 	atomic_uint _failures;
+	/* Set when the private API raised or answered nil mid-post: the poster is
+	 * off for the rest of the process (it is a dispatch_once singleton). */
+	atomic_bool _disabled;
+	NSString *_failureReason;
 }
 
 + (instancetype)shared
@@ -174,6 +193,7 @@ static BOOL TMBCanDeliver(NSInteger status)
 {
 	if (!(self = [super init])) return nil;
 	atomic_init(&_failures, 0);
+	atomic_init(&_disabled, false);
 	const BOOL usable =
 	        centerClass && contentClass && requestClass &&
 	        [centerClass instancesRespondToSelector:@selector(initWithBundleIdentifier:)] &&
@@ -185,18 +205,40 @@ static BOOL TMBCanDeliver(NSInteger status)
 	        [contentClass instancesRespondToSelector:@selector(setBody:)] &&
 	        [contentClass instancesRespondToSelector:@selector(setUserInfo:)] &&
 	        [requestClass respondsToSelector:@selector(requestWithIdentifier:content:trigger:)];
-	if (usable) {
+	if (!usable) return self; /* logged at the first post */
+	/* A private initializer that exists can still raise (an entitlement or
+	 * bundle-record check); an exception here would take SpringBoard down. */
+	@try {
 		_center = [(id<TMBUNCenter>)[centerClass alloc]
 		        initWithBundleIdentifier:bundleIdentifier];
-		_contentClass = contentClass;
-		_requestClass = requestClass;
+	} @catch (NSException *e) {
+		_center = nil;
+		[self disableWithReason:
+		                [NSString
+		                        stringWithFormat:@"initWithBundleIdentifier: raised %@: %@",
+		                                         e.name, e.reason]];
 	}
+	_contentClass = contentClass;
+	_requestClass = requestClass;
 	return self;
 }
 
 - (BOOL)available
 {
-	return _center != nil;
+	return _center != nil && !atomic_load(&_disabled);
+}
+
+- (NSString *)failureReason
+{
+	@synchronized(self) {
+		return _failureReason;
+	}
+}
+
+- (void)disableWithReason:(NSString *)reason
+{
+	atomic_store(&_disabled, true);
+	[self logFailureOnce:reason];
 }
 
 - (NSUInteger)failureLogCount
@@ -209,41 +251,81 @@ static BOOL TMBCanDeliver(NSInteger status)
 - (void)logFailureOnce:(NSString *)reason
 {
 	unsigned expected = 0;
-	if (atomic_compare_exchange_strong(&_failures, &expected, 1))
-		os_log_error(TMBNotifierLog(), "new-device notification not posted: %{public}@",
-		             reason);
+	if (!atomic_compare_exchange_strong(&_failures, &expected, 1)) return;
+	@synchronized(self) {
+		_failureReason = [reason copy];
+	}
+	os_log_error(TMBNotifierLog(), "new-device notification not posted: %{public}@", reason);
 }
 
 - (void)postTitle:(NSString *)t body:(NSString *)b url:(NSURL *)u identifier:(NSString *)i
 {
+	if (atomic_load(&_disabled)) return; /* already logged; never retried */
 	id<TMBUNCenter> center = _center;
 	if (!center) {
-		[self logFailureOnce:
-		                @"UNUserNotificationCenter initWithBundleIdentifier: unavailable"];
+		[self logFailureOnce:@"initWithBundleIdentifier: unavailable (or a "
+		                     @"UserNotifications class is missing)"];
 		return;
 	}
 	Class contentClass = _contentClass;
 	Class requestClass = _requestClass;
 	NSDictionary *userInfo = @{@"url" : u.absoluteString ?: @""};
 	__weak TMBLiveNotificationPoster *weakSelf = self;
-	[center getNotificationSettingsWithCompletionHandler:^(id settings) {
+	@try {
+		[center getNotificationSettingsWithCompletionHandler:^(id settings) {
+			[weakSelf deliverTitle:t
+			                  body:b
+			              userInfo:userInfo
+			            identifier:i
+			              settings:settings
+			                center:center
+			          contentClass:contentClass
+			          requestClass:requestClass];
+		}];
+	} @catch (NSException *e) {
+		[self disableWithReason:
+		                [NSString stringWithFormat:@"getNotificationSettings raised %@: %@",
+		                                           e.name, e.reason]];
+	}
+}
+
+/* On the settings callback's queue. Every private-API touch is inside
+ * @try: an exception or a nil disables the poster instead of crashing. */
+- (void)deliverTitle:(NSString *)t
+                body:(NSString *)b
+            userInfo:(NSDictionary *)userInfo
+          identifier:(NSString *)i
+            settings:(id)settings
+              center:(id<TMBUNCenter>)center
+        contentClass:(Class)contentClass
+        requestClass:(Class)requestClass
+{
+	if (atomic_load(&_disabled)) return;
+	@try {
 		const NSInteger status =
 		        [settings respondsToSelector:@selector(authorizationStatus)]
 		                ? [(id<TMBUNSettings>)settings authorizationStatus]
 		                : 0;
 		if (!TMBCanDeliver(status)) {
-			[weakSelf logFailureOnce:
-			                  [NSString stringWithFormat:@"not authorized (status %ld)",
-			                                             (long)status]];
+			[self logFailureOnce:
+			                [NSString stringWithFormat:@"not authorized (status %ld)",
+			                                           (long)status]];
 			return;
 		}
 		id<TMBUNContent> content = [contentClass new];
 		[content setTitle:t];
 		[content setBody:b];
 		[content setUserInfo:userInfo];
-		id request = [(id<TMBUNRequestFactory>)requestClass requestWithIdentifier:i
-		                                                                  content:content
-		                                                                  trigger:nil];
+		id request = content ? [(id<TMBUNRequestFactory>)requestClass
+		                               requestWithIdentifier:i
+		                                             content:content
+		                                             trigger:nil]
+		                     : nil;
+		if (!request) {
+			[self disableWithReason:@"could not build the notification request"];
+			return;
+		}
+		__weak TMBLiveNotificationPoster *weakSelf = self;
 		[center addNotificationRequest:request
 		         withCompletionHandler:^(NSError *error) {
 			         if (error)
@@ -254,7 +336,10 @@ static BOOL TMBCanDeliver(NSInteger status)
 				                                         @"add failed: %@",
 				                                         error.localizedDescription]];
 		         }];
-	}];
+	} @catch (NSException *e) {
+		[self disableWithReason:[NSString stringWithFormat:@"posting raised %@: %@", e.name,
+		                                                   e.reason]];
+	}
 }
 
 @end

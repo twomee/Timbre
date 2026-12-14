@@ -23,8 +23,7 @@ final class AppModelPresetEditTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         AppModel(
-            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock,
-            dismissals: InMemoryBannerDismissals())
+            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock)
     }
 
     private let peak = EQFilter(type: .peak, freq: 1000, gain: 3, q: 1)

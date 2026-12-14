@@ -29,12 +29,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface TMBNewDeviceNotifier : NSObject
 
-/* Posts the offer for `output`, unless it is nil, the speaker, a call route
- * (BluetoothHFP, Receiver), the setting is off, or its name cleans to nothing.
- * The identifier is "com.timbreeq.newdevice.<deviceId>". */
+/* Posts the offer for `output` when it is a USB or Bluetooth output
+ * (offersForOutput:), not a call route (BluetoothHFP), the setting is on and
+ * its name cleans to something. The identifier is
+ * "com.timbreeq.newdevice.<deviceId>". */
 + (void)offerCorrectionForOutput:(nullable TMBOutput *)output
                            store:(TMBStore *)store
                           poster:(id<TMBNotificationPosting>)poster;
+
+/* USB or Bluetooth, and not a shared fallback id (usb.unknown, bt.unknown).
+ * Never the speaker, wired (one id for every plug) or OTHER (AirPlay, CarPlay,
+ * HDMI, the receiver). */
++ (BOOL)offersForOutput:(TMBOutput *)output;
 
 /* The name as shown and searched: whitespace and line breaks become single
  * spaces, control and format characters (C0, C1, bidi overrides, zero-width)
@@ -59,17 +65,21 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)shared;
 
 /* Tests pass stand-in classes. A nil class, or a center class whose instances
- * lack initWithBundleIdentifier:, gives a poster that is not `available`. */
+ * lack initWithBundleIdentifier:, gives a poster that is not `available`.
+ * Every call into the private API is inside @try: an exception or a nil
+ * answer logs once and turns the poster off for the process. */
 - (instancetype)initWithCenterClass:(nullable Class)centerClass
                        contentClass:(nullable Class)contentClass
                        requestClass:(nullable Class)requestClass
                    bundleIdentifier:(NSString *)bundleIdentifier NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
-/* A center was made with the private initializer. */
+/* A center was made with the private initializer and nothing has failed hard. */
 @property(nonatomic, readonly) BOOL available;
 /* Failures logged so far: 0 or 1 (only the first failure is logged). */
 @property(nonatomic, readonly) NSUInteger failureLogCount;
+/* The first (logged) failure, or nil. */
+@property(nonatomic, readonly, copy, nullable) NSString *failureReason;
 
 @end
 

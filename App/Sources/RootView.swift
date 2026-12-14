@@ -18,7 +18,7 @@ struct RootView: View {
             }
         }
         // Every "open Find" goes through the model (the EQ screen's empty
-        // CORRECTION row, the new-device banner, a timbre://find link or a
+        // CORRECTION row with the output's name, a timbre://find link or a
         // notification tap), with the search text when it has one. A request
         // made before this view existed (a cold launch) is taken on appear.
         .onChange(of: model.openFindRequests) { _ in openPendingFind() }
@@ -31,8 +31,9 @@ struct RootView: View {
 
     private func openPendingFind() {
         guard let query = model.takePendingFind() else { return }
-        // With search off the field is hidden: no query to keep.
-        if !query.isEmpty, find.searchEnabled { find.query = query }
+        // Filled in even with search off: the field is hidden and nothing is
+        // fetched (FindModel), but the text is there when search is turned on.
+        if !query.isEmpty { find.query = query }
         selection = .find
     }
 

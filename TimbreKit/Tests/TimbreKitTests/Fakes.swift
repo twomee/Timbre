@@ -280,17 +280,9 @@ final class FakeStore: SettingsStoring {
     }
 }
 
-/// The app-local new-device memory, in memory: dismissed banners in order,
-/// and the permission card's "Not now".
-final class InMemoryBannerDismissals: NewDeviceBannerDismissals, NotificationCardMemory {
-    private(set) var ids: [String] = []
+/// The permission card's "Not now", in memory.
+final class InMemoryCardMemory: NotificationCardMemory {
     var cardDismissed = false
-
-    func isDismissed(deviceId: String) -> Bool { ids.contains(deviceId) }
-
-    func dismiss(deviceId: String) {
-        if !ids.contains(deviceId) { ids.append(deviceId) }
-    }
 }
 
 /// The only way to publish is the coalescing entry point, as in

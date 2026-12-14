@@ -42,8 +42,8 @@ public enum RootTab: Hashable, CaseIterable {
         return cleanFindQuery(spaced ?? raw)
     }
 
-    /// The rule for any text that fills Find's search field (a link's `q`, an
-    /// output's name from the new-device banner): control and format
+    /// The rule for any text that fills Find's search field (a link's `q`, the
+    /// output's name from the empty CORRECTION row): control and format
     /// characters removed, a newline read as a space, trimmed, at most
     /// `maxFindQuery` scalars.
     public static func cleanFindQuery(_ text: String) -> String {
@@ -56,6 +56,8 @@ public enum RootTab: Hashable, CaseIterable {
             .trimmingCharacters(in: .whitespaces)
         var clipped = String.UnicodeScalarView()
         clipped.append(contentsOf: cleaned.unicodeScalars.prefix(maxFindQuery))
+        // Tweak/TMBNewDeviceNotifier.m's sanitizedName: is the ObjC side of
+        // this rule (stricter: it also collapses whitespace runs).
         return String(clipped).trimmingCharacters(in: .whitespaces)
     }
 

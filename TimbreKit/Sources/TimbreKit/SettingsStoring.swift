@@ -107,7 +107,7 @@ public struct GlobalSettings: Equatable {
     public var mediaserverd: Bool
     public var verbose: Bool
     /// SpringBoard offers a correction (a notification) the first time it sees
-    /// an output; the EQ tab's banner follows it too. Read by SpringBoard only.
+    /// a USB or Bluetooth output. Read by SpringBoard only.
     public var offerCorrectionForNewDevices: Bool
 
     public init(

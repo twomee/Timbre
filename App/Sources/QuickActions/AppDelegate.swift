@@ -129,8 +129,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         #endif
         return AppModel(
             store: TMBStoreAdapter(), publisher: makePublisher(),
-            outputs: outputs, clock: timing, scheduler: timing,
-            dismissals: UserDefaultsNewDevicePrompt())
+            outputs: outputs, clock: timing, scheduler: timing)
     }
 
     private static func makePublisher() -> Publishing {
@@ -167,7 +166,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     }
 
     /// While the app is open the offer is still shown: the user may be on
-    /// another tab, and the banner on EQ says the same.
+    /// another tab.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler:

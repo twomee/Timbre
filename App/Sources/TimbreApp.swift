@@ -12,7 +12,7 @@ struct TimbreApp: App {
     @StateObject private var find = TimbreApp.makeFindModel()
     /// The new-device offer's permission card. App-local memory, live iOS status.
     @StateObject private var permission = NotificationPermissionModel(
-        authorizer: UserNotificationAuthorizer(), memory: UserDefaultsNewDevicePrompt())
+        authorizer: UserNotificationAuthorizer(), memory: UserDefaultsNotificationCardMemory())
     @Environment(\.scenePhase) private var scenePhase
 
     init() {

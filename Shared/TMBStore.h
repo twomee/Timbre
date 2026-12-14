@@ -71,8 +71,9 @@ enum {
 /* Tests inject a private suite. */
 /* A nil `defaults` gives a store that reads defaults and ignores writes.
  * Caveat for such a nil-suite store (the domain failed to open): nothing is
- * persisted, so recordSeenDeviceId: returns YES on every call (the device is
- * never remembered) and addUserPresetNamed:filters: still returns an id
+ * persisted, so recordSeenDeviceId: returns NO on every call (nothing is
+ * remembered, so nothing may count as a first sighting) and
+ * addUserPresetNamed:filters: still returns an id
  * although nothing was stored under it. */
 - (instancetype)initWithDefaults:(nullable NSUserDefaults *)defaults NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
@@ -212,7 +213,8 @@ enum {
 - (void)setOfferCorrectionForNewDevices:(BOOL)on;
 
 /* Records that a device was seen. Writes only seen.<deviceId> (SpringBoard
- * must never touch anything else). YES if the device was new. An empty
+ * must never touch anything else). YES if the device was new and the record
+ * reads back (so a failed write never counts as a first sighting). An empty
  * deviceId is a no-op returning NO. */
 - (BOOL)recordSeenDeviceId:(NSString *)deviceId kind:(geq_device_kind)kind name:(NSString *)name;
 

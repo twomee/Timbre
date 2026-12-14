@@ -113,8 +113,8 @@ private struct NewDeviceOfferCard: View {
                     Text("Offer a correction for new headphones")
                         .font(.system(size: 14, weight: .semibold))
                     Text(
-                        "The first time headphones connect, Timbre offers to look up a "
-                            + "correction for them."
+                        "The first time new USB or Bluetooth headphones connect, Timbre sends a "
+                            + "notification offering to look up a correction."
                     )
                     .font(.system(size: 11))
                     .opacity(0.65)

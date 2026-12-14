@@ -86,7 +86,6 @@ public final class AppModel: ObservableObject {
     private let outputs: OutputProviding
     private let clock: ThrottleClock
     private let scheduler: ThrottleScheduler
-    private let dismissals: NewDeviceBannerDismissals
     private var gesture = GestureGate()
     /// Layers edited in memory by a live gesture and not yet written.
     private var unwrittenLayers: Set<Layer> = []
@@ -98,14 +97,13 @@ public final class AppModel: ObservableObject {
 
     public init(
         store: SettingsStoring, publisher: Publishing, outputs: OutputProviding,
-        clock: ThrottleClock, scheduler: ThrottleScheduler, dismissals: NewDeviceBannerDismissals
+        clock: ThrottleClock, scheduler: ThrottleScheduler
     ) {
         self.store = store
         self.publisher = publisher
         self.outputs = outputs
         self.clock = clock
         self.scheduler = scheduler
-        self.dismissals = dismissals
         self.output = outputs.current()
         reload()
         outputs.onChange = { [weak self] in self?.reload() }
@@ -749,38 +747,10 @@ public final class AppModel: ObservableObject {
         status = globals.offerCorrectionForNewDevices == on ? nil : .failure(Message.saveFailed)
     }
 
-    // MARK: - New-device banner
-
-    /// "No correction for <name> yet": while the playing output has no
-    /// correction, is not the speaker or a call, the offer setting is on and
-    /// the user has not closed it for this device (app-local, so it stays
-    /// closed after a relaunch).
-    public var showsNewDeviceBanner: Bool {
-        globals.offerCorrectionForNewDevices && output.kind != .speaker && !output.isCallRoute
-            && correction == nil && !dismissals.isDismissed(deviceId: output.deviceId)
-    }
-
-    /// The output's name as the banner shows it and Find searches it: a
-    /// system-supplied name, cleaned and capped by the deep link's rule.
-    public var newDeviceBannerName: String {
-        let name = RootTab.cleanFindQuery(output.displayName)
-        return name.isEmpty ? output.kind.genericName : name
-    }
-
-    /// The banner's close button: hidden for this device from now on.
-    public func dismissNewDeviceBanner() {
-        objectWillChange.send()
-        dismissals.dismiss(deviceId: output.deviceId)
-    }
-
-    /// The banner's "Find one": Find, searching for the output's name.
-    public func findCorrectionFromBanner() {
-        requestFind(query: newDeviceBannerName)
-    }
-
     /// What the CORRECTION row does when tapped: there is nothing to edit or
-    /// remove without a correction, so it goes to Find; with one it opens
-    /// the correction's sheet.
+    /// remove without a correction, so it goes to Find, searching for the
+    /// output's name; with one it opens the correction's sheet. This row is
+    /// the app's one place to start finding a correction.
     public enum CorrectionRowIntent: Equatable {
         case openFind
         case showCorrectionSheet
@@ -791,16 +761,17 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func correctionRowTapped() -> CorrectionRowIntent {
         guard correction != nil else {
-            requestFind()
+            requestFind(query: output.displayName)
             return .openFind
         }
         return .showCorrectionSheet
     }
 
-    /// The one trigger for "open Find": the empty CORRECTION row, the
-    /// sheet's "Replace from Find" (the old correction stays until a new one
-    /// is applied), the new-device banner and a `timbre://find?q=` link or
-    /// notification, which pass the search text (cleaned by the link's rule).
+    /// The one trigger for "open Find": the empty CORRECTION row (with the
+    /// output's name), the sheet's "Replace from Find" (the old correction
+    /// stays until a new one is applied) and a `timbre://find?q=` link or
+    /// SpringBoard's new-device notification. The search text is cleaned by
+    /// the link's rule (`RootTab.cleanFindQuery`).
     public func requestFind(query: String? = nil) {
         pendingFind = query.map(RootTab.cleanFindQuery) ?? ""
         openFindRequests += 1

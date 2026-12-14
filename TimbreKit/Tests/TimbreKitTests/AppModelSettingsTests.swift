@@ -22,8 +22,7 @@ final class AppModelSettingsTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         AppModel(
-            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock,
-            dismissals: InMemoryBannerDismissals())
+            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock)
     }
 
     // MARK: - Globals

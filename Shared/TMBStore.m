@@ -963,7 +963,9 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 		@"lastSeen" : [NSDate date],
 	}
 	              forKey:key];
-	return isNew;
+	/* New only if the write stuck: a store that cannot persist (no suite)
+	 * must not report every sighting as a first one. */
+	return isNew && TMBDict([_defaults objectForKey:key]) != nil;
 }
 
 #pragma mark - global

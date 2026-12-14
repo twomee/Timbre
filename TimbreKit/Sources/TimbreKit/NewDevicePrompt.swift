@@ -1,13 +1,5 @@
 import Foundation
 
-/// Which outputs' "No correction for <name> yet" banners the user closed,
-/// keyed by device id. App-local (the app's own UserDefaults), never the
-/// shared domain: it is a UI preference, not something SpringBoard reads.
-public protocol NewDeviceBannerDismissals: AnyObject {
-    func isDismissed(deviceId: String) -> Bool
-    func dismiss(deviceId: String)
-}
-
 /// Whether the user chose "Not now" on the Settings permission card. App-local.
 public protocol NotificationCardMemory: AnyObject {
     var cardDismissed: Bool { get set }

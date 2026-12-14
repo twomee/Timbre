@@ -269,6 +269,42 @@ static void testNoNotifyWhenOffOrCallRoute(void)
 	[defaults removePersistentDomainForName:suiteFor(@"off")];
 }
 
+/* Only USB and Bluetooth outputs are offered. Wired shares one generic id
+ * ("wired") for every plug; the speaker and OTHER (AirPlay, CarPlay, HDMI,
+ * the receiver) are not headphones; a shared fallback id (*.unknown) has no
+ * name worth searching. */
+static void testOffersOnlyForUSBAndBluetooth(void)
+{
+	NSUserDefaults *defaults = freshDefaults(@"kinds");
+	TMBStore *store = [[TMBStore alloc] initWithDefaults:defaults];
+	FakePoster *poster = [FakePoster new];
+	NSArray<NSArray<NSString *> *> *cases = @[
+		@[ @"Speaker", @"", @"Speaker", @"0" ],
+		@[ @"Headphones", @"", @"Headphones", @"0" ],
+		@[ @"LineOut", @"", @"Line Out", @"0" ],
+		@[ @"AirPlay", @"ap1", @"Living Room", @"0" ],
+		@[ @"CarAudio", @"car1", @"My Car", @"0" ],
+		@[ @"HDMIOutput", @"h1", @"TV", @"0" ],
+		@[ @"USBAudio", @"", @"", @"0" ],            /* usb.unknown */
+		@[ @"BluetoothA2DPOutput", @"", @"", @"0" ], /* bt.unknown */
+		@[ @"USBAudio", @"dac1", @"Apple USB-C to 3.5mm", @"1" ],
+		@[ @"BluetoothA2DPOutput", @"AA:01-tacl", @"WH-1000XM5", @"1" ],
+		@[ @"BluetoothLE", @"AA:02", @"Buds LE", @"1" ],
+	];
+	NSUInteger expected = 0;
+	for (NSArray<NSString *> *c in cases) {
+		TMBOutput *o = [TMBOutput outputWithPortType:c[0] uid:c[1] name:c[2]];
+		[TMBNewDeviceNotifier offerCorrectionForOutput:o store:store poster:poster];
+		expected += (NSUInteger)c[3].integerValue;
+		if (poster.posts.count != expected)
+			fprintf(stderr, "  kind case %s (%s)\n", c[0].UTF8String,
+			        o.deviceId.UTF8String);
+		CHECK(poster.posts.count == expected);
+	}
+	CHECK(expected == 3);
+	[defaults removePersistentDomainForName:suiteFor(@"kinds")];
+}
+
 /* The name is percent-encoded with URLQueryAllowedCharacterSet minus &=+#. */
 static void testNotificationURLEncodesName(void)
 {
@@ -381,10 +417,70 @@ static NSMutableArray *gFakeRequests;
 }
 @end
 
-/* A center without the private initializer (an iOS that dropped it). */
+/* A center with a plain -init and the public methods, but without the
+ * private initializer (an iOS that dropped it): only that check can stop it. */
+static int gWithoutInitCalls;
 @interface FakeUNCenterWithoutInit : NSObject
 @end
 @implementation FakeUNCenterWithoutInit
+- (instancetype)init
+{
+	return [super init];
+}
+- (void)getNotificationSettingsWithCompletionHandler:(void (^)(id))handler
+{
+	gWithoutInitCalls++;
+	FakeUNSettings *s = [FakeUNSettings new];
+	s.authorizationStatus = 2;
+	handler(s);
+}
+- (void)addNotificationRequest:(id)request withCompletionHandler:(void (^)(NSError *))handler
+{
+	gWithoutInitCalls++;
+	[gFakeRequests addObject:@[ @"", request ]];
+	if (handler) handler(nil);
+}
+@end
+
+/* The private initializer exists but raises (say, an entitlement check). */
+@interface FakeUNCenterThrowingInit : FakeUNCenter
+@end
+@implementation FakeUNCenterThrowingInit
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier
+{
+	(void)bundleIdentifier;
+	[NSException raise:NSInternalInconsistencyException format:@"not entitled"];
+	return nil;
+}
+@end
+
+/* Adding a request raises. Counts the settings reads, to see it is disabled. */
+static int gThrowingAddSettingsReads;
+@interface FakeUNCenterThrowingAdd : FakeUNCenter
+@end
+@implementation FakeUNCenterThrowingAdd
+- (void)getNotificationSettingsWithCompletionHandler:(void (^)(id))handler
+{
+	gThrowingAddSettingsReads++;
+	[super getNotificationSettingsWithCompletionHandler:handler];
+}
+- (void)addNotificationRequest:(id)request withCompletionHandler:(void (^)(NSError *))handler
+{
+	(void)request, (void)handler;
+	[NSException raise:NSInvalidArgumentException format:@"bad request"];
+}
+@end
+
+/* The request factory answers nil. */
+@interface FakeUNNilRequest : NSObject
++ (id)requestWithIdentifier:(NSString *)identifier content:(id)content trigger:(id)trigger;
+@end
+@implementation FakeUNNilRequest
++ (id)requestWithIdentifier:(NSString *)identifier content:(id)content trigger:(id)trigger
+{
+	(void)identifier, (void)content, (void)trigger;
+	return nil;
+}
 @end
 
 @interface FakeUNContent : NSObject
@@ -429,7 +525,10 @@ static void testLivePosterGuardsMissingAPIAndAuthorization(void)
 	[missing postTitle:@"t" body:@"b" url:url identifier:@"i"];
 	[missing postTitle:@"t" body:@"b" url:url identifier:@"i"];
 	CHECK(gFakeRequests.count == 0);
+	CHECK(gWithoutInitCalls == 0);
 	CHECK(missing.failureLogCount == 1);
+	/* Stopped by the selector check, not by catching the unrecognized selector. */
+	CHECK([missing.failureReason hasPrefix:@"initWithBundleIdentifier: unavailable"]);
 
 	TMBLiveNotificationPoster *noClass =
 	        [[TMBLiveNotificationPoster alloc] initWithCenterClass:Nil
@@ -471,6 +570,52 @@ static void testLivePosterGuardsMissingAPIAndAuthorization(void)
 	CHECK(live.failureLogCount == 1);
 }
 
+/* I1: the private API raising is contained. The poster then stays off for
+ * the process: nothing is retried, one line is logged, SpringBoard lives. */
+static void testLivePosterContainsExceptions(void)
+{
+	gFakeRequests = [NSMutableArray array];
+	gFakeAuthorization = 2;
+	NSURL *url = [NSURL URLWithString:@"timbre://find?q=DAC"];
+
+	TMBLiveNotificationPoster *throwingInit = [[TMBLiveNotificationPoster alloc]
+	        initWithCenterClass:[FakeUNCenterThrowingInit class]
+	               contentClass:[FakeUNContent class]
+	               requestClass:[FakeUNRequest class]
+	           bundleIdentifier:@"com.timbreeq.app"];
+	CHECK(!throwingInit.available);
+	[throwingInit postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	[throwingInit postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gFakeRequests.count == 0);
+	CHECK(throwingInit.failureLogCount == 1);
+	CHECK([throwingInit.failureReason containsString:@"not entitled"]);
+
+	gThrowingAddSettingsReads = 0;
+	TMBLiveNotificationPoster *throwingAdd = [[TMBLiveNotificationPoster alloc]
+	        initWithCenterClass:[FakeUNCenterThrowingAdd class]
+	               contentClass:[FakeUNContent class]
+	               requestClass:[FakeUNRequest class]
+	           bundleIdentifier:@"com.timbreeq.app"];
+	CHECK(throwingAdd.available);
+	[throwingAdd postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gThrowingAddSettingsReads == 1);
+	CHECK(!throwingAdd.available); /* disabled for the rest of the process */
+	[throwingAdd postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gThrowingAddSettingsReads == 1); /* never tried again */
+	CHECK(throwingAdd.failureLogCount == 1);
+	CHECK([throwingAdd.failureReason containsString:@"bad request"]);
+
+	TMBLiveNotificationPoster *nilRequest =
+	        [[TMBLiveNotificationPoster alloc] initWithCenterClass:[FakeUNCenter class]
+	                                                  contentClass:[FakeUNContent class]
+	                                                  requestClass:[FakeUNNilRequest class]
+	                                              bundleIdentifier:@"com.timbreeq.app"];
+	[nilRequest postTitle:@"t" body:@"b" url:url identifier:@"i"];
+	CHECK(gFakeRequests.count == 0);
+	CHECK(!nilRequest.available);
+	CHECK(nilRequest.failureLogCount == 1);
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -481,6 +626,8 @@ int main(void)
 		RUN(testNotificationURLEncodesName);
 		RUN(testHostileNameIsSanitised);
 		RUN(testLivePosterGuardsMissingAPIAndAuthorization);
+		RUN(testLivePosterContainsExceptions);
+		RUN(testOffersOnlyForUSBAndBluetooth);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

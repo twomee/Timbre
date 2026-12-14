@@ -24,12 +24,12 @@ final class FakeAuthorizer: NotificationAuthorizing {
 @MainActor
 final class NotificationPermissionTests: XCTestCase {
     private var authorizer: FakeAuthorizer!
-    private var memory: InMemoryBannerDismissals!
+    private var memory: InMemoryCardMemory!
 
     override func setUp() {
         super.setUp()
         authorizer = FakeAuthorizer()
-        memory = InMemoryBannerDismissals()
+        memory = InMemoryCardMemory()
     }
 
     private func makeModel() -> NotificationPermissionModel {
@@ -102,9 +102,9 @@ final class NotificationPermissionTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
-        let live = UserDefaultsNewDevicePrompt(defaults: defaults)
+        let live = UserDefaultsNotificationCardMemory(defaults: defaults)
         XCTAssertFalse(live.cardDismissed)
         live.cardDismissed = true
-        XCTAssertTrue(UserDefaultsNewDevicePrompt(defaults: defaults).cardDismissed)
+        XCTAssertTrue(UserDefaultsNotificationCardMemory(defaults: defaults).cardDismissed)
     }
 }

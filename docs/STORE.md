@@ -59,7 +59,7 @@ can never overwrite an edit.
 | `target`                   | int    | 0                | 0 auto, 1 mixer, 2 output, 3 all; out of range = 0 |
 | `audiomxd`, `mediaserverd` | bool   | YES              | which daemons process audio        |
 | `verbose`                  | bool   | NO               | daemon logging                     |
-| `offerCorrectionForNewDevices` | bool | YES            | new-device offer; see below        |
+| `offerCorrectionForNewDevices` | bool | YES            | new-device notification; see below |
 
 ### `offerCorrectionForNewDevices`
 
@@ -73,19 +73,35 @@ nothing.
 
 The offer is a local notification, "Find a correction for <name>?", posted
 for the app's bundle id through the private
-`-[UNUserNotificationCenter initWithBundleIdentifier:]` behind runtime checks.
-It is posted only when `recordSeenDeviceId:` returns YES from a route change
-(so once per device id, ever: `seen.*` outlives resprings and "Forget"), never
-from the boot path, never for the speaker or a call route, and only if the app
-has notification permission. Its identifier is
+`-[UNUserNotificationCenter initWithBundleIdentifier:]` behind runtime checks
+(a missing selector, an exception or a nil answer logs one line and turns the
+poster off until SpringBoard restarts). It is posted only when
+`recordSeenDeviceId:` returns YES from a route change, and that is YES only
+when the `seen.<id>` write reads back, so once per device id, ever: `seen.*`
+outlives resprings and "Forget". Never from the boot path, never for a call
+route, and only for **USB and Bluetooth** outputs
+(`+[TMBNewDeviceNotifier offersForOutput:]`): not the speaker, not wired (every
+plug shares the id `wired`), not OTHER (AirPlay, CarPlay, HDMI, the receiver),
+and not the shared fallback ids `usb.unknown` / `bt.unknown`. It also needs
+the app's notification permission. Its identifier is
 `com.timbreeq.newdevice.<deviceId>`; tapping it opens
 `timbre://find?q=<name>` (the name cleaned and capped at 128 scalars, then
 percent-encoded with URLQueryAllowedCharacterSet minus `&=+#`).
 
-The EQ tab's "No correction for <name> yet" banner follows the same setting.
-Which banners the user closed is app-local (`UserDefaults.standard`,
-`newDeviceBannerDismissed`, at most 200 device ids), as is the permission
-card's "Not now" (`notificationCardDismissed`); neither is in this domain.
+Known limitations:
+- A Bluetooth car stereo or Bluetooth speaker is kind BLUETOOTH like
+  headphones; nothing in the route tells them apart, so its first connection
+  is offered too ("Find a correction for My Car?").
+- "Once ever" includes sightings before permission was granted: headphones
+  first connected before the user allowed notifications are never offered by
+  notification. The EQ tab's empty CORRECTION row still opens Find with the
+  output's name. Test the notification with a device never connected before.
+
+The setting covers only the notification. In the app, the empty CORRECTION
+row ("Add a correction") opens Find with the playing output's name as the
+search text; there is no separate banner. The permission card's "Not now" is
+app-local (`UserDefaults.standard`, `notificationCardDismissed`), not in this
+domain.
 
 ## `profile.<deviceId>`
 

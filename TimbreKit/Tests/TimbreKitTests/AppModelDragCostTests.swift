@@ -23,8 +23,7 @@ final class AppModelDragCostTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         AppModel(
-            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock,
-            dismissals: InMemoryBannerDismissals())
+            store: store, publisher: publisher, outputs: outputs, clock: clock, scheduler: clock)
     }
 
     private func peaks(_ count: Int, gain: Double = 3) -> [EQFilter] {

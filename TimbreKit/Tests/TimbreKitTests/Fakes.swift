@@ -114,10 +114,13 @@ final class FakeStore: SettingsStoring {
 
     /// Makes every non-nil correction write fail, as a store that refuses it.
     var refusesCorrections = false
+    /// Makes removing a correction fail.
+    var refusesCorrectionClears = false
 
     func setCorrection(_ correction: Correction?, deviceId: String, kind: OutputKind) -> Bool {
         layerWrites += 1
         guard let correction else {
+            if refusesCorrectionClears { return false }
             if profiles[deviceId] != nil { profiles[deviceId]?.activeCorrection = nil }
             return true
         }

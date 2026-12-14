@@ -40,6 +40,7 @@ struct EQView: View {
             Text("Editing:")
                 .font(.system(size: 12))
                 .opacity(0.7)
+                .accessibilityHidden(true)
             Picker("Editing", selection: $model.selectedLayer) {
                 Text("Correction").tag(Layer.correction)
                 Text("Sound").tag(Layer.sound)

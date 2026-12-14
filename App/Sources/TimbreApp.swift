@@ -11,6 +11,11 @@ struct TimbreApp: App {
         client: BackgroundStatusClient(wrapping: StatusClient()))
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // Selected segments in the accent, as the other selected controls.
+        UISegmentedControl.appearance().selectedSegmentTintColor = UIColor(Theme.accent)
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(selection: $selectedTab, model: appDelegate.model, check: check)

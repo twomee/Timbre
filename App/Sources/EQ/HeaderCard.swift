@@ -7,7 +7,8 @@ import SwiftUI
 /// CORRECTION row opens Find, or the correction's sheet when there is one.
 struct HeaderCard: View {
     @ObservedObject var model: AppModel
-    @State private var showingCorrection = false
+    /// The output and headphones the open correction sheet belongs to.
+    @State private var sheetTarget: AppModel.CorrectionTarget?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -54,13 +55,14 @@ struct HeaderCard: View {
         }
         .padding(12)
         .timbreCard()
-        .sheet(isPresented: $showingCorrection) {
-            CorrectionSheet(model: model)
+        .sheet(item: $sheetTarget) { target in
+            CorrectionSheet(model: model, target: target)
         }
     }
 
     private func correctionTapped() {
-        if model.correctionRowTapped() == .showCorrectionSheet { showingCorrection = true }
+        guard model.correctionRowTapped() == .showCorrectionSheet else { return }
+        sheetTarget = model.correctionTarget
     }
 
     private var enabledBinding: Binding<Bool> {

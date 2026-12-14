@@ -124,6 +124,7 @@ public final class AppModel: ObservableObject {
         if deviceChanged {
             gesture.cancel()
             selectedFilterIndex = nil
+            selectedLayer = .sound
         }
         output = current
         refreshPresets()
@@ -168,6 +169,7 @@ public final class AppModel: ObservableObject {
             activeHeadphonesId = profile.headphonesId
             gesture.cancel()
             selectedFilterIndex = nil
+            selectedLayer = .sound
             refreshPresets()
         }
         enabled = profile.enabled
@@ -744,16 +746,46 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func correctionRowTapped() -> CorrectionRowIntent {
         guard correction != nil else {
-            openFindRequests += 1
+            requestFind()
             return .openFind
         }
         return .showCorrectionSheet
     }
 
-    /// "Replace from Find" in the correction sheet. The old correction stays
-    /// until a new one is applied.
-    public func replaceCorrectionFromFind() {
+    /// The one trigger for "open Find": the empty CORRECTION row and the
+    /// sheet's "Replace from Find" (the old correction stays until a new one
+    /// is applied).
+    public func requestFind() {
         openFindRequests += 1
+    }
+
+    /// What a correction belongs to: the output and its active headphones
+    /// (nil is Default). A sheet captures it when it opens, so a replug or a
+    /// headphones switch under an open sheet can never retarget its actions.
+    public struct CorrectionTarget: Equatable, Identifiable {
+        public let deviceId: String
+        public let headphonesId: String?
+        public var id: String { deviceId + "/" + (headphonesId ?? "") }
+    }
+
+    public var correctionTarget: CorrectionTarget {
+        CorrectionTarget(deviceId: output.deviceId, headphonesId: activeHeadphonesId)
+    }
+
+    public enum RemoveOutcome: Equatable {
+        case removed
+        /// The output or headphones changed since the target was captured;
+        /// nothing was touched.
+        case staleTarget
+        /// The store refused; `status` says so.
+        case failed
+    }
+
+    /// Removes the correction of `target` if it is still what plays; refuses
+    /// (touching nothing) when the output or headphones have changed.
+    public func removeCorrection(of target: CorrectionTarget) -> RemoveOutcome {
+        guard target == correctionTarget else { return .staleTarget }
+        return clearCorrection() ? .removed : .failed
     }
 
     /// The "Editing: Correction | Sound" switch is shown only when the

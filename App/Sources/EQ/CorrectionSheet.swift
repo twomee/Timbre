@@ -8,6 +8,9 @@ import SwiftUI
 /// ("<output>" or "<output> · <headphones>").
 struct CorrectionSheet: View {
     @ObservedObject var model: AppModel
+    /// The output and headphones this sheet was opened for. Its actions act on
+    /// this target or refuse; the sheet closes if what plays is no longer it.
+    let target: AppModel.CorrectionTarget
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -29,13 +32,12 @@ struct CorrectionSheet: View {
                 Section {
                     Button {
                         dismiss()
-                        model.replaceCorrectionFromFind()
+                        model.requestFind()
                     } label: {
                         Label("Replace from Find", systemImage: "magnifyingglass")
                     }
                     Button(role: .destructive) {
-                        model.clearCorrection()
-                        dismiss()
+                        remove()
                     } label: {
                         Label("Remove correction", systemImage: "trash")
                             .foregroundColor(Theme.warning)
@@ -52,8 +54,23 @@ struct CorrectionSheet: View {
         }
         .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
-        // A removal from elsewhere (or a route change) leaves nothing to show.
+        // A replug or a headphones switch closes it instead of retargeting it;
+        // so does a removal from elsewhere.
+        .onChange(of: model.correctionTarget) { _ in closeIfStale() }
         .onChange(of: model.correction == nil) { gone in if gone { dismiss() } }
+    }
+
+    /// A refusal keeps the sheet open: the failure is on the status line and
+    /// the user can try again.
+    private func remove() {
+        switch model.removeCorrection(of: target) {
+        case .removed, .staleTarget: dismiss()
+        case .failed: break
+        }
+    }
+
+    private func closeIfStale() {
+        if model.correctionTarget != target { dismiss() }
     }
 
     private var filterCount: Int {

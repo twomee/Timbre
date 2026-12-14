@@ -124,6 +124,26 @@ final class HeadphonesTests: XCTestCase {
         XCTAssertFalse(model.showsLayerSwitch)
     }
 
+    func testRemoveCorrectionRefusesChangedHeadphones() {
+        seedTwoHeadphones(active: "hp.kz")
+        let model = makeModel()
+        let target = model.correctionTarget
+        model.selectHeadphones(nil)
+        XCTAssertNotEqual(model.correctionTarget, target)
+        XCTAssertEqual(model.removeCorrection(of: target), .staleTarget)
+        XCTAssertNotNil(entry("hp.kz")?.correction)
+    }
+
+    func testHeadphonesSwitchBetweenTwoWithCorrectionsResetsToSound() {
+        seedTwoHeadphones()
+        store.profiles[dev]?.correction = Correction(filters: peaks(1))
+        let model = makeModel()
+        model.selectedLayer = .correction
+        model.selectHeadphones("hp.kz")
+        XCTAssertNotNil(model.correction)
+        XCTAssertEqual(model.selectedLayer, .sound)
+    }
+
     func testSelectingTheActiveOneDoesNothing() {
         seedTwoHeadphones(active: "hp.kz")
         let model = makeModel()

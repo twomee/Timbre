@@ -67,34 +67,34 @@ PY
 job_build() {
 	step "objc tests, package build, package checks"
 	make objc-test
-	rm -rf packages deb
+	rm -rf packages .ci-local
 	make package FINALPACKAGE=1 \
 		TARGET="iphone:clang:$(xcrun --sdk iphoneos --show-sdk-version):15.0" \
 		SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 	local deb
 	deb=$(ls packages/*.deb)
-	mkdir -p deb/data
-	(cd deb && ar -x "$ROOT/$deb")
-	tar -xf deb/data.tar.* -C deb/data
-	tar -tf deb/data.tar.* | sed 's|^\./||' | sort >deb/contents.txt
+	mkdir -p .ci-local/data
+	(cd .ci-local && ar -x "$ROOT/$deb")
+	tar -xf .ci-local/data.tar.* -C .ci-local/data
+	tar -tf .ci-local/data.tar.* | sed 's|^\./||' | sort >.ci-local/contents.txt
 	for f in var/jb/Applications/Timbre.app/Timbre \
 		var/jb/Applications/Timbre.app/Info.plist \
 		var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib; do
-		grep -qx "$f" deb/contents.txt || { echo "missing from the .deb: $f"; return 1; }
+		grep -qx "$f" .ci-local/contents.txt || { echo "missing from the .deb: $f"; return 1; }
 	done
-	if grep -E '^var/jb/Library/(PreferenceLoader|PreferenceBundles)/.' deb/contents.txt; then
+	if grep -E '^var/jb/Library/(PreferenceLoader|PreferenceBundles)/.' .ci-local/contents.txt; then
 		echo "the .deb still ships a Settings pane"
 		return 1
 	fi
-	python3 scripts/check_arm64e_abi.py --tree deb/data --min-count 2 \
+	python3 scripts/check_arm64e_abi.py --tree .ci-local/data --min-count 2 \
 		--allow-arm64-only var/jb/Applications/Timbre.app/Timbre
-	test "$(lipo -archs deb/data/var/jb/Applications/Timbre.app/Timbre)" = arm64
-	ldid -e deb/data/var/jb/Applications/Timbre.app/Timbre >deb/ent.plist
+	test "$(lipo -archs .ci-local/data/var/jb/Applications/Timbre.app/Timbre)" = arm64
+	ldid -e .ci-local/data/var/jb/Applications/Timbre.app/Timbre >.ci-local/ent.plist
 	python3 - <<'PY'
 import plistlib, re
 want = {"platform-application", "com.apple.private.security.no-container",
         "com.apple.private.security.no-sandbox"}
-docs = re.findall(rb"<\?xml.*?</plist>", open("deb/ent.plist", "rb").read(), re.S)
+docs = re.findall(rb"<\?xml.*?</plist>", open(".ci-local/ent.plist", "rb").read(), re.S)
 assert docs, "no entitlements"
 for doc in docs:
     got = plistlib.loads(doc)
@@ -107,7 +107,7 @@ PY
 job_security() {
 	step "gitleaks (full history), trivy (dependencies)"
 	gitleaks git --redact --no-banner .
-	trivy fs --quiet --exit-code 1 --severity HIGH,CRITICAL --skip-dirs .build --skip-dirs deb .
+	trivy fs --quiet --exit-code 1 --severity HIGH,CRITICAL --skip-dirs .build --skip-dirs .ci-local .
 }
 
 FAILED=0

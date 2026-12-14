@@ -1240,6 +1240,112 @@ static void testCustomPresetIdShape(void)
 	tearDownSuite();
 }
 
+/* Forgetting an output deletes its headphones' Custom presets: their ids are
+ * new UUIDs, so nothing could ever reach them again. Default's Custom stays:
+ * the device can come back, and its next edit reuses it. */
+static void testForgetDeletesHeadphonesCustoms(void)
+{
+	setUpSuite();
+	NSString *a = [gStore addHeadphonesNamed:@"A" forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	NSString *b = [gStore addHeadphonesNamed:@"B" forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	NSString *customA = [TMBStore customPresetIdForDeviceId:@"usb" headphonesId:a];
+	NSString *customB = [TMBStore customPresetIdForDeviceId:@"usb" headphonesId:b];
+	NSString *customDefault = [TMBStore customPresetIdForDeviceId:@"usb" headphonesId:nil];
+	/* A device whose id extends this one: its Customs are not this device's. */
+	NSString *other = [TMBStore customPresetIdForDeviceId:@"usb/x" headphonesId:nil];
+	for (NSString *pid in @[ customA, customB, customDefault, other ])
+		CHECK([gStore setUserPresetFilters:@[ pk(100, 3) ]
+		                       forPresetId:pid
+		                         nameIfNew:@"Custom"]);
+
+	[gStore forgetDeviceId:@"usb"];
+	NSArray *ids = [[gStore userPresets] valueForKey:@"id"];
+	CHECK(![ids containsObject:customA]);
+	CHECK(![ids containsObject:customB]);
+	CHECK([ids containsObject:customDefault]);
+	CHECK([ids containsObject:other]);
+	tearDownSuite();
+}
+
+/* The publisher's reader and the setters' writer pick the same entry, even
+ * among malformed entries and duplicates (the first well-formed one). */
+static void testReadersAndWritersPickTheSameEntry(void)
+{
+	setUpSuite();
+	[gDefaults setObject:@{
+		@"headphones" : @[
+			@{@"id" : @"hp.X"}, /* no name: malformed */
+			@{@"id" : @"hp.X", @"name" : @"First", @"soundPresetId" : @"builtin.rock"},
+			@{@"id" : @"hp.X", @"name" : @"Second", @"soundPresetId" : @"builtin.pop"},
+		],
+		@"activeHeadphones" : @"hp.X",
+	}
+	              forKey:@"profile.usb"];
+	CHECK([[gStore profileForDeviceId:@"usb" kind:GEQ_DEVICE_USB].soundPresetId
+	        isEqualToString:@"builtin.rock"]);
+	[gStore setSoundPresetId:@"builtin.vocal" forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	NSArray *raw = storedProfile(@"usb")[@"headphones"];
+	CHECK(raw[0][@"soundPresetId"] == nil);
+	CHECK([raw[1][@"soundPresetId"] isEqualToString:@"builtin.vocal"]);
+	CHECK([raw[2][@"soundPresetId"] isEqualToString:@"builtin.pop"]);
+	TMBProfile *p = [gStore profileForDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	CHECK([p.headphonesId isEqualToString:@"hp.X"]);
+	CHECK([p.soundPresetId isEqualToString:@"builtin.vocal"]);
+	CHECK([[gStore activeHeadphonesIdForDeviceId:@"usb"] isEqualToString:@"hp.X"]);
+	tearDownSuite();
+}
+
+/* Gaps the Task 3 review listed (M5). */
+static void testHeadphonesEdgeCases(void)
+{
+	setUpSuite();
+	/* Deleting an inactive entry deletes its Custom and keeps the active one's. */
+	NSString *a = [gStore addHeadphonesNamed:@"A" forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	NSString *b = [gStore addHeadphonesNamed:@"B" forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	NSString *customA = [TMBStore customPresetIdForDeviceId:@"usb" headphonesId:a];
+	NSString *customB = [TMBStore customPresetIdForDeviceId:@"usb" headphonesId:b];
+	CHECK([gStore setUserPresetFilters:@[ pk(100, 3) ]
+	                       forPresetId:customA
+	                         nameIfNew:@"Custom"]);
+	CHECK([gStore setUserPresetFilters:@[ pk(200, 3) ]
+	                       forPresetId:customB
+	                         nameIfNew:@"Custom"]);
+	CHECK([gStore deleteHeadphones:a forDeviceId:@"usb"]);
+	NSArray *ids = [[gStore userPresets] valueForKey:@"id"];
+	CHECK(![ids containsObject:customA]);
+	CHECK([ids containsObject:customB]);
+	CHECK([[gStore activeHeadphonesIdForDeviceId:@"usb"] isEqualToString:b]);
+
+	/* Deleting a preset that both Default and an entry use clears both. */
+	NSString *pid = [gStore addUserPresetNamed:@"Shared" filters:@[ pk(100, 3) ]];
+	[gStore setSoundPresetId:pid forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	CHECK([gStore setActiveHeadphones:nil forDeviceId:@"usb" kind:GEQ_DEVICE_USB]);
+	[gStore setSoundPresetId:pid forDeviceId:@"usb" kind:GEQ_DEVICE_USB];
+	CHECK([gStore deleteUserPreset:pid]);
+	NSDictionary *stored = storedProfile(@"usb");
+	CHECK(stored[@"soundPresetId"] == nil);
+	CHECK(stored[@"headphones"][0][@"soundPresetId"] == nil);
+
+	/* Rename touches the first of duplicate ids only. */
+	[gDefaults setObject:@{
+		@"headphones" : @[
+			@{@"id" : @"hp.D", @"name" : @"One"},
+			@{@"id" : @"hp.D", @"name" : @"Two"},
+		]
+	}
+	              forKey:@"profile.dup"];
+	CHECK([gStore renameHeadphones:@"hp.D" to:@"Renamed" forDeviceId:@"dup"]);
+	NSArray *raw = storedProfile(@"dup")[@"headphones"];
+	CHECK([raw[0][@"name"] isEqualToString:@"Renamed"]);
+	CHECK([raw[1][@"name"] isEqualToString:@"Two"]);
+	/* Rename and delete never add a defaulted `enabled`. */
+	CHECK(storedProfile(@"dup")[@"enabled"] == nil);
+	CHECK([gStore deleteHeadphones:@"hp.D" forDeviceId:@"dup"]);
+	CHECK(storedProfile(@"dup")[@"enabled"] == nil);
+	CHECK([storedProfile(@"dup")[@"headphones"] count] == 0);
+	tearDownSuite();
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -1275,6 +1381,9 @@ int main(void)
 		RUN(testEnabledStaysOnTheOutput);
 		RUN(testMalformedEntriesSkipped);
 		RUN(testCustomPresetIdShape);
+		RUN(testForgetDeletesHeadphonesCustoms);
+		RUN(testReadersAndWritersPickTheSameEntry);
+		RUN(testHeadphonesEdgeCases);
 	}
 	fprintf(stderr, "%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;

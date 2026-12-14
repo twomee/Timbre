@@ -54,7 +54,9 @@ enum {
 
 /* The id of a device's own Custom preset: "user.custom.<deviceId>" for
  * Default (a nil or empty hpId), "user.custom.<deviceId>/<hpId>" for a
- * headphones entry. The single place the shape is built. */
+ * headphones entry. The single place the shape is built. Never parse or
+ * prefix-match a Custom id (a device id may contain "/"): enumerate the
+ * entries and build each id with this method. */
 + (NSString *)customPresetIdForDeviceId:(NSString *)deviceId headphonesId:(nullable NSString *)hpId;
 
 /* The name shown for a Sound: the one rule TimbreKit's SoundNaming mirrors. `name`
@@ -184,7 +186,9 @@ enum {
  * newest first. A device the user forgot stays out until it is seen again
  * after it was hidden. */
 - (NSArray<NSDictionary *> *)seenDevices;
-/* Removes profile.<id> (its headphones included) and hides the device (hiddenDevices[<id>] = now).
+/* Removes profile.<id> (its headphones included), deletes the headphones'
+ * Custom presets (Default's stays for when it returns) and hides the device
+ * (hiddenDevices[<id>] = now).
  * The app cannot delete seen.*, which belongs to SpringBoard. */
 - (void)forgetDeviceId:(NSString *)deviceId;
 

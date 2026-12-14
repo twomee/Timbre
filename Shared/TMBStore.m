@@ -142,15 +142,21 @@ static NSArray<NSDictionary *> *TMBDecodeHeadphones(NSDictionary *profile, NSStr
 	return out;
 }
 
-/* The decoded entry `activeHeadphones` names; nil for Default (absent, wrong
- * type, or stale). */
-static NSDictionary *TMBActiveHeadphonesEntry(NSDictionary *profile, NSArray *entries)
+/* The entry `activeHeadphones` names; nil for Default (absent, wrong type, or
+ * stale). Found with TMBHeadphonesIndex, as the setters find it, so the entry
+ * the publisher plays is always the entry the setters write. */
+static NSDictionary *TMBActiveHeadphonesEntry(NSDictionary *profile)
 {
-	NSString *active = TMBString(profile[kActiveHeadphones]);
-	if (!active) return nil;
-	for (NSDictionary *entry in entries)
-		if ([entry[@"id"] isEqualToString:active]) return entry;
-	return nil;
+	NSArray *list = TMBArray(profile[kHeadphones]);
+	const NSUInteger i = TMBHeadphonesIndex(list, TMBString(profile[kActiveHeadphones]));
+	return i == NSNotFound ? nil : list[i];
+}
+
+/* What a log line names: the profile, or the headphones entry inside it. */
+static NSString *TMBSourceLabel(NSString *deviceId, NSDictionary *entry)
+{
+	NSString *label = [kProfilePrefix stringByAppendingString:deviceId];
+	return entry ? [label stringByAppendingFormat:@" headphones %@", entry[@"id"]] : label;
 }
 
 #pragma mark - filters
@@ -358,9 +364,9 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	/* `enabled` is the output's; the Sound and Correction are the active
 	 * headphones', or the profile's own keys for Default. */
 	const BOOL enabled = TMBBoolFrom(stored[kEnabled], defaultEnabled);
-	NSDictionary *active =
-	        TMBActiveHeadphonesEntry(stored, TMBDecodeHeadphones(stored, deviceId));
+	NSDictionary *active = TMBActiveHeadphonesEntry(stored);
 	NSDictionary *source = active ?: stored;
+	NSString *label = TMBSourceLabel(deviceId, active);
 	NSString *preset = TMBString(source[kSoundPresetId]);
 	if (!preset.length) preset = defaultPreset;
 
@@ -370,8 +376,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 	NSDictionary *c = TMBDict(source[kCorrection]);
 	NSArray *filters = TMBArray(c[@"filters"]);
 	if (filters) {
-		TMBDecodeFilters(filters, &correction,
-		                 [kProfilePrefix stringByAppendingString:deviceId]);
+		TMBDecodeFilters(filters, &correction, label);
 		/* A correction that decodes to no filter is no correction (its
 		 * preamp is ignored too). */
 		if (correction.count > 0) {
@@ -383,8 +388,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 			hasCorrection = YES;
 		}
 	} else if (source[kCorrection]) {
-		os_log_error(TMBStoreLog(), "profile.%{private}@: correction is malformed; ignored",
-		             deviceId);
+		os_log_error(TMBStoreLog(), "%{private}@: correction is malformed; ignored", label);
 	}
 
 	return [[TMBProfile alloc] initWithDeviceId:deviceId
@@ -762,11 +766,11 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 {
 	if (deviceId.length == 0) return nil;
 	NSDictionary *stored = [self storedProfileForDeviceId:deviceId];
-	NSDictionary *source =
-	        TMBActiveHeadphonesEntry(stored, TMBDecodeHeadphones(stored, deviceId)) ?: stored;
+	NSDictionary *active = TMBActiveHeadphonesEntry(stored);
+	NSDictionary *source = active ?: stored;
 	NSDictionary *c = TMBDict(source[kCorrection]);
-	NSArray *filters = TMBNormalizedFilters(TMBArray(c[@"filters"]),
-	                                        [kProfilePrefix stringByAppendingString:deviceId]);
+	NSArray *filters =
+	        TMBNormalizedFilters(TMBArray(c[@"filters"]), TMBSourceLabel(deviceId, active));
 	if (!filters) return nil;
 	/* Only what the engine would apply, with typed values. */
 	NSMutableDictionary *out = [NSMutableDictionary dictionary];
@@ -797,7 +801,7 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 {
 	if (deviceId.length == 0) return nil;
 	NSDictionary *stored = [self storedProfileForDeviceId:deviceId];
-	return TMBActiveHeadphonesEntry(stored, TMBDecodeHeadphones(stored, deviceId))[@"id"];
+	return TMBActiveHeadphonesEntry(stored)[@"id"];
 }
 
 - (NSString *)addHeadphonesNamed:(NSString *)name
@@ -931,6 +935,13 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 - (void)forgetDeviceId:(NSString *)deviceId
 {
 	if (deviceId.length == 0) return;
+	/* Its headphones' Custom presets go too: their ids are new UUIDs, so nothing
+	 * could reach them again. Each id is built, never prefix-matched (a device
+	 * id may contain "/"). Default's Custom stays for when the device returns. */
+	NSDictionary *stored = [self storedProfileForDeviceId:deviceId];
+	for (NSDictionary *entry in TMBDecodeHeadphones(stored, deviceId))
+		[self deleteUserPreset:[TMBStore customPresetIdForDeviceId:deviceId
+		                                              headphonesId:entry[@"id"]]];
 	[_defaults removeObjectForKey:[kProfilePrefix stringByAppendingString:deviceId]];
 	NSMutableDictionary *hidden = [TMBDict([_defaults objectForKey:kHiddenDevices]) mutableCopy]
 	                                      ?: [NSMutableDictionary dictionary];

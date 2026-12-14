@@ -106,12 +106,18 @@ or edited out by hand), or one that is not a string, means Default.
 active headphones. Adding headphones makes them active; they start Flat with
 no correction. Deleting the active headphones makes Default active. Deleting
 any headphones deletes their Custom preset. Selecting Default never creates a
-profile. `forgetDeviceId:` removes the whole profile, headphones included.
+profile. `forgetDeviceId:` removes the whole profile, headphones included,
+and deletes the headphones' Custom presets (their ids are new UUIDs, so nothing
+could reach them again). Default's `user.custom.<deviceId>` stays: the device
+can come back, and its next edit reuses it. The reader (`profileForDeviceId:`)
+and the setters find the active entry with the same rule: the first
+well-formed entry with that id.
 
 **Decoding.** An entry that is not a dict, has an id that is not `hp.<x>`, or
 has a name that is not a string is skipped, as is a second entry with the same
-id. A `headphones` value that is not an array is ignored. Each decode logs once
-if it skipped anything. Writers keep entries they do not understand as
+id. A `headphones` value that is not an array is ignored. Listing the
+headphones logs once if it skipped anything; resolving the active entry does
+not log. A malformed correction inside an entry is logged with the entry's id. Writers keep entries they do not understand as
 stored, except that adding headphones replaces a `headphones` value that is
 not an array.
 
@@ -143,7 +149,9 @@ An array of `{id, name, filters}`. Three id families:
 - `user.custom.<deviceId>/<hpId>`: the same, for one headphones entry of that
   device. Default keeps `user.custom.<deviceId>`. One class method builds both
   shapes: `+[TMBStore customPresetIdForDeviceId:headphonesId:]`, where a nil
-  `headphonesId` means Default.
+  `headphonesId` means Default. Never parse or prefix-match a Custom id: a
+  device id may contain `/`, so `user.custom.A/` also starts the Customs of a
+  device named `A/x`. Enumerate the entries and build each id with that method.
 
 `name` is trimmed and capped at 64 UTF-16 units (`TMBMaxPresetNameLength`),
 cut at a character boundary. Deleting a preset removes `soundPresetId` from

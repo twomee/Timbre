@@ -102,8 +102,7 @@ public final class TMBStoreAdapter: SettingsStoring {
             preamp: input.manual_preamp_db,
             target: ProcessingTarget(rawValue: Int(input.target.rawValue)) ?? .auto,
             audiomxd: input.process_audiomxd != 0, mediaserverd: input.process_mediaserverd != 0,
-            verbose: input.verbose != 0,
-            newDeviceDefaultPresetId: store.newDeviceDefaultPresetId())
+            verbose: input.verbose != 0)
     }
 
     public func setAutoPreamp(_ on: Bool) { store.setAutoPreamp(on) }
@@ -112,14 +111,6 @@ public final class TMBStoreAdapter: SettingsStoring {
     public func setAudiomxd(_ on: Bool) { store.setAudiomxd(on) }
     public func setMediaserverd(_ on: Bool) { store.setMediaserverd(on) }
     public func setVerbose(_ on: Bool) { store.setVerbose(on) }
-
-    /// TMBStore's setter returns nothing, so the result is read back.
-    public func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
-        store.setNewDeviceDefaultPresetId(presetId)
-        // The store trims the id; compare with what it would have stored.
-        let trimmed = presetId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && store.newDeviceDefaultPresetId() == trimmed
-    }
 
     private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {
         EQFilter(dict: stringKeyed(dict))

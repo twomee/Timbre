@@ -75,12 +75,11 @@ public struct GlobalSettings: Equatable {
     public var audiomxd: Bool
     public var mediaserverd: Bool
     public var verbose: Bool
-    public var newDeviceDefaultPresetId: String
 
     public init(
         enabled: Bool = true, autoPreamp: Bool = true, preamp: Double = 0,
         target: ProcessingTarget = .auto, audiomxd: Bool = true, mediaserverd: Bool = true,
-        verbose: Bool = false, newDeviceDefaultPresetId: String = "builtin.flat"
+        verbose: Bool = false
     ) {
         self.enabled = enabled
         self.autoPreamp = autoPreamp
@@ -89,7 +88,6 @@ public struct GlobalSettings: Equatable {
         self.audiomxd = audiomxd
         self.mediaserverd = mediaserverd
         self.verbose = verbose
-        self.newDeviceDefaultPresetId = newDeviceDefaultPresetId
     }
 }
 
@@ -118,7 +116,7 @@ public protocol SettingsStoring: AnyObject {
     /// Replaces a user preset's filters, or adds it named `nameIfNew`.
     func setUserPresetFilters(_ filters: [EQFilter], presetId: String, nameIfNew: String) -> Bool
     func renameUserPreset(_ presetId: String, to name: String) -> Bool
-    /// Profiles that used the preset fall back to the new-device default.
+    /// Profiles that used the preset fall back to Flat.
     func deleteUserPreset(_ presetId: String) -> Bool
 
     // Remembered outputs
@@ -134,6 +132,4 @@ public protocol SettingsStoring: AnyObject {
     func setAudiomxd(_ on: Bool)
     func setMediaserverd(_ on: Bool)
     func setVerbose(_ on: Bool)
-    /// False, and nothing written, for a blank or unknown preset id.
-    func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool
 }

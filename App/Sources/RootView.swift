@@ -15,6 +15,8 @@ struct RootView: View {
                     .tag(tab)
             }
         }
+        // The EQ screen's empty CORRECTION row asks for Find through the model.
+        .onChange(of: model.openFindRequests) { _ in selection = .find }
     }
 
     @ViewBuilder

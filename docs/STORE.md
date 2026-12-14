@@ -7,8 +7,7 @@ who may write them is the next section. The Objective-C implementation is `Share
 ```
 Domain  com.timbreeq.prefs
 Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6),
-        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO),
-        newDeviceDefaultPresetId (string, "builtin.flat")
+        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO)
 profile.<deviceId>  dict, written by the app only:
         enabled (bool), soundPresetId (string or absent),
         correction (dict or absent: source, model, rig strings; fetchedAt date;
@@ -56,7 +55,6 @@ writes only `seen.*`, so a route change can never overwrite an edit.
 | `target`                   | int    | 0                | 0 auto, 1 mixer, 2 output, 3 all; out of range = 0 |
 | `audiomxd`, `mediaserverd` | bool   | YES              | which daemons process audio        |
 | `verbose`                  | bool   | NO               | daemon logging                     |
-| `newDeviceDefaultPresetId` | string | `builtin.flat`   | sound preset of a device without a profile |
 
 ## `profile.<deviceId>`
 
@@ -67,7 +65,8 @@ is rejected (readers return the default profile, writers do nothing).
 
 - `enabled` (bool). Absent: `kind != speaker`. The speaker profile is
   disabled by default; every other new device starts enabled.
-- `soundPresetId` (string, optional). Absent: `newDeviceDefaultPresetId`.
+- `soundPresetId` (string, optional). Absent: `builtin.flat`. (The old
+  global `newDeviceDefaultPresetId` is gone; a stored value is ignored.)
 - `correction` (dict, optional): `source`, `model`, `rig` (strings, display
   only, trimmed and capped at 128 UTF-16 units, `TMBMaxCorrectionTextLength`), `fetchedAt` (date), `preampDb` (number, the correction's preamp,
   clamped to -25.5..+25.5, absent = 0) and `filters` (array of filter dicts).
@@ -103,8 +102,7 @@ An array of `{id, name, filters}`. Two id families:
 
 `name` is trimmed and capped at 64 UTF-16 units (`TMBMaxPresetNameLength`),
 cut at a character boundary. Deleting a preset removes `soundPresetId` from
-every profile that used it (and `newDeviceDefaultPresetId` if it pointed at
-it), so they fall back to the new-device default. Entries with a malformed id
+every profile that used it, so they fall back to Flat. Entries with a malformed id
 or without a `filters` array are skipped. Built-in IDs may not appear here.
 
 The Sound's display name follows one rule, `+[TMBStore

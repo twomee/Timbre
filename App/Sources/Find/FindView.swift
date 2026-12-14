@@ -27,9 +27,11 @@ struct FindView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Find a correction")
                         .font(.system(size: 22, weight: .bold))
-                    Text("Import an AutoEq ParametricEQ.txt for your headphones.")
-                        .font(.system(size: 13))
-                        .opacity(0.7)
+                    Text(
+                        "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
+                    )
+                    .font(.system(size: 13))
+                    .opacity(0.7)
                     actionButton("Import a ParametricEQ.txt file", systemImage: "doc") {
                         showingImporter = true
                     }

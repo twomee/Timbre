@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Outputs tab: the output playing now, the remembered ones (each with its
-/// own switch and a detail page) and the Sound new devices start with.
+/// own switch and a detail page).
 struct OutputsView: View {
     @ObservedObject var model: AppModel
 
@@ -18,8 +18,6 @@ struct OutputsView: View {
                         ConnectedCard(model: model)
                         SectionLabel("Remembered")
                         RememberedList(model: model)
-                        SectionLabel("New devices")
-                        NewDeviceDefaultCard(model: model)
                         if let status = model.status {
                             StatusLine(status: status) { model.status = nil }
                         }
@@ -168,42 +166,5 @@ private struct RememberedRow: View {
                 .opacity(0.4)
         }
         .contentShape(Rectangle())
-    }
-}
-
-/// "New devices start with: <preset>", a menu over the presets.
-private struct NewDeviceDefaultCard: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        Menu {
-            ForEach(model.newDeviceDefaultChoices, id: \.id) { preset in
-                Button {
-                    model.setNewDeviceDefault(preset.id)
-                } label: {
-                    if preset.id == model.globals.newDeviceDefaultPresetId {
-                        Label(preset.name, systemImage: "checkmark")
-                    } else {
-                        Text(preset.name)
-                    }
-                }
-            }
-        } label: {
-            HStack {
-                Text("New devices start with: ")
-                    .foregroundColor(.primary)
-                    + Text(model.newDeviceDefaultName)
-                    .foregroundColor(Theme.secondaryAccent)
-                    .fontWeight(.semibold)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11))
-                    .opacity(0.5)
-            }
-            .font(.system(size: 13))
-            .padding(12)
-            .contentShape(Rectangle())
-        }
-        .timbreCard()
     }
 }

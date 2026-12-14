@@ -50,7 +50,7 @@ final class FakeStore: SettingsStoring {
         let stored = profiles[deviceId]
         return ProfileState(
             enabled: stored?.enabled ?? (kind != .speaker),
-            soundPresetId: stored?.soundPresetId ?? global.newDeviceDefaultPresetId)
+            soundPresetId: stored?.soundPresetId ?? "builtin.flat")
     }
 
     private func update(_ deviceId: String, kind: OutputKind, _ body: (inout Profile) -> Void) {
@@ -137,9 +137,6 @@ final class FakeStore: SettingsStoring {
         for (id, profile) in profiles where profile.soundPresetId == presetId {
             profiles[id]?.soundPresetId = nil
         }
-        if global.newDeviceDefaultPresetId == presetId {
-            global.newDeviceDefaultPresetId = "builtin.flat"
-        }
         return true
     }
 
@@ -166,12 +163,6 @@ final class FakeStore: SettingsStoring {
     func setAudiomxd(_ on: Bool) { global.audiomxd = on }
     func setMediaserverd(_ on: Bool) { global.mediaserverd = on }
     func setVerbose(_ on: Bool) { global.verbose = on }
-
-    func setNewDeviceDefaultPresetId(_ presetId: String) -> Bool {
-        guard filters(presetId: presetId) != nil else { return false }
-        global.newDeviceDefaultPresetId = presetId
-        return true
-    }
 }
 
 /// The only way to publish is the coalescing entry point, as in

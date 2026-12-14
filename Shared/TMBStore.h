@@ -68,7 +68,7 @@ enum {
 + (instancetype)shared;
 
 /* Resolved profile. An absent or corrupt key takes its default: enabled =
- * (kind != GEQ_DEVICE_SPEAKER), soundPresetId = newDeviceDefaultPresetId. An
+ * (kind != GEQ_DEVICE_SPEAKER), soundPresetId = builtin.flat. An
  * empty deviceId yields the default profile (opaque id "") and nothing is read
  * or written for it. */
 - (TMBProfile *)profileForDeviceId:(NSString *)deviceId kind:(geq_device_kind)kind;
@@ -115,9 +115,8 @@ enum {
 - (BOOL)setUserPresetFilters:(NSArray<NSDictionary *> *)filters
                  forPresetId:(NSString *)presetId
                    nameIfNew:(NSString *)name;
-/* Removes the preset. Every profile that used it, and newDeviceDefaultPresetId
- * if it pointed at it, loses that key and so falls back to the new-device
- * default. NO when the id is not a stored user preset. */
+/* Removes the preset. Every profile that used it loses that key and so
+ * falls back to Flat. NO when the id is not a stored user preset. */
 - (BOOL)deleteUserPreset:(NSString *)presetId;
 
 /* The filter dicts of a built-in (ten PK dicts at the ISO bands) or a user
@@ -159,11 +158,6 @@ enum {
 - (void)setAudiomxd:(BOOL)on;
 - (void)setMediaserverd:(BOOL)on;
 - (void)setVerbose:(BOOL)on;
-/* A blank id, or one that is not a built-in or stored user preset, is refused. */
-- (void)setNewDeviceDefaultPresetId:(NSString *)presetId;
-/* The stored new-device default ("builtin.flat" when absent or blank). It may
- * name a preset that no longer exists; such a device then plays flat. */
-- (NSString *)newDeviceDefaultPresetId;
 
 /* Records that a device was seen. Writes only seen.<deviceId> (SpringBoard
  * must never touch anything else). YES if the device was new. An empty

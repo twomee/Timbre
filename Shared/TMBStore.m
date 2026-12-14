@@ -16,7 +16,6 @@ static NSString *const kTarget = @"target";
 static NSString *const kAudiomxd = @"audiomxd";
 static NSString *const kMediaserverd = @"mediaserverd";
 static NSString *const kVerbose = @"verbose";
-static NSString *const kNewDevicePreset = @"newDeviceDefaultPresetId";
 static NSString *const kProfilePrefix = @"profile.";
 static NSString *const kSeenPrefix = @"seen.";
 static NSString *const kUserPresets = @"presets.user";
@@ -251,8 +250,7 @@ static BOOL TMBBuiltinFilters(NSString *presetId, geq_filter_set *out)
 
 - (NSString *)defaultPresetId
 {
-	NSString *p = TMBString([_defaults objectForKey:kNewDevicePreset]);
-	return p.length ? p : kDefaultPresetId;
+	return kDefaultPresetId;
 }
 
 - (nullable NSDictionary *)storedProfileForDeviceId:(NSString *)deviceId
@@ -564,9 +562,7 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 	[list removeObjectsAtIndexes:found];
 	[_defaults setObject:list forKey:kUserPresets];
 
-	/* Anything that pointed at it falls back to the new-device default. */
-	if ([TMBString([_defaults objectForKey:kNewDevicePreset]) isEqualToString:presetId])
-		[_defaults removeObjectForKey:kNewDevicePreset];
+	/* Anything that pointed at it falls back to Flat. */
 	for (NSString *key in [[_defaults dictionaryRepresentation] allKeys]) {
 		if (![key hasPrefix:kProfilePrefix]) continue;
 		NSDictionary *profile = TMBDict([_defaults objectForKey:key]);
@@ -778,21 +774,6 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 - (void)setVerbose:(BOOL)on
 {
 	[_defaults setBool:on forKey:kVerbose];
-}
-
-- (void)setNewDeviceDefaultPresetId:(NSString *)presetId
-{
-	NSString *trimmed = TMBTrimmed(presetId);
-	if (trimmed.length == 0 || ![self filterDictsForPresetId:trimmed]) {
-		os_log_error(TMBStoreLog(), "refusing an unknown new-device default preset");
-		return;
-	}
-	[_defaults setObject:trimmed forKey:kNewDevicePreset];
-}
-
-- (NSString *)newDeviceDefaultPresetId
-{
-	return [self defaultPresetId];
 }
 
 @end

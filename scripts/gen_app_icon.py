@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates the Timbre app icon: an accent-coloured EQ curve on the dark
-background of the app (Global Constraints: accent #7c6cff, background a radial
-gradient #1d1b3a -> #0b0b14).
+background of the app (Global Constraints: the curve runs from #2F6BFF to
+#22E4F0, background a radial gradient #06303C -> #020509).
 
 Standard library only, so the icon is reproducible and never downloaded. With
 --check, `scripts/lint.sh` fails if the checked-in PNGs drift from this script.
@@ -18,9 +18,10 @@ import sys
 import zlib
 from pathlib import Path
 
-BG_CENTER = (0x1D, 0x1B, 0x3A)
-BG_EDGE = (0x0B, 0x0B, 0x14)
-ACCENT = (0x7C, 0x6C, 0xFF)
+BG_CENTER = (0x06, 0x30, 0x3C)
+BG_EDGE = (0x02, 0x05, 0x09)
+ACCENT = (0x2F, 0x6B, 0xFF)
+SECONDARY = (0x22, 0xE4, 0xF0)
 
 # iPhone home-screen icon (60 pt) at 2x and 3x; CFBundleIconFiles names the base.
 SIZES = {"AppIcon60x60@2x.png": 120, "AppIcon60x60@3x.png": 180}
@@ -51,7 +52,8 @@ def pixel(x: int, y: int, size: int) -> tuple:
         dist_px = abs(v - curve(u)) / math.sqrt(1 + slope * slope) * size
         half_width = size * 0.035
         coverage = max(0.0, min(1.0, half_width + 0.5 - dist_px))
-        color = mix(color, ACCENT, coverage)
+        stroke = mix(ACCENT, SECONDARY, (u - 0.1) / 0.8)
+        color = mix(color, stroke, coverage)
     return tuple(int(round(c)) for c in color)
 
 

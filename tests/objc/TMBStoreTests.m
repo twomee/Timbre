@@ -55,10 +55,10 @@ static void testSpeakerDefaultsDisabled(void)
 	CHECK(bt.enabled);
 	CHECK([bt.soundPresetId isEqualToString:@"builtin.flat"]);
 
-	/* newDeviceDefaultPresetId is honoured. */
+	/* A stored newDeviceDefaultPresetId (the old global) is ignored. */
 	[gDefaults setObject:@"builtin.rock" forKey:@"newDeviceDefaultPresetId"];
 	CHECK([[gStore profileForDeviceId:@"new" kind:GEQ_DEVICE_WIRED].soundPresetId
-	        isEqualToString:@"builtin.rock"]);
+	        isEqualToString:@"builtin.flat"]);
 
 	/* Empty id: default profile, no writes. */
 	TMBProfile *empty = [gStore profileForDeviceId:@"" kind:GEQ_DEVICE_USB];
@@ -452,7 +452,7 @@ static void testDeletePresetResetsProfilesUsingIt(void)
 	[gStore setProfileEnabled:NO forDeviceId:@"c" kind:GEQ_DEVICE_WIRED];
 	CHECK([gStore deleteUserPreset:pid]);
 
-	/* The key is removed, so the profile resolves to the new-device default. */
+	/* The key is removed, so the profile resolves to Flat. */
 	CHECK([[gDefaults dictionaryForKey:@"profile.a"] objectForKey:@"soundPresetId"] == nil);
 	CHECK([[gStore profileForDeviceId:@"a" kind:GEQ_DEVICE_WIRED].soundPresetId
 	        isEqualToString:gFlatBuiltinId]);
@@ -461,12 +461,28 @@ static void testDeletePresetResetsProfilesUsingIt(void)
 	                             kind:GEQ_DEVICE_WIRED].soundPresetId isEqualToString:other]);
 	CHECK(![gStore profileForDeviceId:@"c" kind:GEQ_DEVICE_WIRED].enabled);
 
-	/* The fallback follows newDeviceDefaultPresetId. */
-	[gStore setSoundPresetId:other forDeviceId:@"d" kind:GEQ_DEVICE_WIRED];
-	[gStore setNewDeviceDefaultPresetId:@"builtin.rock"];
-	CHECK([gStore deleteUserPreset:other]);
+	tearDownSuite();
+}
+
+/* A device with no Sound plays Flat, whatever an old store value says. */
+static void testNoSoundPlaysFlat(void)
+{
+	setUpSuite();
+	[gDefaults setObject:@"user.x" forKey:@"newDeviceDefaultPresetId"];
+	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
+	        isEqualToString:@"builtin.flat"]);
+	tearDownSuite();
+}
+
+/* Deleting a preset makes its users fall back to Flat. */
+static void testDeletedPresetFallsBackToFlat(void)
+{
+	setUpSuite();
+	NSString *pid = [gStore addUserPresetNamed:@"Mine" filters:@[ pk(100, 3) ]];
+	[gStore setSoundPresetId:pid forDeviceId:@"d" kind:GEQ_DEVICE_WIRED];
+	CHECK([gStore deleteUserPreset:pid]);
 	CHECK([[gStore profileForDeviceId:@"d" kind:GEQ_DEVICE_WIRED].soundPresetId
-	        isEqualToString:@"builtin.rock"]);
+	        isEqualToString:@"builtin.flat"]);
 	tearDownSuite();
 }
 
@@ -588,16 +604,6 @@ static void testGlobalSettersClamp(void)
 	CHECK(!in.auto_preamp && !in.process_audiomxd && !in.process_mediaserverd);
 	CHECK(in.verbose && !in.enabled);
 
-	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.flat"]);
-	[gStore setNewDeviceDefaultPresetId:@"builtin.rock"];
-	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.rock"]);
-	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
-	        isEqualToString:@"builtin.rock"]);
-	[gStore setNewDeviceDefaultPresetId:@"user.missing"]; /* refused: unknown */
-	CHECK([[gStore newDeviceDefaultPresetId] isEqualToString:@"builtin.rock"]);
-	[gStore setNewDeviceDefaultPresetId:@""]; /* refused */
-	CHECK([[gStore profileForDeviceId:@"n" kind:GEQ_DEVICE_WIRED].soundPresetId
-	        isEqualToString:@"builtin.rock"]);
 	tearDownSuite();
 }
 
@@ -704,13 +710,6 @@ static void testAppReadsAreSanitized(void)
 	NSArray *seen = [gStore seenDevices];
 	CHECK(seen.count == 1);
 	CHECK([seen[0][@"kind"] intValue] == GEQ_DEVICE_OTHER);
-
-	/* The new-device default must name a preset that exists. */
-	[gStore setNewDeviceDefaultPresetId:@"builtin.nope"];
-	[gStore setNewDeviceDefaultPresetId:@"user.gone"];
-	CHECK([gDefaults objectForKey:@"newDeviceDefaultPresetId"] == nil);
-	[gStore setNewDeviceDefaultPresetId:@" user.a "];
-	CHECK([[gDefaults stringForKey:@"newDeviceDefaultPresetId"] isEqualToString:@"user.a"]);
 	tearDownSuite();
 }
 
@@ -875,6 +874,8 @@ int main(void)
 {
 	@autoreleasepool {
 		RUN(testSpeakerDefaultsDisabled);
+		RUN(testNoSoundPlaysFlat);
+		RUN(testDeletedPresetFallsBackToFlat);
 		RUN(testBuiltinPresetIdsResolve);
 		RUN(testUnknownPresetIdIsNo);
 		RUN(testCorrectionDecodes);

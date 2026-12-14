@@ -45,14 +45,14 @@ struct HeaderCard: View {
         .timbreCard()
     }
 
-    /// Selects the correction layer; a stored correction also has a
-    /// long-press menu with "Remove correction" (a failure shows on the status line).
+    /// Selects the correction layer, or opens Find when there is none; a
+    /// stored correction also has a long-press menu with "Remove correction" (a failure shows on the status line).
     @ViewBuilder
     private var correctionRow: some View {
         let row = LayerRow(
-            tag: "CORRECTION", name: EQText.correctionName(model.correction),
+            tag: "CORRECTION", name: correctionName,
             detail: correctionDetail, isSelected: model.selectedLayer == .correction
-        ) { model.selectedLayer = .correction }
+        ) { model.selectCorrectionLayer() }
         if model.correction != nil {
             row.contextMenu {
                 Button(role: .destructive) {
@@ -70,8 +70,12 @@ struct HeaderCard: View {
         Binding(get: { model.enabled }, set: { _ in model.toggleEnabled() })
     }
 
+    private var correctionName: String {
+        model.correction == nil ? "Add a correction" : EQText.correctionName(model.correction)
+    }
+
     private var correctionDetail: String {
-        guard let correction = model.correction else { return "›" }
+        guard let correction = model.correction else { return "Fixes your headphones' sound ›" }
         return EQText.filterCount(FilterBudget.cost(correction.filters)) + " ›"
     }
 }

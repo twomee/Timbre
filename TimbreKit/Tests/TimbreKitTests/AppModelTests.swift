@@ -34,6 +34,28 @@ final class AppModelTests: XCTestCase {
         soundId(deviceId).flatMap { store.filters(presetId: $0) }
     }
 
+    // MARK: - The correction row
+
+    func testEmptyCorrectionTapRequestsFind() {
+        let model = makeModel()
+        XCTAssertNil(model.correction)
+        XCTAssertEqual(model.openFindRequests, 0)
+        model.selectCorrectionLayer()
+        XCTAssertEqual(model.openFindRequests, 1, "an empty correction asks for Find")
+        XCTAssertEqual(model.selectedLayer, .sound, "and does not select the empty layer")
+        model.selectCorrectionLayer()
+        XCTAssertEqual(model.openFindRequests, 2, "every tap asks again")
+    }
+
+    func testStoredCorrectionTapSelectsTheLayer() {
+        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        XCTAssertNotNil(model.correction)
+        model.selectCorrectionLayer()
+        XCTAssertEqual(model.selectedLayer, .correction)
+        XCTAssertEqual(model.openFindRequests, 0)
+    }
+
     // MARK: - Review focus
 
     func testThrottleAlwaysPublishesFinalValue() {

@@ -52,6 +52,10 @@ public final class AppModel: ObservableObject {
         didSet { if oldValue != selectedLayer { selectedFilterIndex = nil } }
     }
     @Published public var selectedFilterIndex: Int?
+    /// A counter, not a flag: each increment is one "open Find" request from
+    /// the EQ screen. The root view reacts to the change and switches tabs; a
+    /// counter needs no reset, so a repeated request is never missed.
+    @Published public private(set) var openFindRequests = 0
     /// Built-ins, then user presets in stored order.
     @Published public private(set) var presets: [PresetInfo] = []
     @Published public private(set) var rememberedOutputs: [RememberedOutput] = []
@@ -577,25 +581,14 @@ public final class AppModel: ObservableObject {
         writeGlobal(.ended) { $0.setVerbose(on) }
     }
 
-    /// The Sound a device without a profile starts with.
-    public func setNewDeviceDefault(_ presetId: String) {
-        writeUnwritten()
-        guard store.setNewDeviceDefaultPresetId(presetId) else {
-            status = .refusal(Message.unknownPreset)
-            return
+    /// The CORRECTION row was tapped. With a correction it selects that layer
+    /// for editing; without one there is nothing to edit, so it asks for Find.
+    public func selectCorrectionLayer() {
+        if correction == nil {
+            openFindRequests += 1
+        } else {
+            selectedLayer = .correction
         }
-        globals = store.globals()
-        refreshRemembered()  // devices without a profile follow the default
-        refreshProfile()
-        succeeded(.ended)
-    }
-
-    public var newDeviceDefaultName: String { presetName(globals.newDeviceDefaultPresetId) }
-
-    /// The presets a new device can start with: built-ins and named user
-    /// presets, not a device's own Custom preset.
-    public var newDeviceDefaultChoices: [PresetInfo] {
-        presets.filter { !$0.id.hasPrefix(Self.customPrefix) }
     }
 
     /// What "Check my setup" needs to know about this app's settings.

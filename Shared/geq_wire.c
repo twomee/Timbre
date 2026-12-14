@@ -6,12 +6,8 @@
 
 #define VALID_BIT (1ULL << 63)
 
-#define FREQ_MIN        20.0
-#define FREQ_MAX        20000.0
 #define FREQ_CODE_MAX   4095
 #define GAIN_CODE_MAX   480
-#define Q_MIN           0.1
-#define Q_MAX           10.0
 #define Q_CODE_MAX      1023
 #define PREAMP_CODE_MAX 510
 
@@ -33,9 +29,10 @@ static int clamp_int(int v, int lo, int hi)
 static int freq_to_code(double f)
 {
 	if (isnan(f)) f = 1000.0;
-	if (f < FREQ_MIN) f = FREQ_MIN;
-	if (f > FREQ_MAX) f = FREQ_MAX;
-	return clamp_int(round_code(FREQ_CODE_MAX * log(f / FREQ_MIN) / log(FREQ_MAX / FREQ_MIN)),
+	if (f < GEQ_FREQ_MIN_HZ) f = GEQ_FREQ_MIN_HZ;
+	if (f > GEQ_FREQ_MAX_HZ) f = GEQ_FREQ_MAX_HZ;
+	return clamp_int(round_code(FREQ_CODE_MAX * log(f / GEQ_FREQ_MIN_HZ) /
+	                            log(GEQ_FREQ_MAX_HZ / GEQ_FREQ_MIN_HZ)),
 	                 0, FREQ_CODE_MAX);
 }
 
@@ -50,23 +47,23 @@ static double clamp_double(double v, double lo, double hi)
 static int gain_to_code(double g)
 {
 	if (isnan(g)) g = 0.0;
-	g = clamp_double(g, -24.0, 24.0);
+	g = clamp_double(g, -GEQ_GAIN_LIMIT_DB, GEQ_GAIN_LIMIT_DB);
 	return clamp_int(round_code(g * 10.0 + 240.0), 0, GAIN_CODE_MAX);
 }
 
 static int q_to_code(double q)
 {
-	if (isnan(q)) q = 0.7071;
-	if (q < Q_MIN) q = Q_MIN;
-	if (q > Q_MAX) q = Q_MAX;
-	return clamp_int(round_code(Q_CODE_MAX * log(q / Q_MIN) / log(Q_MAX / Q_MIN)), 0,
-	                 Q_CODE_MAX);
+	if (isnan(q)) q = GEQ_NEUTRAL_Q;
+	if (q < GEQ_Q_MIN) q = GEQ_Q_MIN;
+	if (q > GEQ_Q_MAX) q = GEQ_Q_MAX;
+	return clamp_int(round_code(Q_CODE_MAX * log(q / GEQ_Q_MIN) / log(GEQ_Q_MAX / GEQ_Q_MIN)),
+	                 0, Q_CODE_MAX);
 }
 
 static int preamp_to_code(double p)
 {
 	if (isnan(p)) p = 0.0;
-	p = clamp_double(p, -25.5, 25.5);
+	p = clamp_double(p, -GEQ_PREAMP_LIMIT_DB, GEQ_PREAMP_LIMIT_DB);
 	return clamp_int(round_code(p * 10.0 + 255.0), 0, PREAMP_CODE_MAX);
 }
 
@@ -105,9 +102,10 @@ int geq_wire_unpack_filter(uint64_t word, geq_filter *f)
 	int qc = (int)bits(word, 29, 10);
 	if (gc > GAIN_CODE_MAX) gc = GAIN_CODE_MAX;
 	f->type = (geq_filter_type)type;
-	f->freq_hz = FREQ_MIN * pow(FREQ_MAX / FREQ_MIN, (double)fc / FREQ_CODE_MAX);
+	f->freq_hz = GEQ_FREQ_MIN_HZ *
+	             pow(GEQ_FREQ_MAX_HZ / GEQ_FREQ_MIN_HZ, (double)fc / FREQ_CODE_MAX);
 	f->gain_db = (gc - 240) / 10.0;
-	f->q = Q_MIN * pow(Q_MAX / Q_MIN, (double)qc / Q_CODE_MAX);
+	f->q = GEQ_Q_MIN * pow(GEQ_Q_MAX / GEQ_Q_MIN, (double)qc / Q_CODE_MAX);
 	return 1;
 }
 

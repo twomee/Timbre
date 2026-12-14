@@ -8,6 +8,7 @@ Affects every app because it filters audio inside the system audio server
 * 10 bands: 32 Hz … 16 kHz, ±12 dB, 1 dB steps
 * Auto preamp (prevents clipping when boosting), manual preamp
 * 13 presets
+* Per-device EQ that follows the playing output (AirPods, wired, USB, speaker); the speaker starts with the EQ off
 * Advanced: stage selection, per-daemon switches, verbose diagnostics
 
 Design and rationale: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),

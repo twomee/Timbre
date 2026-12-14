@@ -1,5 +1,7 @@
 #include "geq_publish.h"
 
+#include "geq_chain.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -86,6 +88,156 @@ double geq_peak_gain_db(const geq_filter_set *set)
 		if (r > peak) peak = r;
 	}
 	return isfinite(peak) ? peak : 0.0;
+}
+
+#define LIMIT_PREAMP_FLOOR_DB (-25.5)
+#define LIMIT_BISECT_STEPS    20
+#define LIMIT_MARGIN_DB       0.5
+
+static const double limit_rates[] = {8000.0,  11025.0, 16000.0, 22050.0, 24000.0,  32000.0,
+                                     44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+#define LIMIT_RATE_COUNT   ((int)(sizeof(limit_rates) / sizeof(limit_rates[0])))
+#define LIMIT_GRID_POINTS  512
+#define LIMIT_REFINE_STEPS 30
+#define LIMIT_F_MIN        10.0
+#define LIMIT_NYQUIST_FRAC 0.499
+
+static int is_boostable(const geq_filter *f)
+{
+	return (f->type == GEQ_FILTER_PEAK || f->type == GEQ_FILTER_LOW_SHELF ||
+	        f->type == GEQ_FILTER_HIGH_SHELF) &&
+	       f->gain_db > 0.0;
+}
+
+/* f is clamped into the band, never rejected. */
+static void limit_probe(const geq_chain *ch, double f, double *peak)
+{
+	const double top = ch->sample_rate * LIMIT_NYQUIST_FRAC;
+	if (f < LIMIT_F_MIN) f = LIMIT_F_MIN;
+	if (f > top) f = top;
+	const double r = geq_chain_response_db(ch, f);
+	if (r > *peak) *peak = r;
+}
+
+static double limit_grid_freq(double top, int i)
+{
+	if (i == 0) return LIMIT_F_MIN;
+	if (i == LIMIT_GRID_POINTS - 1) return top;
+	return LIMIT_F_MIN * pow(top / LIMIT_F_MIN, (double)i / (LIMIT_GRID_POINTS - 1));
+}
+
+/* Golden-section search for the maximum of the response on [f_lo, f_hi],
+ * searching in log f; the bracket is the two neighbours of a sampled local
+ * maximum, where the response is unimodal for any realistic chain. */
+static void limit_refine(const geq_chain *ch, double f_lo, double f_hi, double *peak)
+{
+	static const double inv_phi = 0.6180339887498949;
+	double a = log(f_lo), b = log(f_hi);
+	double x1 = b - inv_phi * (b - a), x2 = a + inv_phi * (b - a);
+	double y1 = geq_chain_response_db(ch, exp(x1)), y2 = geq_chain_response_db(ch, exp(x2));
+	for (int i = 0; i < LIMIT_REFINE_STEPS; i++) {
+		if (y1 < y2) {
+			a = x1;
+			x1 = x2;
+			y1 = y2;
+			x2 = a + inv_phi * (b - a);
+			y2 = geq_chain_response_db(ch, exp(x2));
+		} else {
+			b = x2;
+			x2 = x1;
+			y2 = y1;
+			x1 = b - inv_phi * (b - a);
+			y1 = geq_chain_response_db(ch, exp(x1));
+		}
+		if (y1 > *peak) *peak = y1;
+		if (y2 > *peak) *peak = y2;
+	}
+}
+
+/* Filters-only peak as the daemon's chain would render it, at every standard
+ * device rate (the chain's own Nyquist guard and minimum-gain drops differ per
+ * rate). Per rate: a log grid 10 Hz..0.499 fs with both endpoints exact; every
+ * sampled local maximum is then refined by golden-section search between its
+ * neighbours, and each filter's f0 and f0*(1 +- 0.5/Q) are probed, so a narrow
+ * peak between grid points is found. A numerical bound checked by dense scans
+ * in the tests, not an analytic guarantee. Stack only. */
+static double limiter_peak_db(const geq_filter_set *set)
+{
+	geq_filter_set flat = *set;
+	flat.preamp_db = 0.0;
+	const int n = clamped_count(&flat);
+	flat.count = n;
+
+	double peak = -INFINITY;
+	double resp[LIMIT_GRID_POINTS];
+	geq_chain ch;
+	geq_chain_reset(&ch);
+	for (int r = 0; r < LIMIT_RATE_COUNT; r++) {
+		geq_chain_configure(&ch, &flat, limit_rates[r]);
+		const double top = limit_rates[r] * LIMIT_NYQUIST_FRAC;
+		for (int i = 0; i < LIMIT_GRID_POINTS; i++) {
+			resp[i] = geq_chain_response_db(&ch, limit_grid_freq(top, i));
+			if (resp[i] > peak) peak = resp[i];
+		}
+		for (int i = 1; i < LIMIT_GRID_POINTS - 1; i++)
+			if (resp[i] >= resp[i - 1] && resp[i] >= resp[i + 1])
+				limit_refine(&ch, limit_grid_freq(top, i - 1),
+				             limit_grid_freq(top, i + 1), &peak);
+		for (int i = 0; i < n; i++) {
+			const double f0 = clampd(flat.filters[i].freq_hz, 20.0, 20000.0);
+			const double q = clampd(flat.filters[i].q, 0.1, 10.0);
+			limit_probe(&ch, f0, &peak);
+			limit_probe(&ch, f0 * (1.0 - 0.5 / q), &peak);
+			limit_probe(&ch, f0 * (1.0 + 0.5 / q), &peak);
+		}
+	}
+	return isfinite(peak) ? peak : 0.0;
+}
+
+/* Limiter peak with every boostable gain of `orig` multiplied by `k`. */
+static double peak_scaled(const geq_filter_set *orig, double k, geq_filter_set *work)
+{
+	*work = *orig;
+	for (int i = 0; i < clamped_count(work); i++)
+		if (is_boostable(&work->filters[i])) work->filters[i].gain_db *= k;
+	return limiter_peak_db(work);
+}
+
+int geq_config_limit_gain(geq_config *c, double max_peak_db)
+{
+	if (!c) return 0;
+	if (!isfinite(c->eq.preamp_db)) { /* cannot be reasoned about: do not apply */
+		c->enabled = 0;
+		return 1;
+	}
+	const double ceiling = max_peak_db - LIMIT_MARGIN_DB;
+	const double peak = limiter_peak_db(&c->eq);
+	if (c->eq.preamp_db + peak <= ceiling) return 0;
+
+	const double needed = ceiling - peak;
+	if (needed >= LIMIT_PREAMP_FLOOR_DB) {
+		c->eq.preamp_db = needed;
+		return 1;
+	}
+
+	c->eq.preamp_db = LIMIT_PREAMP_FLOOR_DB;
+	const double budget = ceiling - LIMIT_PREAMP_FLOOR_DB;
+	geq_filter_set work;
+	if (peak_scaled(&c->eq, 0.0, &work) > budget) {
+		c->enabled = 0; /* even with no boosts the filters exceed the cap */
+		return 1;
+	}
+	double lo = 0.0, hi = 1.0; /* lo always satisfies the cap */
+	for (int i = 0; i < LIMIT_BISECT_STEPS; i++) {
+		const double mid = 0.5 * (lo + hi);
+		if (peak_scaled(&c->eq, mid, &work) <= budget)
+			lo = mid;
+		else
+			hi = mid;
+	}
+	for (int i = 0; i < clamped_count(&c->eq); i++)
+		if (is_boostable(&c->eq.filters[i])) c->eq.filters[i].gain_db *= lo;
+	return 1;
 }
 
 double geq_compute_preamp_db(const geq_filter_set *merged, int auto_preamp, double manual_db,

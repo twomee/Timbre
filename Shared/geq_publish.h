@@ -30,6 +30,28 @@ geq_merge_status geq_merge_layers(const geq_filter_set *correction, const geq_fi
  * the wire ranges and unknown filter types are skipped, so it never yields NaN. */
 double geq_peak_gain_db(const geq_filter_set *set);
 
+/* The daemons never let the merged peak plus preamp exceed this, whatever a
+ * publisher (or a forged message on the open channel) sent. */
+#define GEQ_MAX_PEAK_GAIN_DB 12.0
+/* Enforces limiter_peak + c->eq.preamp_db + 0.5 dB <= max_peak_db, where
+ * limiter_peak is the worst filters-only response of the chain the daemon
+ * would build (geq_chain_configure: same Nyquist guard and minimum-gain drops)
+ * at every standard rate 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 88.2, 96,
+ * 176.4 and 192 kHz, sampled on a log grid 10 Hz..0.499*fs (endpoints exact),
+ * with every sampled local maximum refined by golden-section search and each
+ * filter's f0 and f0*(1 +- 0.5/Q) probed (clamped into that band). This is a
+ * numerical bound, verified by dense scans in the tests, not an analytic
+ * guarantee; the 0.5 dB margin absorbs residual sampling error. Never raises
+ * anything:
+ *  1. lowers preamp_db (down to the wire floor -25.5);
+ *  2. if that is not enough, sets the preamp to -25.5 and scales every
+ *     positive peak/shelf gain by one common factor (bisection, <= 20 steps);
+ *  3. if still over (e.g. resonant pass filters), or the preamp is not finite,
+ *     sets c->enabled = 0.
+ * Returns 1 if anything changed. Not realtime (thousands of biquad magnitude
+ * evaluations per probe): call on the settings queue, never on a render thread. */
+int geq_config_limit_gain(geq_config *c, double max_peak_db);
+
 /* auto: -max(0, peak(merged)). This already covers the correction's own boosts,
  * so the correction's preamp is NOT added again.
  * manual: correction_preamp_db + clamp(manual_db, -24, +6).

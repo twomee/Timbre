@@ -64,6 +64,17 @@ stays torn. Concurrent publishers are serialised by an
   bounded retry. The daemon then hands the result to render threads through a
   second, in-memory seqlock (`geq_config_slot`) so the render thread never
   blocks.
+* The channel is open: any process that can post to notifyd can publish. The
+  daemon therefore caps what it applies (`geq_config_limit_gain`): the
+  chain-exact peak (sampled at every standard rate from 8 to 192 kHz over
+  10 Hz to 0.499 fs, each local maximum refined numerically, plus samples at
+  each filter's centre and half-bandwidth edges) plus preamp plus a 0.5 dB
+  margin is held to +12 dB. This is a numerical bound verified by dense-scan
+  tests (including clustered high-Q configs), not an analytic guarantee.
+  It lowers the preamp first, then scales
+  positive peak/shelf gains if the preamp floor (-25.5 dB) is not enough, and
+  disables the config if even that cannot satisfy the cap. A forged message
+  can at worst produce roughly a +12 dB boost, never a full-scale one.
 * notifyd state is lost on reboot: SpringBoard republishes at launch.
 * 16-bit generations wrap; readers only test "different from the applied one".
 * The v1 names (`com.globaleq.*`) are retired. The tweak and the daemons ship

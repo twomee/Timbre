@@ -37,12 +37,20 @@ tweak loads into **both** and each one is independently switchable.
 | `Shared/geq_xfade.*` | daemons | two chains and a 20 ms linear crossfade between them |
 | `Shared/geq_wire.*` | everywhere | wire format v2: pack/unpack, seqlock read and write |
 | `Shared/geq_config_slot.*` | daemons | lock-free hand-off of the current config to the render threads |
-| `Shared/geq_publish.*` | publishers | layer merge, preamp rule, cross-process publish lock |
+| `Shared/geq_publish.*` | publishers, daemons | layer merge, preamp rule, cross-process publish lock, the daemon gain cap (`geq_config_limit_gain`) |
+| `Shared/geq_device.*` | publishers | output port strings -> device id and kind; which routes are call routes |
+| `Shared/geq_profile.*` | publishers | global settings + one device's correction and sound layers -> `geq_config` |
 | `Shared/geq_status.*` | daemons, app | the status word of "Check my setup" |
+| `Shared/geq_cpu.*` | daemons, app | the CPU meter's word and share math |
+| `Shared/TMBDiagnostics.*` | app | wording of the "Check my setup" alert (host-tested) |
 | `Shared/geq_settings.*` | everywhere | preference domain, target policy enum, presets |
 | `Shared/geq_policy.*` | daemons | which `AudioUnitRender` calls to touch (pure logic) |
 | `Shared/geq_stream.*` | daemons | lock-free per-(unit, bus) registry + the render step |
-| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | prefs -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Shared/TMBStore.*` | Settings pane, SpringBoard | typed access to `com.timbreeq.prefs` (`profile.*`, `seen.*`, presets); schema in [STORE.md](STORE.md) |
+| `Shared/TMBPublisher.*` | Settings pane, SpringBoard | current output's profile -> merged config -> notifyd (Objective-C; the only publisher) |
+| `Shared/TMBOutput.*` | Settings pane, SpringBoard | an output port's strings -> stable device id (host-tested) |
+| `Shared/TMBOutputs.*` | Settings pane, SpringBoard | the current route, via AVAudioSession looked up at runtime (never linked) |
+| `Tweak/TMBRouteWatcher.*` | SpringBoard | route change / media-services reset -> record the device in `seen.*` -> republish |
 | `Tweak/Tweak.x` | daemons, SpringBoard | the only CoreAudio/Logos code: hooks, settings queue, status reply |
 | `Prefs/` | Settings app | UI only |
 
@@ -52,8 +60,10 @@ so it is unit tested on Linux in CI (`make test`).
 ## Data flow for a settings change
 
 1. User changes a setting -> the Settings pane writes `com.timbreeq.prefs` via cfprefsd.
-2. `TMBPublisher` takes the publish lock, builds a `geq_config` (merged
-   filters, preamp, flags), writes the header with `generation + 1` marked
+2. `TMBPublisher` reads the current output (`TMBOutputs`; none = the
+   speaker), resolves that device's profile from `TMBStore` with
+   `geq_profile_resolve` into a `geq_config` (merged filters, preamp, flags),
+   takes the publish lock, writes the header with `generation + 1` marked
    WRITING, the filter words `f00..f(n-1)`, then the header again with the
    mark cleared, then posts `com.timbreeq.v2.changed`.
 3. Each daemon's dispatch handler (a serial settings queue) runs
@@ -63,8 +73,66 @@ so it is unit tested on Linux in CI (`make test`).
 
 Why notifyd instead of reading the plist: the daemons are sandboxed and cannot
 reliably read `/var/mobile/Library/Preferences`. notifyd is reachable from every
-sandbox. notifyd state is lost on reboot, so SpringBoard republishes once at
-launch (`publishFromPreferences`).
+sandbox. notifyd state is lost on reboot, so `TMBRouteWatcher` publishes once
+unconditionally when SpringBoard starts, and again on every route change or
+audio-server restart (see the next section).
+
+## Per-device profiles (plan 2)
+
+The EQ follows the output that is playing. Data flow:
+
+1. The audio route changes (AirPods connect, headphones unplug) or the audio
+   server restarts. `TMBRouteWatcher` in SpringBoard, on a private serial
+   queue (never main, no timers), reads the current output.
+2. It records the device in the store as `seen.<deviceId>` (kind, display
+   name, last seen) and logs "new device" the first time it sees one.
+3. `TMBPublisher` resolves the **current** output's profile
+   (`profile.<deviceId>`: enabled flag, correction layer, sound preset) with
+   `geq_profile_resolve` and publishes it on the wire as in the section above.
+4. Each daemon applies `geq_config_limit_gain` to what it read (below), then
+   crossfades to it and renders.
+
+Who writes which prefs key: the Settings pane (and the app) write `profile.*`,
+`presets.user` and the globals; SpringBoard writes `seen.*` only. One writer
+per key means a route change can never overwrite an edit in progress
+([STORE.md](STORE.md)). That rule is per key, not per process: the pane and
+(plan 3) the app both write `profile.*` and `presets.user`, and
+`saveCustomBands` does a read-modify-write of the whole `presets.user` array,
+so two concurrent writers can lose an update. Plan 3 must resolve this (a
+single writer, or one key per preset). SpringBoard still writes only `seen.*`. The pane edits the profile of whatever is playing
+and shows "Now playing through: ..."; with no route it falls back to the
+speaker. The speaker profile starts with the EQ off; every other new device
+starts on.
+
+Call routes (BluetoothHFP, Receiver) never switch the playback EQ: the
+watcher ignores them and the publisher skips publishing for them
+(`geq_device_is_call_route`), so music after a call still has the headset's
+profile and the call audio is not glitched by a config swap.
+
+`AVAudioSession` is looked up at runtime (`NSClassFromString`) and never
+linked, so `audiomxd` and `mediaserverd`, which also load the tweak, do not
+pull in AVFAudio. Only SpringBoard and the pane ask for the route
+(`TMBOutputs`).
+
+Device names and UIDs identify a person's headphones, so they are logged with
+`%{private}`: Console shows `<private>` unless the device is set up to reveal
+them.
+
+### The daemon gain cap
+
+The daemons do not trust the wire (the channel is open, see the threat
+model): after reading a config each applies `geq_config_limit_gain`, which
+keeps the filters' worst response plus the preamp at or below
++12 dB (`GEQ_MAX_PEAK_GAIN_DB`) with a 0.5 dB margin, as measured on its sample
+grid. The response is checked
+at every standard sample rate (8 kHz to 192 kHz) on a log grid, and each local
+maximum is refined by golden-section search, so a narrow peak between grid
+points is not missed. If lowering the preamp is not enough, it scales all
+boosts by one common factor; if that still fails (resonant pass filters) or
+the preamp is not finite, it disables the config. It never raises anything.
+This is a numerical bound verified by dense scans in the tests, not an
+analytic guarantee; the margin absorbs the residual sampling error. It runs on
+the settings queue, never on a render thread.
 
 ## Wire format v2 and the seqlock read
 
@@ -109,8 +177,8 @@ generation counter:
 
 ## The publish lock
 
-Two processes publish: the Settings pane (user edits, route changes) and
-SpringBoard (boot republish, output switching). Without coordination their
+Two processes publish: the Settings pane (user edits) and
+SpringBoard (boot publish, route changes). Without coordination their
 25-word writes can interleave and a reader can see a header from one config
 with filters from another, with the generation unchanged between two reads.
 The seqlock only protects against a writer that is mid-write when the reader
@@ -131,7 +199,10 @@ publishing.
 
 A write that fails part-way (a `notify_set_state` error) leaves the header
 WRITING: daemons read it as torn and keep their current config until the next
-successful publish rewrites all 25 words.
+successful publish rewrites all 25 words. A failed write posts no
+`com.timbreeq.v2.changed`, so running daemons are not even woken. A daemon that
+restarts while the header shows WRITING stays transparent (passes audio
+through untouched) until the next successful publish.
 
 ## The config slot (daemon hand-off)
 
@@ -206,16 +277,43 @@ render thread only does relaxed atomic stores (last-render time and a nesting
 flag); counting streams happens on the settings queue. One word, so the read
 is atomic.
 
+## The CPU meter
+
+The same request also yields CPU numbers, so the cost of Timbre can be measured
+on the phone (`ps` cannot read other processes and `top` is not installed).
+Each daemon counts the wall time spent in Timbre's own code only: the
+`AudioUnitRender` hook from entry to just before `%orig` plus from just after
+`%orig` to return (so the audio server's own work, including nested renders,
+is excluded; the early return with no config is not timed), and `pull_settings`
+on the settings queue. That is a `ticks` counter in mach ticks and a
+`renders` count (one `gTimbreMeter` struct on its own cache line). On a request the daemon adds `getrusage(RUSAGE_SELF)`
+(user + system) and sets a second word, `geq_cpu_pack` (process ms in the high
+32 bits, Timbre ms in the low 32), on `com.timbreeq.v2.cpu.<process name>`,
+posted before the status name. It is event-driven: nothing runs unless asked,
+and the render thread pays about three timestamp reads (the hook's own entry
+read is reused) and two relaxed atomic adds per render. The meter adds no locks,
+syscalls or logging there. The pane's "Check my setup" button reads both words; two
+checks give the share of one core in between (`geq_cpu_share_percent`; a
+counter that went backwards means the daemon restarted). Before each request
+the pane zeroes both reply words, then waits for both status posts (300 ms
+timeout), so a daemon that does not answer shows as "not responding" rather
+than with its previous answer. Timbre's figure is wall time, an upper bound on
+its CPU cost.
+
 ## Registry memory
 
 Every stream owns a `geq_xfade` (two chains with 24 sections and 8 channels of
 history each, about 9 KB). The registry has 64 slots, so about 600 KB of static
 zero-fill memory per daemon, reserved in the image (no malloc on any path, no
 allocation when a stream appears). The daemon does not clear it at load
-(static storage is already zero, which is a valid empty registry), so pages
-become resident only as streams are claimed: a daemon with a handful of live
-streams touches tens of KB, not 600. The fixed size is what makes the slot
-claim a plain CAS.
+(static storage is already zero, which is a valid empty registry). Pages are
+not resident until first touched, but the acquire scan reads `slot_state` in
+all 64 slots, and those words are spread across the array, so once audio has
+played most pages become resident: budget up to ~575 KB per daemon, not tens
+of KB. If memory matters, keep the slot metadata in a separate dense array
+(state words together, `geq_xfade` bodies apart) so the scan touches one page
+and bodies are touched only when claimed. The fixed size is what makes the
+slot claim a plain CAS.
 When all 64 slots are in use, extra streams pass through and slots untouched
 for 10 s are recycled.
 
@@ -305,8 +403,10 @@ ear (Mixer louder ⇒ chained).
 | notifyd unreachable | logged once, daemon keeps its current config (transparent if it never had one) |
 | Header changes during a read (3 attempts) | `TORN`: daemon keeps its current config, the next `changed` retries |
 | Config slot load keeps tearing | stream keeps its current filters this block, retries next block |
-| Publish lock not taken in ~200 ms | publisher logs and publishes anyway |
-| A publish fails part-way | names may hold a mixed set until the next publish (ADR 0002; "writing" bit planned) |
+| Publish lock not taken in ~2 s | the publish fails (logged); the previous config stays in effect |
+| A publish fails part-way | header stays WRITING: daemons read it as torn and keep the previous config until the next publish (ADR 0002) |
+| Config exceeds +12 dB peak (forged or odd profile) | the daemon cap lowers the preamp, then scales boosts, then disables |
+| Call route (HFP / Receiver) | publisher skips; the playback EQ is unchanged |
 | Unknown sample format | stream passes through untouched |
 | > 64 concurrent streams | extra streams pass through; stale slots recycled after 10 s |
 | > 8 channels | channels 9+ pass through |
@@ -314,10 +414,6 @@ ear (Mixer louder ⇒ chained).
 
 ## Scaling / future work
 
-* A "writing" header bit, so readers can reject a set left behind by a failed
-  partial write (planned, not implemented).
-* Per-route EQ (speaker vs. AirPods): choose the config per output route in
-  SpringBoard and publish on route change.
 * Authenticated channel (see the threat model) if the open notifyd channel ever
   matters.
 

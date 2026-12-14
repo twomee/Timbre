@@ -7,6 +7,11 @@
 #include "geq_publish.h"
 #include "geq_settings.h"
 
+#ifndef TMB_TESTING
+/* AVAudioSession, looked up at runtime. Not built into the host tests. */
+#import "TMBOutputs.h"
+#endif
+
 NSString *const TMBKeyEnabled = @"enabled";
 NSString *const TMBKeyAutoPreamp = @"autoPreamp";
 NSString *const TMBKeyPreamp = @"preamp";
@@ -14,16 +19,6 @@ NSString *const TMBKeyTarget = @"target";
 NSString *const TMBKeyAudiomxd = @"audiomxd";
 NSString *const TMBKeyMediaserverd = @"mediaserverd";
 NSString *const TMBKeyVerbose = @"verbose";
-
-/* The pane's band sliders span this range; values outside it (a hand-edited
- * plist) are clamped, as the v1 settings word did. */
-#define TMB_BAND_MIN_DB (-12)
-#define TMB_BAND_MAX_DB 12
-
-NSString *TMBKeyForBand(int band)
-{
-	return [NSString stringWithFormat:@"band%d", band];
-}
 
 static os_log_t TMBLog(void)
 {
@@ -33,23 +28,6 @@ static os_log_t TMBLog(void)
 		log = os_log_create("com.timbreeq", "publisher");
 	});
 	return log;
-}
-
-static NSUserDefaults *TMBDefaults(void)
-{
-	return [[NSUserDefaults alloc] initWithSuiteName:@GEQ_PREFS_DOMAIN];
-}
-
-static BOOL TMBBool(NSUserDefaults *d, NSString *key, BOOL fallback)
-{
-	return [d objectForKey:key] ? [d boolForKey:key] : fallback;
-}
-
-static int TMBClampBand(long db)
-{
-	if (db < TMB_BAND_MIN_DB) return TMB_BAND_MIN_DB;
-	if (db > TMB_BAND_MAX_DB) return TMB_BAND_MAX_DB;
-	return (int)db;
 }
 
 #pragma mark - notifyd io
@@ -170,53 +148,136 @@ static BOOL TMBPublishOnQueue(const geq_config *config)
 	return ok;
 }
 
-/* Builds the config from the prefs domain. NO + os_log on failure. Any thread. */
-static BOOL TMBConfigFromPreferences(geq_config *config)
+#pragma mark - test hooks
+
+#ifdef TMB_TESTING
+typedef TMBOutput *_Nullable (^TMBOutputProvider)(void);
+typedef BOOL (^TMBPublishHook)(const geq_config *config);
+
+/* Set by tests on the main thread, read on TMBQueue(): guarded by TMBHookLock(). */
+static NSLock *TMBHookLock(void)
 {
-	NSUserDefaults *d = TMBDefaults();
-	if (!d) {
-		os_log_error(TMBLog(), "cannot open defaults suite %{public}s", GEQ_PREFS_DOMAIN);
-		return NO;
-	}
+	static NSLock *lock;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		lock = [NSLock new];
+	});
+	return lock;
+}
 
-	geq_config_default(config);
+static TMBOutputProvider gOutputProvider;
+static TMBPublishHook gPublishHook;
+static TMBStore *gStoreOverride;
+#endif
 
-	int gains[GEQ_NUM_BANDS];
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		gains[b] = TMBClampBand(lround([d doubleForKey:TMBKeyForBand(b)]));
+/* The output playing now. nil = none (published as the speaker). */
+static TMBOutput *_Nullable TMBCurrentOutput(void)
+{
+#ifdef TMB_TESTING
+	[TMBHookLock() lock];
+	TMBOutputProvider provider = gOutputProvider;
+	[TMBHookLock() unlock];
+	return provider ? provider() : nil;
+#else
+	return [TMBOutputs currentOutput];
+#endif
+}
 
-	geq_filter_set sound;
-	geq_filters_from_bands(gains, &sound);
+static TMBStore *TMBCurrentStore(void)
+{
+#ifdef TMB_TESTING
+	[TMBHookLock() lock];
+	TMBStore *store = gStoreOverride;
+	[TMBHookLock() unlock];
+	if (store) return store;
+#endif
+	return [TMBStore shared];
+}
 
-	/* No correction layer yet (plan 2 adds device profiles). Ten bands always
-	 * fit the 24-filter budget, so OVER_BUDGET cannot happen here. */
-	geq_filter_set merged;
-	if (geq_merge_layers(NULL, &sound, &merged) != GEQ_MERGE_OK) {
-		os_log_error(TMBLog(), "merging %d bands exceeded the filter budget", sound.count);
-		return NO;
-	}
-
-	const BOOL autoPreamp = TMBBool(d, TMBKeyAutoPreamp, YES);
-	/* Whole dB, as the pane rounds slider values. */
-	const double manualDb = (double)lround([d doubleForKey:TMBKeyPreamp]);
-	merged.preamp_db = geq_compute_preamp_db(&merged, autoPreamp, manualDb, 0.0);
-	config->eq = merged;
-
-	config->enabled = TMBBool(d, TMBKeyEnabled, config->enabled);
-	if ([d objectForKey:TMBKeyTarget]) {
-		const NSInteger t = [d integerForKey:TMBKeyTarget];
-		if (t >= GEQ_TARGET_AUTO && t <= GEQ_TARGET_ALL) config->target = (geq_target)t;
-	}
-	config->process_audiomxd = TMBBool(d, TMBKeyAudiomxd, config->process_audiomxd);
-	config->process_mediaserverd = TMBBool(d, TMBKeyMediaserverd, config->process_mediaserverd);
-	config->verbose = TMBBool(d, TMBKeyVerbose, NO);
-	return YES;
+/* TMBQueue() only. The notifyd publish, or the test hook that replaces it. */
+static BOOL TMBPublishResolvedOnQueue(const geq_config *config)
+{
+#ifdef TMB_TESTING
+	[TMBHookLock() lock];
+	TMBPublishHook hook = gPublishHook;
+	[TMBHookLock() unlock];
+	if (hook) return hook(config);
+#endif
+	return TMBPublishOnQueue(config);
 }
 
 /* An asynchronous publish is queued on TMBQueue() and has not started yet. */
 static atomic_bool gAsyncQueued;
 
+/* An unknown sound preset id is logged once per process: it is re-read on
+ * every publish and would otherwise flood the log. */
+static atomic_bool gUnknownPresetLogged;
+
 @implementation TMBPublisher
+
+/* The one place the current output is turned into a config, for both the
+ * sync (SpringBoard boot) and async (pane) paths. NO when the current output
+ * is a call route (BluetoothHFP, Receiver): nothing is published, so a call
+ * never switches the playback EQ; the daemons keep the previous config and
+ * the route watcher republishes when the call ends. Any thread. */
++ (BOOL)resolveCurrentOutputConfig:(geq_config *)config
+{
+	TMBOutput *output = TMBCurrentOutput();
+	if (output.isCallRoute) {
+		os_log_debug(TMBLog(), "current output is a call route (kind %d); not publishing",
+		             (int)output.kind);
+		return NO;
+	}
+	[self resolveConfig:config forOutput:output store:TMBCurrentStore()];
+	return YES;
+}
+
++ (geq_profile_status)resolveConfig:(geq_config *)out
+                          forOutput:(nullable TMBOutput *)output
+                              store:(TMBStore *)store
+{
+	if (!out) {
+		os_log_error(TMBLog(), "resolveConfig: called with NULL");
+		return GEQ_PROFILE_OK;
+	}
+	if (!store) {
+		os_log_error(TMBLog(), "resolveConfig: called without a store; sending disabled");
+		return geq_profile_resolve(NULL, out);
+	}
+
+	/* No route at all: the speaker, identified the same way a real
+	 * speaker route is. */
+	TMBOutput *device = output ?: [TMBOutput outputWithPortType:@"Speaker" uid:@"" name:@""];
+	TMBProfile *profile = [store profileForDeviceId:device.deviceId kind:device.kind];
+
+	geq_profile_input in = [store globalInput];
+	in.profile_enabled = profile.enabled ? 1 : 0;
+
+	geq_filter_set correction;
+	if (profile.hasCorrection) {
+		correction = profile.correction;
+		in.correction = &correction;
+	}
+
+	geq_filter_set sound;
+	if ([store soundFilters:&sound forPresetId:profile.soundPresetId]) {
+		in.sound = &sound;
+	} else if (!atomic_exchange(&gUnknownPresetLogged, true)) {
+		/* Ids are private: they embed Bluetooth UIDs and device names. */
+		os_log_error(TMBLog(),
+		             "profile %{private}@ (kind %d): unknown sound preset %{private}@; "
+		             "no sound layer",
+		             device.deviceId, (int)device.kind, profile.soundPresetId ?: @"(none)");
+	}
+
+	const geq_profile_status status = geq_profile_resolve(&in, out);
+	if (status == GEQ_PROFILE_SOUND_DROPPED)
+		os_log_error(TMBLog(),
+		             "profile %{private}@ (kind %d): correction + sound exceed %d filters; "
+		             "sending the correction alone",
+		             device.deviceId, (int)device.kind, GEQ_MAX_FILTERS);
+	return status;
+}
 
 + (BOOL)publishConfig:(const geq_config *)config
 {
@@ -227,31 +288,35 @@ static atomic_bool gAsyncQueued;
 
 	__block BOOL ok = NO;
 	dispatch_sync(TMBQueue(), ^{
-		ok = TMBPublishOnQueue(config);
+		ok = TMBPublishResolvedOnQueue(config);
 	});
 	return ok;
 }
 
-+ (BOOL)publishFromPreferences
++ (BOOL)publishForOutput:(nullable TMBOutput *)output
 {
 	geq_config config;
-	if (!TMBConfigFromPreferences(&config)) return NO;
+	[self resolveConfig:&config forOutput:output store:TMBCurrentStore()];
 	return [self publishConfig:&config];
 }
 
-+ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion
++ (void)publishForCurrentOutputAsync:(nullable void (^)(BOOL ok))completion
 {
-	/* Coalesce: while one publish is queued, later calls ride on it. It reads
-	 * the prefs only when it runs, so it carries every change made before. */
+	/* Coalesce: while one publish is queued, later calls ride on it. It
+	 * reads the route and the store only when it runs, so it carries every
+	 * change made before. */
 	if (atomic_exchange(&gAsyncQueued, true)) return;
 
 	dispatch_async(TMBQueue(), ^{
-		/* Clear BEFORE reading the prefs: a change saved after this point
-		 * queues a new publish instead of being missed. */
+		/* Clear BEFORE reading the route and the store: a change after
+		 * this point queues a new publish instead of being missed. */
 		atomic_store(&gAsyncQueued, false);
 
 		geq_config config;
-		const BOOL ok = TMBConfigFromPreferences(&config) && TMBPublishOnQueue(&config);
+		/* A skipped call route is a success: nothing needed publishing. */
+		const BOOL ok = [self resolveCurrentOutputConfig:&config]
+		                        ? TMBPublishResolvedOnQueue(&config)
+		                        : YES;
 		if (completion)
 			dispatch_async(dispatch_get_main_queue(), ^{
 				completion(ok);
@@ -259,15 +324,45 @@ static atomic_bool gAsyncQueued;
 	});
 }
 
-+ (void)writeBandGains:(const int *)gains
++ (BOOL)publishFromPreferences
 {
-	NSUserDefaults *d = TMBDefaults();
-	if (!d) {
-		os_log_error(TMBLog(), "cannot open defaults suite %{public}s", GEQ_PREFS_DOMAIN);
-		return;
-	}
-	for (int b = 0; b < GEQ_NUM_BANDS; b++)
-		[d setDouble:(double)gains[b] forKey:TMBKeyForBand(b)];
+	geq_config config;
+	if (![self resolveCurrentOutputConfig:&config]) return YES; /* call route: skipped */
+	return [self publishConfig:&config];
 }
+
++ (void)publishFromPreferencesAsync:(nullable void (^)(BOOL ok))completion
+{
+	[self publishForCurrentOutputAsync:completion];
+}
+
+#ifdef TMB_TESTING
++ (void)setOutputProviderForTesting:(TMBOutput *_Nullable (^_Nullable)(void))provider
+{
+	[TMBHookLock() lock];
+	gOutputProvider = [provider copy];
+	[TMBHookLock() unlock];
+}
+
++ (void)setPublishHookForTesting:(BOOL (^_Nullable)(const geq_config *config))hook
+{
+	[TMBHookLock() lock];
+	gPublishHook = [hook copy];
+	[TMBHookLock() unlock];
+}
+
++ (void)setStoreForTesting:(nullable TMBStore *)store
+{
+	[TMBHookLock() lock];
+	gStoreOverride = store;
+	[TMBHookLock() unlock];
+}
+
++ (void)waitForPendingPublishesForTesting
+{
+	dispatch_sync(TMBQueue(), ^{
+	              });
+}
+#endif
 
 @end

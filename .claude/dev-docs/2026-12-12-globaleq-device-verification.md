@@ -72,3 +72,22 @@ record the result next to it.
 - [ ] 12. (Optional) Play a file containing a NaN sample: audio continues after at most one muted block; the EQ fades back in.
 
 Results 2026-12-12 (owner, iPhone 15 Pro, iOS 17.1.1, build 1.0.0~engine1 from PR #2 CI): installed and working; no clicks dragging a band through 0 dB; master off/on fades smoothly; EQ still applied after reboot without opening Settings. Items 4-6, 8, 9, 11, 12 not yet run.
+
+## Plan 2 (devices) - pending device verification
+
+Branch feat/timbre-devices. Install the CI artifact `Timbre-rootless`, respring,
+then check each item and record the result next to it.
+
+- [ ] 1. Speaker after install: no EQ until "EQ on this output" is on.
+- [ ] 2. AirPods connected: the pane shows them. Set Bass Boost, then disconnect: the speaker sound is unaffected.
+- [ ] 3. Reconnect the AirPods: Bass Boost comes back without opening Settings.
+- [ ] 4. Wired or USB: gets its own profile.
+- [ ] 5. A phone call on AirPods: the EQ doesn't switch or glitch, and music after the call still has the AirPods profile.
+- [ ] 6. Reboot with the AirPods connected: their profile is applied.
+- [ ] 7. Console: one publish per route change ("new device ..." once per device). No publishes while idle (battery).
+- [ ] 8. Plan-1 leftovers: checks 4 (nesting log), 6 (CPU), 8 (status), 9 (Spatial Audio), 11 (daemon toggle) of the Engine v2 list above.
+- [ ] 9. The very first install shows "Now playing through: iPhone Speaker" with "EQ on this output" off.
+- [ ] 10. Console with Verbose on shows no device names or UIDs in plain text (they appear as <private>).
+- [ ] 11. Bluetooth UID normalisation: with Verbose on and the private-data logging profile installed, connect AirPods, play music, then start a call / Siri. In Console, the "[routewatcher]" debug lines ("output port=... uid=... id=...") show the raw A2DP, HFP and LE UIDs (private) - confirm they all normalise to the same `bt.` id (the A2DP "-tacl" and HFP "-tsco" suffixes are dropped).
+- [ ] 12. During a call on the iPhone earpiece (Receiver) the pane edits the iPhone Speaker profile, and during any call route (AirPods HFP or earpiece) the "Now playing through" group's footer reads "Changes apply after the call."
+- [ ] 13. CPU meter: tap Settings > Timbre > Diagnostics > "Check my setup" twice, 10 min apart, once with the phone idle and once with music playing. Record the "Since last check" percentages for audiomxd and Timbre (idle: ______ / ______, music: ______ / ______). Timbre's figure is an upper bound (wall time).

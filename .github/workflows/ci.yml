@@ -15,7 +15,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -27,7 +27,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Unit tests
         run: make -C tests run
       - name: Unit tests under ASan/UBSan
@@ -44,7 +44,7 @@ jobs:
   swift:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Pinned: swift-format output changes between toolchains, so an unpinned
       # runner default could flip `--strict` lint. The same format output was verified on 26.6 (CI) and local Xcode 27.
       - name: Select Xcode 26.6
@@ -83,7 +83,7 @@ jobs:
       # the other flavour is still built as a check.
       AUTOEQ_SEARCH: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The action is pinned, but it clones Theos (and theos/sdks) at their
       # default branches at run time: that part of the release build is not
       # pinned (accepted for 1.0). The action has no commit input; to pin,

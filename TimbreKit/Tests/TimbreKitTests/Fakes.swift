@@ -271,6 +271,18 @@ final class FakeStore: SettingsStoring {
     func setAudiomxd(_ on: Bool) { global.audiomxd = on }
     func setMediaserverd(_ on: Bool) { global.mediaserverd = on }
     func setVerbose(_ on: Bool) { global.verbose = on }
+
+    /// Makes every offerCorrectionForNewDevices write a no-op.
+    var refusesOfferWrites = false
+    func setOfferCorrectionForNewDevices(_ on: Bool) {
+        guard !refusesOfferWrites else { return }
+        global.offerCorrectionForNewDevices = on
+    }
+}
+
+/// The permission card's "Not now", in memory.
+final class InMemoryCardMemory: NotificationCardMemory {
+    var cardDismissed = false
 }
 
 /// The only way to publish is the coalescing entry point, as in

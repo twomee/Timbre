@@ -23,9 +23,14 @@ run: | $(BUILD)
 		$(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
 	./$(BUILD)/tmbpublisher_tests
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbroutewatcher_tests TMBRouteWatcherTests.m \
-		../../Tweak/TMBRouteWatcher.m $(SHARED)/TMBPublisher.m $(SHARED)/TMBStore.m \
+		../../Tweak/TMBRouteWatcher.m ../../Tweak/TMBNewDeviceNotifier.m $(SHARED)/TMBPublisher.m $(SHARED)/TMBStore.m \
 		$(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
 	./$(BUILD)/tmbroutewatcher_tests
+	# The AUTOEQ_SEARCH=0 flavour: no offer, no live poster compiled in.
+	$(CC) $(CFLAGS) -DTIMBRE_NO_AUTOEQ_SEARCH -o $(BUILD)/tmbroutewatcher_noautoeq_tests \
+		TMBRouteWatcherTests.m ../../Tweak/TMBRouteWatcher.m ../../Tweak/TMBNewDeviceNotifier.m \
+		$(SHARED)/TMBPublisher.m $(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
+	./$(BUILD)/tmbroutewatcher_noautoeq_tests
 	$(CC) $(CFLAGS) -o $(BUILD)/tmbpanesupport_tests TMBPaneSupportTests.m $(SHARED)/TMBPaneSupport.m \
 		$(SHARED)/TMBStore.m $(SHARED)/TMBOutput.m $(C_SRC) -framework Foundation
 	./$(BUILD)/tmbpanesupport_tests

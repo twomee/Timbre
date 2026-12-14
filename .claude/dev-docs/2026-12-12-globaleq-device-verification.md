@@ -137,3 +137,21 @@ fail for a reason unrelated to the code under test.
 - [ ] 5c. Correction row, palette, Outputs: with no correction, tapping the empty CORRECTION row ("Add a correction") opens the Find tab. The app shows the blue-to-cyan colours. The Outputs tab has no "New devices start with" card.
 - [ ] 5d. One place per action: the SOUND row has no "›" and does nothing when tapped. A loaded correction's row opens its sheet (name, filter count, source and model), and both buttons work: "Replace from Find" closes the sheet and opens Find, "Remove correction" removes it. The "Editing: Correction | Sound" switch above the curve appears only when a correction is loaded, and switching it changes which points the curve shows; it disappears after the correction is removed.
 - [ ] 6. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.
+
+## Plan 4 Task 3: new-device prompt (feat/timbre-autoeq) - pending device verification
+
+Not testable on the Simulator: SpringBoard posts the notification, through
+the private `-[UNUserNotificationCenter initWithBundleIdentifier:]`. Respring
+after installing. Logs: Console, subsystem `com.timbreeq`, categories
+`routewatcher` ("new device ...") and `newdevice` (at most one "new-device
+notification not posted: ..." line per SpringBoard run). Use devices never
+connected to this phone since Timbre was installed: one seen before (even
+before permission was granted) is never offered again, by design.
+
+- [ ] N1. Open Timbre, Settings: the "Get notified when new headphones connect" card shows (no system alert by itself). Tap Allow and allow notifications.
+- [ ] N2. Plug in a USB-C adapter or DAC never connected before. A notification "Find a correction for <adapter name>?" appears. Tap it: Timbre opens on Find with the name in the search field. Repeat with never-paired Bluetooth headphones.
+- [ ] N3. Unplug and replug the same adapter, then respring and replug again: no notification either time (a device seen before). The speaker, wired headphones on the Lightning/3.5 mm adapter, AirPlay, CarPlay, a call (Bluetooth HFP or the earpiece) never notify.
+- [ ] N4. Turn "Offer a correction for new headphones" off, connect another never-seen USB or Bluetooth device: no notification. Turn it back on: that device still never notifies (it is now known).
+- [ ] N5. Deny notifications in iOS Settings > Notifications > Timbre, connect a never-seen device: nothing appears, SpringBoard keeps running, and Console shows one `newdevice` line ("not authorized"), not one per device.
+- [ ] N6. EQ tab with a device that has no correction: there is no banner. Tapping the CORRECTION row ("Add a correction") opens Find searching for: the active named headphones (USB adapter with "Listening on: <name>"); else the Bluetooth headphones' name; else nothing (USB adapter on Default, wired, speaker). Also with AutoEq search off: turning search on then shows the query. A search with no match keeps the field editable and says "Try the headphones' model name."
+- [ ] N7. Record whether `initWithBundleIdentifier:` worked on this iOS (N2 worked, or the `newdevice` log says "unavailable" or "raised"): ______.

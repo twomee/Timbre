@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs these same jobs before it publishes a tag.
+  workflow_call:
 
 permissions:
   contents: read
@@ -32,6 +34,10 @@ jobs:
         run: make -C tests sanitize
       - name: Coverage gate (Shared/ >= 80%)
         run: make -C tests coverage MIN_COVERAGE=80
+      # The release workflow's repo-index builder (stdlib only, so the
+      # runner's python3 is enough; dpkg-deb is installed on Ubuntu).
+      - name: Repo index script tests
+        run: python3 -m unittest discover -s tests/python -v
 
   # The Swift package (TimbreKit): models, parser, curve math over the shared
   # C engine and Objective-C store. macOS because the store needs Foundation.
@@ -53,7 +59,8 @@ jobs:
         run: |
           BIN=$(find .build -path '*.xctest/Contents/MacOS/*' -type f | head -1)
           PROF=$(swift test --show-codecov-path | xargs dirname)/default.profdata
-          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift | tee coverage.txt
+          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift \
+            TimbreKit/Sources/TimbreKit/AutoEq/*.swift | tee coverage.txt
           python3 - <<'PY'
           import sys
           total = [l for l in open("coverage.txt") if l.startswith("TOTAL")][0].split()
@@ -69,8 +76,19 @@ jobs:
   build:
     needs: [lint, test, swift]
     runs-on: macos-latest
+    env:
+      # The shipped flavour, the owner's AutoEq kill switch: "1" ships AutoEq
+      # search, "0" ships without it (CONTRIBUTING.md). This one line is the
+      # whole change; the Makefile reads it, every check below follows it, and
+      # the other flavour is still built as a check.
+      AUTOEQ_SEARCH: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The action is pinned, but it clones Theos (and theos/sdks) at their
+      # default branches at run time: that part of the release build is not
+      # pinned (accepted for 1.0). The action has no commit input; to pin,
+      # clone Theos at a commit into $GITHUB_WORKSPACE/theos before this step
+      # (the action skips its clone when that directory exists).
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Objective-C store tests
         run: make objc-test
@@ -134,8 +152,26 @@ jobs:
               assert set(got) == want and all(v is True for v in got.values()), got
           print(f"{len(docs)} slice(s): exactly {sorted(want)}")
           PY
+      # control is the version's single source (App/Makefile): the app shows
+      # and sends the full version, and Apple's key gets the numeric base.
+      - name: Verify the app version and its AutoEq flavour
+        run: |
+          APP=deb/data/var/jb/Applications/Timbre.app
+          python3 scripts/check_app_version.py "$APP/Info.plist" control
+          scripts/check_autoeq_linkage.sh "$APP/Timbre" "$AUTOEQ_SEARCH"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Timbre-rootless
           path: packages/*.deb
           if-no-files-found: error
+      # The other flavour must keep building, so flipping the switch is safe.
+      # Own obj and package dirs, so the uploaded .deb above is untouched.
+      - name: Build the other AUTOEQ_SEARCH flavour
+        run: |
+          OTHER=$((1 - AUTOEQ_SEARCH))
+          make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0 AUTOEQ_SEARCH="$OTHER" \
+            THEOS_OBJ_DIR_NAME="obj-autoeq$OTHER" THEOS_PACKAGE_DIR="$GITHUB_WORKSPACE/variant"
+          mkdir -p variant/data
+          (cd variant && ar -x "$(ls "$GITHUB_WORKSPACE"/variant/*.deb)")
+          tar -xf variant/data.tar.* -C variant/data
+          scripts/check_autoeq_linkage.sh variant/data/var/jb/Applications/Timbre.app/Timbre "$OTHER"

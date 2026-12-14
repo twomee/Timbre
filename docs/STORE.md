@@ -7,7 +7,8 @@ who may write them is the next section. The Objective-C implementation is `Share
 ```
 Domain  com.timbreeq.prefs
 Global  enabled (bool, YES), autoPreamp (bool, YES), preamp (number, 0, -24..+6),
-        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO)
+        target (int 0-3, 0), audiomxd / mediaserverd (bool, YES), verbose (bool, NO),
+        offerCorrectionForNewDevices (bool, YES)
 profile.<deviceId>  dict, written by the app only:
         enabled (bool), soundPresetId (string or absent),
         correction (dict or absent: source, model, rig strings; fetchedAt date;
@@ -58,6 +59,55 @@ can never overwrite an edit.
 | `target`                   | int    | 0                | 0 auto, 1 mixer, 2 output, 3 all; out of range = 0 |
 | `audiomxd`, `mediaserverd` | bool   | YES              | which daemons process audio        |
 | `verbose`                  | bool   | NO               | daemon logging                     |
+| `offerCorrectionForNewDevices` | bool | YES            | new-device notification; see below |
+
+### `offerCorrectionForNewDevices`
+
+Whether SpringBoard offers a correction the first time it sees an output
+(`Tweak/TMBNewDeviceNotifier.m`). The app writes it (Settings, "Offer a
+correction for new headphones"); SpringBoard only reads it, through
+`-[TMBStore offerCorrectionForNewDevices]`, so the single-writer rule holds
+(`scripts/check_single_writer.py` covers `setOfferCorrectionForNewDevices:`
+like every other setter). The engine never reads it, so changing it publishes
+nothing.
+
+The offer is a local notification, "Find a correction for <name>?", posted
+for the app's bundle id through the private
+`-[UNUserNotificationCenter initWithBundleIdentifier:]` behind runtime checks
+(a missing selector, an exception or a nil answer logs one line and turns the
+poster off until SpringBoard restarts). That poster is created only for an
+offer that passes every check below, and the `AUTOEQ_SEARCH=0` build does not
+contain it. It is posted only when
+`recordSeenDeviceId:` returns YES from a route change, and that is YES only
+when the `seen.<id>` write reads back, so once per device id, ever: `seen.*`
+outlives resprings and "Forget". Never from the boot path, never for a call
+route, and only for **USB and Bluetooth** outputs
+(`+[TMBNewDeviceNotifier offersForOutput:]`): not the speaker, not wired (every
+plug shares the id `wired`), not OTHER (AirPlay, CarPlay, HDMI, the receiver),
+and not the shared fallback ids `usb.unknown` / `bt.unknown`. It also needs
+the app's notification permission. Its identifier is
+`com.timbreeq.newdevice.<deviceId>`; tapping it opens
+`timbre://find?q=<name>` (the name cleaned and capped at 128 scalars, then
+percent-encoded with URLQueryAllowedCharacterSet minus `&=+#`).
+
+Known limitations:
+- A Bluetooth car stereo or Bluetooth speaker is kind BLUETOOTH like
+  headphones; nothing in the route tells them apart, so its first connection
+  is offered too ("Find a correction for My Car?").
+- "Once ever" includes sightings before permission was granted: headphones
+  first connected before the user allowed notifications are never offered by
+  notification. The EQ tab's empty CORRECTION row still opens Find. Test the
+  notification with a device never connected before.
+
+The setting covers only the notification. In the app, the empty CORRECTION
+row ("Add a correction") opens Find searching for
+`AppModel.correctionSearchQuery`: the active named headphones' name, else a
+Bluetooth device's name, else nothing (a USB, wired or other output's name is
+the adapter's or port's, so Find opens to the plain list). There is no
+separate banner. A USB notification still uses the device's name: USB-C
+earbuds report their own. The permission card's "Not now" is
+app-local (`UserDefaults.standard`, `notificationCardDismissed`), not in this
+domain.
 
 ## `profile.<deviceId>`
 

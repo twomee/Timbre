@@ -128,7 +128,8 @@ public final class TMBStoreAdapter: SettingsStoring {
             preamp: input.manual_preamp_db,
             target: ProcessingTarget(rawValue: Int(input.target.rawValue)) ?? .auto,
             audiomxd: input.process_audiomxd != 0, mediaserverd: input.process_mediaserverd != 0,
-            verbose: input.verbose != 0)
+            verbose: input.verbose != 0,
+            offerCorrectionForNewDevices: store.offerCorrectionForNewDevices())
     }
 
     public func setMasterEnabled(_ on: Bool) { store.setMasterEnabled(on) }
@@ -138,6 +139,9 @@ public final class TMBStoreAdapter: SettingsStoring {
     public func setAudiomxd(_ on: Bool) { store.setAudiomxd(on) }
     public func setMediaserverd(_ on: Bool) { store.setMediaserverd(on) }
     public func setVerbose(_ on: Bool) { store.setVerbose(on) }
+    public func setOfferCorrectionForNewDevices(_ on: Bool) {
+        store.setOfferCorrectionForNewDevices(on)
+    }
 
     private static func filter(_ dict: [AnyHashable: Any]) -> EQFilter? {
         EQFilter(dict: stringKeyed(dict))

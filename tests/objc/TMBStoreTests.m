@@ -287,6 +287,12 @@ static void testRecordSeenIsNewOnlyOnce(void)
 	CHECK([gStore recordSeenDeviceId:@"bt2" kind:GEQ_DEVICE_USB name:@"DAC"]);
 	CHECK([[gDefaults dictionaryForKey:@"seen.bt2"][@"displayName"] isEqualToString:@"DAC"]);
 	tearDownSuite();
+
+	/* New only if the write stuck: a store whose suite failed to open never
+	 * reports a device as new (SpringBoard would offer it on every sighting). */
+	TMBStore *none = [[TMBStore alloc] initWithDefaults:nil];
+	CHECK(![none recordSeenDeviceId:@"bt1" kind:GEQ_DEVICE_BLUETOOTH name:@"Buds"]);
+	CHECK(![none recordSeenDeviceId:@"bt1" kind:GEQ_DEVICE_BLUETOOTH name:@"Buds"]);
 }
 
 static void testGlobalInputDefaultsAndClamps(void)
@@ -806,6 +812,35 @@ static void testSetMasterEnabledRoundTrips(void)
 	[gDefaults setObject:@"junk" forKey:@"enabled"];
 	[gStore setMasterEnabled:NO];
 	CHECK([gStore globalInput].enabled == 0);
+	tearDownSuite();
+}
+
+/* offerCorrectionForNewDevices (docs/STORE.md): a global, YES when absent or
+ * not a bool-like value, written by the app only. Writing it touches no other key. */
+static void testOfferSettingRoundTripsDefaultYes(void)
+{
+	setUpSuite();
+	CHECK([gStore offerCorrectionForNewDevices]); /* absent: on */
+	[gDefaults setObject:@"junk" forKey:@"offerCorrectionForNewDevices"];
+	CHECK([gStore offerCorrectionForNewDevices]); /* wrong type: the default */
+
+	[gStore setMasterEnabled:YES];
+	NSDictionary *before = [gDefaults persistentDomainForName:gSuiteName];
+	[gStore setOfferCorrectionForNewDevices:NO];
+	CHECK(![gStore offerCorrectionForNewDevices]);
+	CHECK([[gDefaults objectForKey:@"offerCorrectionForNewDevices"] isEqual:@NO]);
+	NSMutableDictionary *after = [[gDefaults persistentDomainForName:gSuiteName] mutableCopy];
+	after[@"offerCorrectionForNewDevices"] = before[@"offerCorrectionForNewDevices"];
+	CHECK([after isEqual:before]); /* only that key changed */
+
+	[gStore setOfferCorrectionForNewDevices:YES];
+	CHECK([gStore offerCorrectionForNewDevices]);
+	CHECK([[gDefaults objectForKey:@"offerCorrectionForNewDevices"] isEqual:@YES]);
+
+	/* A nil-suite store reads the default and ignores the write. */
+	TMBStore *readOnly = [[TMBStore alloc] initWithDefaults:nil];
+	[readOnly setOfferCorrectionForNewDevices:NO];
+	CHECK([readOnly offerCorrectionForNewDevices]);
 	tearDownSuite();
 }
 
@@ -1372,6 +1407,7 @@ int main(void)
 		RUN(testSetUserPresetFiltersUpserts);
 		RUN(testBuiltinPresetsListsEveryBuiltin);
 		RUN(testSetMasterEnabledRoundTrips);
+		RUN(testOfferSettingRoundTripsDefaultYes);
 		RUN(testFreeTextIsCapped);
 		RUN(testSoundNameRule);
 		RUN(testHeadphonesResolveActiveSoundAndCorrection);

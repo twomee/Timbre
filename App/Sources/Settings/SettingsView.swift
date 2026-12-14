@@ -1,9 +1,13 @@
 import SwiftUI
 
-/// The Settings tab: the master switch, the preamp, "Check my setup", Advanced and About.
+/// The Settings tab: the master switch, the preamp, AutoEq search, the
+/// new-headphones offer (with its permission card), "Check my setup",
+/// Advanced and About.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var check: CheckSetupModel
+    @ObservedObject var find: FindModel
+    @ObservedObject var permission: NotificationPermissionModel
 
     var body: some View {
         NavigationView {
@@ -14,6 +18,11 @@ struct SettingsView: View {
                         MasterSwitchCard(model: model)
                         SectionLabel("Preamp")
                         PreampCard(model: model)
+                        if BuildFeatures.autoEqSearch {
+                            SectionLabel("Find")
+                            AutoEqSearchCard(find: find)
+                            NewDeviceOfferCard(model: model, permission: permission)
+                        }
                         SectionLabel("Help")
                         LinkCard(title: "Check my setup", systemImage: "stethoscope") {
                             CheckSetupView(model: model, check: check)
@@ -21,7 +30,7 @@ struct SettingsView: View {
                         SectionLabel("Advanced")
                         AdvancedCard(model: model)
                         LinkCard(title: "About Timbre", systemImage: "info.circle") {
-                            AboutView()
+                            AboutView(find: find)
                         }
                         .padding(.top, 6)
                         if let status = model.status {
@@ -64,6 +73,91 @@ private struct MasterSwitchCard: View {
         .tint(Theme.accent)
         .padding(12)
         .timbreCard()
+    }
+}
+
+/// "AutoEq search": app-local, on by default. Off hides the search field and
+/// makes no request; importing still works.
+private struct AutoEqSearchCard: View {
+    @ObservedObject var find: FindModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { find.searchEnabled }, set: find.setSearchEnabled)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("AutoEq search").font(.system(size: 14, weight: .semibold))
+                Text(
+                    "Looks up corrections on AutoEq's GitHub. Nothing is sent but the file names."
+                )
+                .font(.system(size: 11))
+                .opacity(0.65)
+            }
+        }
+        .tint(Theme.accent)
+        .padding(12)
+        .timbreCard()
+    }
+}
+
+/// "Offer a correction for new headphones" (the shared global SpringBoard
+/// reads), and under it, while iOS has no answer yet, the non-modal permission
+/// card. The system alert is only ever shown from a tap here: the card's
+/// Allow, or turning the switch on.
+private struct NewDeviceOfferCard: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var permission: NotificationPermissionModel
+
+    private var offerEnabled: Bool { model.globals.offerCorrectionForNewDevices }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: Binding(get: { offerEnabled }, set: setOffer)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Offer a correction for new headphones")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(
+                        "The first time new USB or Bluetooth headphones connect, Timbre sends a "
+                            + "notification offering to look up a correction."
+                    )
+                    .font(.system(size: 11))
+                    .opacity(0.65)
+                }
+            }
+            .tint(Theme.accent)
+            if permission.showsCard(offerEnabled: offerEnabled) {
+                permissionCard
+            } else if permission.showsDeniedNote(offerEnabled: offerEnabled) {
+                Text("Notifications are off for Timbre. Turn them on in iOS Settings to be asked.")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.secondaryAccent)
+            }
+        }
+        .padding(12)
+        .timbreCard()
+    }
+
+    private var permissionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Get notified when new headphones connect", systemImage: "bell.badge")
+                .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 10) {
+                Button("Allow") { Task { await permission.allow() } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                Button("Not now", action: permission.notNow)
+                    .buttonStyle(.bordered)
+            }
+            .font(.system(size: 13, weight: .semibold))
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.accent.opacity(0.14)))
+    }
+
+    private func setOffer(_ on: Bool) {
+        model.setOfferCorrectionForNewDevices(on)
+        Task { await permission.offerSettingChanged(model.globals.offerCorrectionForNewDevices) }
     }
 }
 

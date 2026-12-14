@@ -1,5 +1,6 @@
 import Combine
 import UIKit
+import UserNotifications
 import os
 
 /// Handles the Home Screen quick actions and owns the app's one model.
@@ -58,6 +59,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 "open session \(session.persistentIdentifier, privacy: .public) delegate \(delegate ?? "none", privacy: .public)"
             )
         }
+        // Taps on SpringBoard's "Find a correction for <name>?" arrive here;
+        // set before launch ends so a cold launch's tap is delivered too.
+        UNUserNotificationCenter.current().delegate = self
         let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem
         if item != nil { AppDelegate.log.info("shortcut delivered in launchOptions") }
         // false: handled here, so UIKit must not also deliver it as an action.
@@ -138,6 +142,37 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
         #endif
         return TMBPublisherAdapter()
+    }
+}
+
+/// SpringBoard's new-device notification (Tweak/TMBNewDeviceNotifier.m),
+/// posted for this app's bundle id.
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// A tap opens Find with the device's name, through the same request as
+    /// a timbre://find link. A notification with no such link just opens the app.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let query = NewDeviceNotification.findQuery(
+            userInfo: response.notification.request.content.userInfo)
+        Task { @MainActor in
+            if let query {
+                AppDelegate.log.info("new-device notification opened")
+                self.model.requestFind(query: query)
+            }
+            completionHandler()
+        }
+    }
+
+    /// While the app is open the offer is still shown: the user may be on
+    /// another tab.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler:
+            @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list])
     }
 }
 

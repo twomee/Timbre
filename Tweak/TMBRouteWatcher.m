@@ -19,24 +19,45 @@ static os_log_t TMBWatcherLog(void)
 
 @implementation TMBRouteWatcher
 
-+ (void)recordSeenOutput:(TMBOutput *)output store:(TMBStore *)store
++ (BOOL)recordSeenOutput:(TMBOutput *)output store:(TMBStore *)store
 {
-	if (!output) return;
+	if (!output) return NO;
 	/* Raw and normalised ids side by side: lets a device test confirm that a
 	 * headset's A2DP, HFP and LE UIDs map to one profile id. */
 	os_log_debug(TMBWatcherLog(), "output port=%{public}@ uid=%{private}@ id=%{private}@",
 	             output.portType, output.rawUid, output.deviceId);
-	if (output.isCallRoute) return;
+	if (output.isCallRoute) return NO;
 
-	if ([store recordSeenDeviceId:output.deviceId kind:output.kind name:output.displayName])
-		os_log(TMBWatcherLog(), "new device %{private}@ (kind %d)", output.displayName,
-		       (int)output.kind);
+	if (![store recordSeenDeviceId:output.deviceId kind:output.kind name:output.displayName])
+		return NO;
+	os_log(TMBWatcherLog(), "new device %{private}@ (kind %d)", output.displayName,
+	       (int)output.kind);
+	return YES;
 }
 
-+ (void)handleOutput:(TMBOutput *)output store:(TMBStore *)store
++ (void)handleOutput:(TMBOutput *)output
+                 store:(TMBStore *)store
+        posterProvider:(TMBPosterProvider)posterProvider
 {
-	[self recordSeenOutput:output store:store];
+	const BOOL isNew = [self recordSeenOutput:output store:store];
 	if (!output || output.isCallRoute) return;
+
+#ifdef TIMBRE_NO_AUTOEQ_SEARCH
+	/* AUTOEQ_SEARCH=0: nothing is offered and no poster exists. */
+	(void)isNew, (void)posterProvider;
+#else
+	/* Once per device id ever: recordSeenDeviceId: said YES only now, after
+	 * its write stuck. The notifier calls the provider only once its own
+	 * checks pass, so the live poster (the private API) starts only for an
+	 * offer that will be made. */
+	if (isNew)
+		[TMBNewDeviceNotifier
+		        offerCorrectionForOutput:output
+		                           store:store
+		                  posterProvider:posterProvider ?: ^id<TMBNotificationPosting> {
+			                  return [TMBLiveNotificationPoster shared];
+		                  }];
+#endif
 
 	[TMBPublisher publishForCurrentOutputAsync:^(BOOL ok) {
 		if (!ok)
@@ -65,7 +86,9 @@ static os_log_t TMBWatcherLog(void)
 
 		void (^handler)(NSNotification *) = ^(NSNotification *note) {
 			(void)note;
-			[self handleOutput:[TMBOutputs currentOutput] store:TMBStore.shared];
+			[self handleOutput:[TMBOutputs currentOutput]
+			                 store:TMBStore.shared
+			        posterProvider:nil];
 		};
 		NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 		[center addObserverForName:@"AVAudioSessionRouteChangeNotification"

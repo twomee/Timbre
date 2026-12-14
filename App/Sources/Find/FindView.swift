@@ -1,14 +1,22 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Find tab: bring in an AutoEq correction from a file or pasted text,
-/// preview it and apply it to the current output's active headphones
-/// ("Apply to USB-C Adapter · KZ ZSN"; just the output for Default). Errors are shown in place
-/// (never as a dialog). Search arrives with plan 4 and is not shown at all.
+/// The Find tab: search AutoEq (when the setting is on), or bring in a
+/// correction from a file or pasted text; preview it and apply it to the
+/// current output's active headphones ("Apply to USB-C Adapter · KZ ZSN";
+/// just the output for Default). Errors are shown in place (never as a
+/// dialog).
 struct FindView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var find: FindModel
 
-    @State private var parsed: ParsedCorrection?
+    /// A file or pasted correction waiting to be applied. An AutoEq result
+    /// is never copied here: it is read from `find.preview`, so it disappears
+    /// the moment the model drops it (a new selection, a failure, a cancel,
+    /// search turned off).
+    @State private var imported: ParsedCorrection?
+    /// The editable fields of whichever preview is shown, filled in when it
+    /// appears.
     @State private var modelName = ""
     @State private var source = CorrectionImport.defaultSource
     @State private var showingImporter = false
@@ -20,45 +28,83 @@ struct FindView: View {
     /// pick or paste is dropped.
     @State private var readGeneration = 0
     private static let fileReader = DispatchWorkExecutor()
+    private static let previewID = "preview"
+    /// A build without AutoEq search (AUTOEQ_SEARCH=0) only imports, so its
+    /// intro does not point at AutoEq.
+    private static let intro =
+        BuildFeatures.autoEqSearch
+        ? "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
+        : "A correction is a measured fix that makes a headphone model sound neutral. Import its ParametricEQ.txt file or paste its text. Your Sound is applied on top."
+
+    /// The preview on screen: the model's AutoEq result, else an import.
+    private var shown: (parsed: ParsedCorrection, rig: String?)? {
+        if let preview = find.preview { return (preview.parsed, preview.rig) }
+        return imported.map { ($0, nil) }
+    }
 
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Find a correction")
-                        .font(.system(size: 22, weight: .bold))
-                    Text(
-                        "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
-                    )
-                    .font(.system(size: 13))
-                    .opacity(0.7)
-                    actionButton("Import a ParametricEQ.txt file", systemImage: "doc") {
-                        showingImporter = true
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Find a correction")
+                            .font(.system(size: 22, weight: .bold))
+                        Text(Self.intro)
+                            .font(.system(size: 13))
+                            .opacity(0.7)
+                        if find.searchEnabled {
+                            AutoEqSearchSection(find: find)
+                        }
+                        if let status = importStatus {
+                            StatusLine(status: status) { importStatus = nil }
+                        }
+                        if let status = model.status {
+                            StatusLine(status: status) { model.status = nil }
+                        }
+                        if let applied {
+                            Text(applied)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(Theme.secondaryAccent)
+                        }
+                        if let shown {
+                            ImportPreview(
+                                parsed: shown.parsed, modelName: $modelName, source: $source,
+                                rig: shown.rig,
+                                applyTitle: model.applyCorrectionTitle, apply: apply
+                            )
+                            .id(Self.previewID)
+                        }
+                        if find.searchEnabled {
+                            SectionLabel("Or bring your own")
+                        }
+                        actionButton("Import a ParametricEQ.txt file", systemImage: "doc") {
+                            showingImporter = true
+                        }
+                        actionButton("Paste text", systemImage: "doc.on.clipboard") {
+                            showingPaste = true
+                        }
                     }
-                    actionButton("Paste text", systemImage: "doc.on.clipboard") {
-                        showingPaste = true
-                    }
-                    if let status = importStatus {
-                        StatusLine(status: status) { importStatus = nil }
-                    }
-                    if let status = model.status {
-                        StatusLine(status: status) { model.status = nil }
-                    }
-                    if let applied {
-                        Text(applied)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Theme.secondaryAccent)
-                    }
-                    if let parsed {
-                        ImportPreview(
-                            parsed: parsed, modelName: $modelName, source: $source,
-                            applyTitle: model.applyCorrectionTitle, apply: apply)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .onChange(of: shown?.parsed) { parsed in
+                    guard parsed != nil else { return }
+                    withAnimation { scroller.scrollTo(Self.previewID, anchor: .top) }
+                }
             }
+        }
+        .onChange(of: find.preview) { preview in
+            guard let preview else { return }
+            beginImport()
+            readGeneration += 1  // a file read still running must not replace it
+            imported = nil
+            modelName = preview.modelName
+            source = preview.source
+        }
+        // A download started: nothing stays applicable until it arrives.
+        .onChange(of: find.downloading) { entry in
+            if entry != nil { imported = nil }
         }
         .onChange(of: model.output.deviceId) { _ in applied = nil }
         .onChange(of: model.activeHeadphonesId) { _ in applied = nil }
@@ -129,25 +175,31 @@ struct FindView: View {
     }
 
     private func show(_ correction: ParsedCorrection, name: String) {
-        parsed = correction
+        find.cancelDownload()  // an import replaces any AutoEq preview on its way
+        find.clearPreview()
+        imported = correction
         modelName = CorrectionImport.modelName(fromFileName: name)
         source = CorrectionImport.defaultSource
     }
 
     private func reject(_ error: Error) {
-        parsed = nil
+        imported = nil
+        find.clearPreview()
         importStatus = CorrectionImport.status(for: error)
     }
 
     private func apply() {
-        guard let parsed else { return }
+        guard let shown else { return }
         let name = CorrectionImport.model(modelName)
         let outcome = model.applyCorrection(
-            parsed, source: CorrectionImport.source(source), model: name)
+            shown.parsed, source: CorrectionImport.source(source), model: name, rig: shown.rig)
         // Decided from the outcome alone; a later publish failure shows through
         // the model's status line.
         let after = CorrectionImport.afterApply(outcome, output: model.targetName)
-        if after.clearPreview { self.parsed = nil }
+        if after.clearPreview {
+            imported = nil
+            find.clearPreview()
+        }
         applied = after.note
     }
 }

@@ -28,6 +28,9 @@ struct CorrectionSheet: View {
                     if let name = trimmed(model.correction?.model) {
                         row("Model", name)
                     }
+                    if let rig = trimmed(model.correction?.rig) {
+                        row("Rig", rig)
+                    }
                 }
                 Section {
                     Button {

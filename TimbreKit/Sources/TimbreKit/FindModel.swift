@@ -20,9 +20,11 @@ public struct AutoEqPreview: Equatable {
 /// AutoEq search in the Find tab.
 ///
 /// How it talks to the network (Review Focus 2 and 3):
-/// - the index is asked for once per Find open (`open`) or when the user taps
-///   "Try again" (`retry`), never on a keystroke; typing only filters the
-///   entries already loaded;
+/// - the index is asked for once per entry into the Find tab (`tabSelected`,
+///   the app's only trigger, which calls `open`) or when the user taps "Try
+///   again" (`retry`, the only caller allowed past the client's failure
+///   back-off), never on a keystroke; typing only filters the entries
+///   already loaded;
 /// - a keystroke is searched after 150 ms of quiet, off the main thread, and
 ///   only the latest query's results are shown;
 /// - `select` downloads one correction, cancelling any earlier download; a
@@ -86,6 +88,11 @@ public final class FindModel: ObservableObject {
     private var download: Task<Void, Never>?
     private var downloadGeneration = 0
     private var creditsRead = false
+    /// The tab on screen, as last reported; the app starts on EQ.
+    private var currentTab: RootTab = .eq
+    /// How many times the search keys were folded (for tests: a reopen with
+    /// the same entries must not fold ~9,000 names again).
+    private(set) var indexBuilds = 0
 
     private struct SearchRequest {
         let index: AutoEqSearchIndex
@@ -113,43 +120,68 @@ public final class FindModel: ObservableObject {
 
     // MARK: - The index
 
-    /// Find was opened: ask for the index once. Returns the load (nil when
-    /// search is off), which a second call while it runs shares.
+    /// The selected tab changed (RootView forwards every change). Entering
+    /// Find from another tab opens it; reporting Find again, as a rebuilt
+    /// view might, does nothing. Returns the load, if one started.
     @discardableResult
-    public func open() -> Task<Void, Never>? {
+    public func tabSelected(_ tab: RootTab) -> Task<Void, Never>? {
+        let entering = tab == .find && currentTab != .find
+        currentTab = tab
+        return entering ? open() : nil
+    }
+
+    /// Find was opened: ask for the index once, within the client's failure
+    /// back-off. Returns the load (nil when search is off), which a second
+    /// call while it runs shares.
+    @discardableResult
+    public func open() -> Task<Void, Never>? { startLoad(ignoringBackOff: false) }
+
+    /// The user tapped "Try again": ask now, past the failure back-off. A
+    /// load already running is shared, so taps cannot stack requests.
+    @discardableResult
+    public func retry() -> Task<Void, Never>? { startLoad(ignoringBackOff: true) }
+
+    private struct Loaded {
+        let index: AutoEqSearchIndex
+        let sources: [String]
+    }
+
+    private func startLoad(ignoringBackOff: Bool) -> Task<Void, Never>? {
         guard searchEnabled else { return nil }
         if let load { return load }
         if state != .ready { state = .loading }
         loadGeneration += 1
         let generation = loadGeneration
         let task = Task { [loader] in
-            let answer = await loader.entries(refreshIfOlderThan: AutoEqClient.refreshInterval)
-            // Keys are folded off the main thread: about 9,000 names.
-            var built: AutoEqSearchIndex?
+            let answer = await loader.entries(
+                refreshIfOlderThan: AutoEqClient.refreshInterval, ignoringBackOff: ignoringBackOff)
+            var built: Loaded?
             if case .ready(let entries) = answer {
-                built = await Task.detached(priority: .userInitiated) {
-                    AutoEqSearchIndex(entries)
-                }.value
+                if let index = self.index, index.entries == entries {
+                    // The same entries (the usual reopen): keep the folded keys.
+                    built = Loaded(index: index, sources: self.sourcesForCredits)
+                } else {
+                    // Keys are folded off the main thread: about 9,000 names.
+                    built = await Task.detached(priority: .userInitiated) {
+                        Loaded(
+                            index: AutoEqSearchIndex(entries), sources: Self.sources(of: entries))
+                    }.value
+                    self.indexBuilds += 1
+                }
             }
-            self.loaded(answer, index: built, generation: generation)
+            self.loaded(answer, built: built, generation: generation)
         }
         load = task
         return task
     }
 
-    /// "Try again" after a failure: the same as opening Find again.
-    @discardableResult
-    public func retry() -> Task<Void, Never>? { open() }
-
-    private func loaded(
-        _ answer: AutoEqIndexState, index built: AutoEqSearchIndex?, generation: Int
-    ) {
+    private func loaded(_ answer: AutoEqIndexState, built: Loaded?, generation: Int) {
         guard generation == loadGeneration, searchEnabled else { return }
         load = nil
         switch answer {
-        case .ready(let entries):
-            index = built
-            sourcesForCredits = Self.sources(of: entries)
+        case .ready:
+            index = built?.index
+            sourcesForCredits = built?.sources ?? []
             creditsRead = true
             state = .ready
             searchNow()
@@ -173,7 +205,7 @@ public final class FindModel: ObservableObject {
         }
     }
 
-    private static func sources(of entries: [AutoEqEntry]) -> [String] {
+    private nonisolated static func sources(of entries: [AutoEqEntry]) -> [String] {
         Set(entries.map(\.source)).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }
@@ -277,8 +309,11 @@ public final class FindModel: ObservableObject {
 
     // MARK: - The setting
 
-    /// The "AutoEq search" switch. Off stops any load, search and download
-    /// and forgets the index, so nothing more is fetched.
+    /// The "AutoEq search" switch. Off drops any load's answer (a refresh
+    /// already sent may still finish into the cache), stops the search and
+    /// the download, and forgets the index and the query, so nothing more is
+    /// fetched. On asks for nothing by itself: the next entry into Find does
+    /// (the switch lives on the Settings tab).
     public func setSearchEnabled(_ on: Bool) {
         setting.isEnabled = on
         guard on != searchEnabled else { return }
@@ -291,6 +326,7 @@ public final class FindModel: ObservableObject {
         pendingSearch?.cancel()
         pendingSearch = nil
         index = nil
+        query = ""
         results = []
         resultsQuery = ""
         preview = nil

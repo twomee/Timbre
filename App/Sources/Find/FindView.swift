@@ -10,11 +10,15 @@ struct FindView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var find: FindModel
 
-    @State private var parsed: ParsedCorrection?
+    /// A file or pasted correction waiting to be applied. An AutoEq result
+    /// is never copied here: it is read from `find.preview`, so it disappears
+    /// the moment the model drops it (a new selection, a failure, a cancel,
+    /// search turned off).
+    @State private var imported: ParsedCorrection?
+    /// The editable fields of whichever preview is shown, filled in when it
+    /// appears.
     @State private var modelName = ""
     @State private var source = CorrectionImport.defaultSource
-    /// The measurement rig of an AutoEq result; nil for an import.
-    @State private var rig: String?
     @State private var showingImporter = false
     @State private var showingPaste = false
     @State private var applied: String?
@@ -25,6 +29,12 @@ struct FindView: View {
     @State private var readGeneration = 0
     private static let fileReader = DispatchWorkExecutor()
     private static let previewID = "preview"
+
+    /// The preview on screen: the model's AutoEq result, else an import.
+    private var shown: (parsed: ParsedCorrection, rig: String?)? {
+        if let preview = find.preview { return (preview.parsed, preview.rig) }
+        return imported.map { ($0, nil) }
+    }
 
     var body: some View {
         ZStack {
@@ -53,9 +63,10 @@ struct FindView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(Theme.secondaryAccent)
                         }
-                        if let parsed {
+                        if let shown {
                             ImportPreview(
-                                parsed: parsed, modelName: $modelName, source: $source, rig: rig,
+                                parsed: shown.parsed, modelName: $modelName, source: $source,
+                                rig: shown.rig,
                                 applyTitle: model.applyCorrectionTitle, apply: apply
                             )
                             .id(Self.previewID)
@@ -73,8 +84,8 @@ struct FindView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                 }
-                .onChange(of: parsed) { shown in
-                    guard shown != nil else { return }
+                .onChange(of: shown?.parsed) { parsed in
+                    guard parsed != nil else { return }
                     withAnimation { scroller.scrollTo(Self.previewID, anchor: .top) }
                 }
             }
@@ -83,10 +94,13 @@ struct FindView: View {
             guard let preview else { return }
             beginImport()
             readGeneration += 1  // a file read still running must not replace it
-            parsed = preview.parsed
+            imported = nil
             modelName = preview.modelName
             source = preview.source
-            rig = preview.rig
+        }
+        // A download started: nothing stays applicable until it arrives.
+        .onChange(of: find.downloading) { entry in
+            if entry != nil { imported = nil }
         }
         .onChange(of: model.output.deviceId) { _ in applied = nil }
         .onChange(of: model.activeHeadphonesId) { _ in applied = nil }
@@ -159,27 +173,27 @@ struct FindView: View {
     private func show(_ correction: ParsedCorrection, name: String) {
         find.cancelDownload()  // an import replaces any AutoEq preview on its way
         find.clearPreview()
-        rig = nil
-        parsed = correction
+        imported = correction
         modelName = CorrectionImport.modelName(fromFileName: name)
         source = CorrectionImport.defaultSource
     }
 
     private func reject(_ error: Error) {
-        parsed = nil
+        imported = nil
+        find.clearPreview()
         importStatus = CorrectionImport.status(for: error)
     }
 
     private func apply() {
-        guard let parsed else { return }
+        guard let shown else { return }
         let name = CorrectionImport.model(modelName)
         let outcome = model.applyCorrection(
-            parsed, source: CorrectionImport.source(source), model: name, rig: rig)
+            shown.parsed, source: CorrectionImport.source(source), model: name, rig: shown.rig)
         // Decided from the outcome alone; a later publish failure shows through
         // the model's status line.
         let after = CorrectionImport.afterApply(outcome, output: model.targetName)
         if after.clearPreview {
-            self.parsed = nil
+            imported = nil
             find.clearPreview()
         }
         applied = after.note

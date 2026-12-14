@@ -18,12 +18,10 @@ struct RootView: View {
         }
         // The EQ screen's empty CORRECTION row asks for Find through the model.
         .onChange(of: model.openFindRequests) { _ in selection = .find }
-        // The AutoEq index is asked for once per Find open, here: a selection
-        // change happens once per open, while a view's onAppear or task can
-        // run again whenever SwiftUI rebuilds it.
-        .onChange(of: selection) { tab in
-            if tab == .find { find.open() }
-        }
+        // The AutoEq index is asked for once per entry into Find. The rule is
+        // FindModel.tabSelected's (tested there); a view's onAppear or task
+        // could run again whenever SwiftUI rebuilds it, so never call open here.
+        .onChange(of: selection) { find.tabSelected($0) }
     }
 
     @ViewBuilder

@@ -43,7 +43,8 @@ struct TimbreApp: App {
                 if let query = RootTab.findQuery(in: url) {
                     // timbre://find?q=: the query first, then the same
                     // path as the EQ screen's "open Find".
-                    if !query.isEmpty { find.query = query }
+                    // With search off the field is hidden: no query to keep.
+                    if !query.isEmpty, find.searchEnabled { find.query = query }
                     appDelegate.model.requestFind()
                 } else if let tab = RootTab(url: url) {
                     selectedTab = tab

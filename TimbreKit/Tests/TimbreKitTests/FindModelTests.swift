@@ -11,6 +11,7 @@ final class FakeAutoEqLoader: AutoEqLoading, @unchecked Sendable {
     private let lock = NSLock()
     private var _state: AutoEqIndexState
     private var _entriesCalls = 0
+    private var _bypasses: [Bool] = []
     private var _cachedCalls = 0
     private var _downloads: [String] = []
     private var _cancelled: [String] = []
@@ -25,14 +26,19 @@ final class FakeAutoEqLoader: AutoEqLoading, @unchecked Sendable {
         set { lock.withLock { _state = newValue } }
     }
     var entriesCalls: Int { lock.withLock { _entriesCalls } }
+    /// `ignoringBackOff` of each `entries` call, in order.
+    var bypasses: [Bool] { lock.withLock { _bypasses } }
     var cachedCalls: Int { lock.withLock { _cachedCalls } }
     var downloads: [String] { lock.withLock { _downloads } }
     var cancelled: [String] { lock.withLock { _cancelled } }
     var heldNames: [String] { lock.withLock { Array(held.keys) } }
 
-    func entries(refreshIfOlderThan maxAge: TimeInterval) async -> AutoEqIndexState {
+    func entries(refreshIfOlderThan maxAge: TimeInterval, ignoringBackOff: Bool) async
+        -> AutoEqIndexState
+    {
         lock.withLock {
             _entriesCalls += 1
+            _bypasses.append(ignoringBackOff)
             return _state
         }
     }
@@ -196,6 +202,68 @@ final class FindModelTests: XCTestCase {
         XCTAssertEqual(loader.entriesCalls, 1)
     }
 
+    func testRetryBypassesTheBackOffAndOpenDoesNot() async {
+        loader.state = .needsConnection
+        let model = makeModel()
+        await model.open()?.value
+        await model.retry()?.value
+        await model.open()?.value
+        XCTAssertEqual(loader.bypasses, [false, true, false])
+    }
+
+    func testRetryWhileLoadingSharesTheLoad() async {
+        let model = makeModel()
+        let opening = model.open()
+        let retrying = model.retry()
+        await opening?.value
+        await retrying?.value
+        XCTAssertEqual(loader.entriesCalls, 1)
+    }
+
+    // MARK: - When Find opens
+
+    func testEnteringFindFromAnotherTabLoadsOnce() async {
+        let model = makeModel()
+        XCTAssertNil(model.tabSelected(.settings))
+        XCTAssertNil(model.tabSelected(.eq))
+        await model.tabSelected(.find)?.value
+        XCTAssertEqual(loader.entriesCalls, 1)
+    }
+
+    func testReselectingFindOrRebuildingMakesNoRequest() async {
+        let model = makeModel()
+        await model.tabSelected(.find)?.value
+        // The same selection again, as a rebuilt view re-reporting it would.
+        XCTAssertNil(model.tabSelected(.find))
+        XCTAssertNil(model.tabSelected(.find))
+        XCTAssertEqual(loader.entriesCalls, 1)
+        // Leaving and coming back is a new open.
+        _ = model.tabSelected(.outputs)
+        await model.tabSelected(.find)?.value
+        XCTAssertEqual(loader.entriesCalls, 2)
+    }
+
+    func testTurningSearchOnNeverOpensByItself() async {
+        setting.isEnabled = false
+        let model = makeModel()
+        XCTAssertNil(model.tabSelected(.find), "off: entering Find asks nothing")
+        _ = model.tabSelected(.settings)
+        model.setSearchEnabled(true)
+        await Task.yield()
+        XCTAssertEqual(loader.entriesCalls, 0, "the switch itself asks nothing")
+        await model.tabSelected(.find)?.value
+        XCTAssertEqual(loader.entriesCalls, 1)
+    }
+
+    func testReopeningWithTheSameEntriesKeepsTheSearchIndex() async {
+        let model = await openedModel()
+        await model.open()?.value
+        XCTAssertEqual(model.indexBuilds, 1, "the same entries are not folded again")
+        loader.state = .ready(Array(entries.prefix(2)))
+        await model.open()?.value
+        XCTAssertEqual(model.indexBuilds, 2)
+    }
+
     func testNeedsConnectionAndFailedStates() async {
         loader.state = .needsConnection
         let model = await openedModel()
@@ -217,6 +285,7 @@ final class FindModelTests: XCTestCase {
         await waitUntilHeld("Zeta One")
         XCTAssertEqual(model.downloading, entries[0])
         let second = model.select(entries[1])
+        XCTAssertNil(model.preview)
         await waitUntilHeld("Zeta Two")
         XCTAssertEqual(loader.cancelled, ["Zeta One"], "the earlier download is cancelled")
         XCTAssertEqual(model.downloading, entries[1])
@@ -231,6 +300,31 @@ final class FindModelTests: XCTestCase {
         await first?.value
         XCTAssertEqual(model.preview?.entry, entries[1])
         XCTAssertNil(model.downloadStatus)
+    }
+
+    func testANewSelectionClearsTheShownPreviewAtOnce() async {
+        let model = await openedModel()
+        await model.select(entries[0])?.value
+        XCTAssertNotNil(model.preview)
+
+        // Started: the old preview goes before anything is downloaded.
+        loader.holdDownloads = true
+        let pending = model.select(entries[1])
+        XCTAssertNil(model.preview, "nothing to apply while the new one downloads")
+        await waitUntilHeld("Zeta Two")
+        model.cancelDownload()
+        XCTAssertNil(model.preview, "cancelled: still nothing to apply")
+        loader.release("Zeta Two")
+        await pending?.value
+        XCTAssertNil(model.preview)
+
+        // Failed: the error shows, with no preview from an earlier selection.
+        loader.holdDownloads = false
+        await model.select(entries[0])?.value
+        loader.correctionResult = .failure(FetchError.http(404))
+        await model.select(entries[1])?.value
+        XCTAssertNil(model.preview)
+        XCTAssertNotNil(model.downloadStatus)
     }
 
     func testCancelDownloadStopsTheSpinner() async {
@@ -306,6 +400,7 @@ final class FindModelTests: XCTestCase {
         await waitUntilHeld("Zeta One")
 
         model.setSearchEnabled(false)
+        XCTAssertEqual(model.query, "", "the hidden field keeps no old text")
         XCTAssertFalse(setting.isEnabled)
         XCTAssertFalse(model.searchEnabled)
         XCTAssertEqual(loader.cancelled, ["Zeta One"])
@@ -316,6 +411,7 @@ final class FindModelTests: XCTestCase {
 
         model.setSearchEnabled(true)
         XCTAssertTrue(setting.isEnabled)
+        XCTAssertEqual(loader.entriesCalls, 1, "turning it on asks nothing by itself")
         await model.open()?.value
         XCTAssertEqual(loader.entriesCalls, 2)
     }

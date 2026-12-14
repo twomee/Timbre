@@ -35,7 +35,10 @@ public protocol IndexCaching: Sendable {
 /// `AutoEqClient`; `FindModel` tests script it.
 public protocol AutoEqLoading: Sendable {
     /// The index, refreshed when older than `maxAge` (see `AutoEqClient`).
-    func entries(refreshIfOlderThan maxAge: TimeInterval) async -> AutoEqIndexState
+    /// `ignoringBackOff` is for the user's own "Try again" only: automatic
+    /// callers must leave the failure back-off in force.
+    func entries(refreshIfOlderThan maxAge: TimeInterval, ignoringBackOff: Bool) async
+        -> AutoEqIndexState
     /// The index already on this device, with no request.
     func cachedEntries() async -> [AutoEqEntry]
     /// Downloads and parses one model's correction.

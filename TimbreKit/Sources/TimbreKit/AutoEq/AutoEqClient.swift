@@ -33,7 +33,9 @@ public enum AutoEqError: Error, Equatable, Sendable {
 ///   starts a 5-minute back-off: until it ends, `entries` answers with the
 ///   last good index, or the same failure, without a request. So no caller,
 ///   however often it asks, can turn a persistent failure into a download
-///   loop. The back-off is in memory only; a relaunch may try at once.
+///   loop. The back-off is in memory only; a relaunch may try at once. Only
+///   an explicit retry by the user (`ignoringBackOff`) skips it; a refresh
+///   already running is still shared, and a failed retry re-arms it.
 ///
 /// Every parse logs its count of skipped lines (never the lines), so upstream
 /// format drift shows in the log.
@@ -78,16 +80,16 @@ public actor AutoEqClient: AutoEqLoading {
         self.base = base
     }
 
-    public func entries(refreshIfOlderThan maxAge: TimeInterval = refreshInterval) async
-        -> AutoEqIndexState
-    {
+    public func entries(
+        refreshIfOlderThan maxAge: TimeInterval = refreshInterval, ignoringBackOff: Bool = false
+    ) async -> AutoEqIndexState {
         if let refresh { return await refresh.value }
         loadCacheOnce()
         if let current {
             let age = clock().timeIntervalSince(current.fetchedAt)
             if age >= 0, age < max(maxAge, 0) { return .ready(current.entries) }
         }
-        if let failure = lastFailure {
+        if !ignoringBackOff, let failure = lastFailure {
             // A clock set backwards ends the back-off rather than extending it.
             let since = clock().timeIntervalSince(failure.at)
             if since >= 0, since < Self.retryBackOff { return keepLastGood(or: failure.state) }

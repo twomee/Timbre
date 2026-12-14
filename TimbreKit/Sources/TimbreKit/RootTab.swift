@@ -26,17 +26,22 @@ public enum RootTab: Hashable, CaseIterable {
         self = url.host?.lowercased() == Self.findHost ? .find : .eq
     }
 
-    /// The text of `q` in a `timbre://find` link, for the search field:
-    /// control characters removed, trimmed, at most `maxFindQuery` scalars;
+    /// The text of `q` in a `timbre://find` link, for the search field: "+"
+    /// read as a space (form encoding), control characters removed, trimmed, at most `maxFindQuery` scalars;
     /// "" when the link has none. Nil for any other URL.
     public static func findQuery(in url: URL) -> String? {
         guard RootTab(url: url) == .find else { return nil }
         let raw =
             URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "q" }?.value ?? ""
+        // A form encoder writes a space as "+"; a literal "+" arrives as %2B.
+        let spaced =
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .percentEncodedQueryItems?.first { $0.name == "q" }?.value?
+            .replacingOccurrences(of: "+", with: " ").removingPercentEncoding
         var scalars = String.UnicodeScalarView()
         scalars.append(
-            contentsOf: raw.unicodeScalars.filter {
+            contentsOf: (spaced ?? raw).unicodeScalars.filter {
                 !CharacterSet.controlCharacters.contains($0) || $0 == "\n"
             })
         let cleaned = String(scalars).replacingOccurrences(of: "\n", with: " ")

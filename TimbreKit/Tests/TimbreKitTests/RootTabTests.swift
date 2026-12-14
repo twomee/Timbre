@@ -24,7 +24,8 @@ final class RootTabTests: XCTestCase {
     func testDeepLinkFindQueryParsedAndCapped() throws {
         let cases: [(String, String?)] = [
             ("timbre://find?q=KZ%20ZSN", "KZ ZSN"),
-            ("TIMBRE://FIND?q=HD+800", "HD+800"),  // "+" is not a space in a URL query
+            ("TIMBRE://FIND?q=HD+800", "HD 800"),  // "+" from a form encoder is a space
+            ("timbre://find?q=Model%2B", "Model+"),  // an encoded "+" stays
             ("timbre://find?x=1&q=%20%20Moondrop%0A%20", "Moondrop"),
             ("timbre://find?q=a%00b%1Fc", "abc"),
             ("timbre://find", ""),

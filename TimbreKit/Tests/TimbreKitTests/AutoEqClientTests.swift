@@ -435,6 +435,52 @@ final class AutoEqClientTests: XCTestCase {
         XCTAssertEqual(fetcher.requests.count, 3)
     }
 
+    func testRetryDuringBackOffMakesExactlyOneRequest() async {
+        let fetcher = FakeFetcher([
+            .failure(FetchError.network), .success(.data(newerIndex, etag: nil)),
+        ])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        _ = await client.entries()
+        clock.now = start.addingTimeInterval(30)
+        let retried = await client.entries(ignoringBackOff: true)
+        XCTAssertEqual(names(retried), fresh)
+        XCTAssertEqual(fetcher.requests.count, 2)
+    }
+
+    func testOpenDuringBackOffMakesNoRequest() async {
+        let fetcher = FakeFetcher([.failure(FetchError.network)])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        _ = await client.entries()
+        clock.now = start.addingTimeInterval(30)
+        _ = await client.entries(ignoringBackOff: false)
+        XCTAssertEqual(fetcher.requests.count, 1)
+    }
+
+    func testFailedRetryRearmsTheBackOff() async {
+        let fetcher = FakeFetcher([.failure(FetchError.network), .failure(FetchError.network)])
+        let clock = FakeWallClock(start)
+        let client = client(fetcher, FakeIndexCache(), clock)
+        _ = await client.entries()
+        clock.now = start.addingTimeInterval(200)
+        _ = await client.entries(ignoringBackOff: true)
+        // 5 minutes from the retry, not from the first failure.
+        clock.now = start.addingTimeInterval(450)
+        _ = await client.entries()
+        XCTAssertEqual(fetcher.requests.count, 2, "the failed retry re-armed the back-off")
+    }
+
+    func testRetryWhileARefreshIsInFlightSharesIt() async {
+        let fetcher = FakeFetcher([.success(.data(newerIndex, etag: nil))])
+        let client = client(fetcher, FakeIndexCache(), FakeWallClock(start))
+        async let first = client.entries()
+        async let retry = client.entries(ignoringBackOff: true)
+        let states = await [first, retry]
+        XCTAssertEqual(states.map(names), [fresh, fresh])
+        XCTAssertEqual(fetcher.requests.count, 1)
+    }
+
     func testSkippedCountIsLoggedOncePerParse() async {
         let withBad = Data(
             "- [Fresh](./Lab/Fresh) by Lab\n- [Bad](./Lab/..) by Lab\n- [Worse]() by Lab\n".utf8)

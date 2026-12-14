@@ -51,8 +51,12 @@ search to go (see [the courtesy issue](docs/release/autoeq-courtesy-issue.md)):
   "Paste text", and the CORRECTION row still opens it;
 - the SpringBoard notifier never offers a correction.
 
-CI and `scripts/ci-local.sh build` build this variant on every run and check
-that its app does not link `NSURLSession`, so the switch keeps working.
+The shipped flavour is one line: `AUTOEQ_SEARCH: "1"` in the `env` of the
+`build` job in `.github/workflows/ci.yml` (the release reuses that job).
+Locally, `AUTOEQ_SEARCH=0 scripts/ci-local.sh build` builds and checks the
+package that way. Either way the other flavour is built too, and
+`scripts/check_autoeq_linkage.sh` checks each app: with search it must link
+`NSURLSession`, without search it must not. So the switch keeps working.
 
 The version shown in About and sent in the AutoEq User-Agent comes from
 `control` (App/Makefile writes it into the built Info.plist); change it only

@@ -30,7 +30,7 @@ commands below use placeholders.
 | Blocker | Owner | Status |
 |---|---|---|
 | AutoEq licence: option A (on-demand fetch, nothing redistributed, every source credited, search can be turned off) | plan 4 tasks 1-2 | done in code |
-| Owner's AutoEq kill switch: `make package AUTOEQ_SEARCH=0` (CONTRIBUTING.md), built in CI | plan 4 task 4 | done |
+| Owner's AutoEq kill switch: `AUTOEQ_SEARCH: "0"` in ci.yml's build env (step 7, CONTRIBUTING.md); both flavours built in CI | plan 4 task 4 | done |
 | Courtesy issue to AutoEq ([draft](autoeq-courtesy-issue.md)) | owner | drafted; not posted (step 7) |
 | Name check ([name-check.md](name-check.md)) | owner | partly done: repos clear; Procursus index and USPTO "not checked" |
 | Battery and CPU numbers | owner | open (step 1) |
@@ -207,9 +207,17 @@ gh issue create -R jaakkopasanen/AutoEq \
   --body-file courtesy-body.md
 ```
 
-If the maintainer or a source objects, release the next version built with
-`AUTOEQ_SEARCH=0` (CONTRIBUTING.md): set it in the `make package` line of the
-`build` job in `.github/workflows/ci.yml`, which the release reuses.
+If the maintainer or a source objects, ship the next version without search.
+The whole change is one line in `.github/workflows/ci.yml`, the `build` job's
+`env`:
+
+```yaml
+      AUTOEQ_SEARCH: "0"
+```
+
+(it reads `AUTOEQ_SEARCH: "1"` today). Every check follows it, the release
+reuses that job, and `AUTOEQ_SEARCH=0 scripts/ci-local.sh build` proves it
+locally first. Then bump `Version` in `control` and tag as in step 8.
 
 ### 8. Tag and push the release
 

@@ -4,6 +4,9 @@
 #
 #   scripts/ci-local.sh            all jobs
 #   scripts/ci-local.sh lint swift  only the named jobs (lint test swift build security)
+#   AUTOEQ_SEARCH=0 scripts/ci-local.sh build
+#                                   build the shipped package without AutoEq search
+#                                   (the owner's kill switch; ci.yml's build env)
 #
 # Differences from GitHub CI, on purpose:
 #   - build uses this Mac's Xcode iOS SDK for the tweak too (CI uses Theos'
@@ -16,6 +19,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 export THEOS=${THEOS:-$HOME/theos}
 export PATH=/opt/homebrew/bin:$PATH
+# The shipped flavour, as in ci.yml's build job env. The Makefile reads it.
+export AUTOEQ_SEARCH=${AUTOEQ_SEARCH:-1}
+case $AUTOEQ_SEARCH in 0 | 1) ;; *) echo "AUTOEQ_SEARCH must be 0 or 1" && exit 2 ;; esac
 
 JOBS=("$@")
 [ ${#JOBS[@]} -eq 0 ] && JOBS=(lint test swift build security)
@@ -70,7 +76,8 @@ job_build() {
 	step "objc tests, package build, package checks"
 	make objc-test
 	rm -rf packages .ci-local
-	make package FINALPACKAGE=1 \
+	# One obj dir per flavour: Theos does not rebuild when only a flag changes.
+	make package FINALPACKAGE=1 THEOS_OBJ_DIR_NAME="obj-autoeq$AUTOEQ_SEARCH" \
 		TARGET="iphone:clang:$(xcrun --sdk iphoneos --show-sdk-version):15.0" \
 		SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 	local deb
@@ -106,27 +113,22 @@ PY
 	local app=.ci-local/data/var/jb/Applications/Timbre.app
 	python3 scripts/check_app_version.py "$app/Info.plist" control
 	strings "$app/Info.plist" | grep -qF "$(sed -n 's/^Version:[[:space:]]*//p' control)"
-	# The default build has AutoEq search, so it links NSURLSession.
-	nm -m "$app/Timbre" | grep -q NSURLSession
-	echo "package: $deb"
+	scripts/check_autoeq_linkage.sh "$app/Timbre" "$AUTOEQ_SEARCH"
+	echo "package: $deb (AUTOEQ_SEARCH=$AUTOEQ_SEARCH)"
 
-	step "AUTOEQ_SEARCH=0 variant (the owner's kill switch)"
-	make package FINALPACKAGE=1 AUTOEQ_SEARCH=0 THEOS_OBJ_DIR_NAME=obj-noautoeq \
-		THEOS_PACKAGE_DIR="$ROOT/.ci-local/noautoeq" \
+	# The other flavour must keep building too, so flipping the switch is safe.
+	local other=$((1 - AUTOEQ_SEARCH))
+	step "AUTOEQ_SEARCH=$other variant (the other flavour)"
+	make package FINALPACKAGE=1 AUTOEQ_SEARCH=$other THEOS_OBJ_DIR_NAME=obj-autoeq$other \
+		THEOS_PACKAGE_DIR="$ROOT/.ci-local/variant" \
 		TARGET="iphone:clang:$(xcrun --sdk iphoneos --show-sdk-version):15.0" \
 		SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 	local vdeb
-	vdeb=$(ls "$ROOT"/.ci-local/noautoeq/*.deb)
-	mkdir -p .ci-local/noautoeq/data
-	(cd .ci-local/noautoeq && ar -x "$vdeb")
-	tar -xf .ci-local/noautoeq/data.tar.* -C .ci-local/noautoeq/data
-	local variant=.ci-local/noautoeq/data/var/jb/Applications/Timbre.app/Timbre
-	test -f "$variant"
-	if nm -m "$variant" | grep NSURLSession; then
-		echo "the AUTOEQ_SEARCH=0 app still links NSURLSession"
-		return 1
-	fi
-	echo "variant: no network code in the app"
+	vdeb=$(ls "$ROOT"/.ci-local/variant/*.deb)
+	mkdir -p .ci-local/variant/data
+	(cd .ci-local/variant && ar -x "$vdeb")
+	tar -xf .ci-local/variant/data.tar.* -C .ci-local/variant/data
+	scripts/check_autoeq_linkage.sh .ci-local/variant/data/var/jb/Applications/Timbre.app/Timbre "$other"
 }
 
 job_security() {

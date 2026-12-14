@@ -76,6 +76,12 @@ jobs:
   build:
     needs: [lint, test, swift]
     runs-on: macos-latest
+    env:
+      # The shipped flavour, the owner's AutoEq kill switch: "1" ships AutoEq
+      # search, "0" ships without it (CONTRIBUTING.md). This one line is the
+      # whole change; the Makefile reads it, every check below follows it, and
+      # the other flavour is still built as a check.
+      AUTOEQ_SEARCH: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
@@ -143,29 +149,24 @@ jobs:
           PY
       # control is the version's single source (App/Makefile): the app shows
       # and sends the full version, and Apple's key gets the numeric base.
-      - name: Verify the app version matches control
+      - name: Verify the app version and its AutoEq flavour
         run: |
           APP=deb/data/var/jb/Applications/Timbre.app
           python3 scripts/check_app_version.py "$APP/Info.plist" control
-          # The default build has AutoEq search, so it links NSURLSession.
-          nm -m "$APP/Timbre" | grep -q NSURLSession
+          scripts/check_autoeq_linkage.sh "$APP/Timbre" "$AUTOEQ_SEARCH"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Timbre-rootless
           path: packages/*.deb
           if-no-files-found: error
-      # The owner's AutoEq kill switch must keep building: AUTOEQ_SEARCH=0
-      # leaves search and its network code out of the app. Own obj and package
-      # dirs, so the uploaded .deb above is untouched.
-      - name: Build the AUTOEQ_SEARCH=0 variant
+      # The other flavour must keep building, so flipping the switch is safe.
+      # Own obj and package dirs, so the uploaded .deb above is untouched.
+      - name: Build the other AUTOEQ_SEARCH flavour
         run: |
-          make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0 AUTOEQ_SEARCH=0 \
-            THEOS_OBJ_DIR_NAME=obj-noautoeq THEOS_PACKAGE_DIR="$GITHUB_WORKSPACE/noautoeq"
-          mkdir -p noautoeq/data
-          (cd noautoeq && ar -x "$(ls "$GITHUB_WORKSPACE"/noautoeq/*.deb)")
-          tar -xf noautoeq/data.tar.* -C noautoeq/data
-          APP=noautoeq/data/var/jb/Applications/Timbre.app/Timbre
-          test -f "$APP"
-          if nm -m "$APP" | grep NSURLSession; then
-            echo "the AUTOEQ_SEARCH=0 app still links NSURLSession"; exit 1
-          fi
+          OTHER=$((1 - AUTOEQ_SEARCH))
+          make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0 AUTOEQ_SEARCH="$OTHER" \
+            THEOS_OBJ_DIR_NAME="obj-autoeq$OTHER" THEOS_PACKAGE_DIR="$GITHUB_WORKSPACE/variant"
+          mkdir -p variant/data
+          (cd variant && ar -x "$(ls "$GITHUB_WORKSPACE"/variant/*.deb)")
+          tar -xf variant/data.tar.* -C variant/data
+          scripts/check_autoeq_linkage.sh variant/data/var/jb/Applications/Timbre.app/Timbre "$OTHER"

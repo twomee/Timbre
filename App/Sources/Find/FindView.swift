@@ -29,6 +29,12 @@ struct FindView: View {
     @State private var readGeneration = 0
     private static let fileReader = DispatchWorkExecutor()
     private static let previewID = "preview"
+    /// A build without AutoEq search (AUTOEQ_SEARCH=0) only imports, so its
+    /// intro does not point at AutoEq.
+    private static let intro =
+        BuildFeatures.autoEqSearch
+        ? "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
+        : "A correction is a measured fix that makes a headphone model sound neutral. Import its ParametricEQ.txt file or paste its text. Your Sound is applied on top."
 
     /// The preview on screen: the model's AutoEq result, else an import.
     private var shown: (parsed: ParsedCorrection, rig: String?)? {
@@ -44,11 +50,9 @@ struct FindView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Find a correction")
                             .font(.system(size: 22, weight: .bold))
-                        Text(
-                            "A correction is AutoEq's measured fix that makes a headphone model sound neutral. Your Sound is applied on top."
-                        )
-                        .font(.system(size: 13))
-                        .opacity(0.7)
+                        Text(Self.intro)
+                            .font(.system(size: 13))
+                            .opacity(0.7)
                         if find.searchEnabled {
                             AutoEqSearchSection(find: find)
                         }

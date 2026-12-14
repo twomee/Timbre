@@ -8,7 +8,8 @@ name: release
 # control "Version: 1.0.0~beta1" is tag v1.0.0-beta1, "1.0.0" is v1.0.0. The
 # publish job fails if the tag and the .deb's version disagree.
 #
-# The tagged commit must be on main, and CI plus the security scans must pass.
+# The tagged commit must be on main, and CI, trivy and a full-history gitleaks
+# scan must pass.
 #
 # Runs only on a public repo: a private one has no Pages for free and the
 # owner has not released yet (docs/release/checklist.md). On a private repo
@@ -34,8 +35,10 @@ jobs:
     permissions:
       contents: read
 
-  # gitleaks and trivy too, so a CVE disclosed since the last push to main
-  # stops the release.
+  # security.yml too: its trivy job stops the release on a CVE disclosed since
+  # the last push to main. Its gitleaks-action job does NOT gate a release: on
+  # a tag push the event lists no commits, and the action exits 0 with "No
+  # commits to scan". The secrets job below is the release's secret scan.
   security:
     if: github.event.repository.private == false
     uses: ./.github/workflows/security.yml
@@ -43,8 +46,31 @@ jobs:
       contents: read
       pull-requests: read
 
+  # The gitleaks CLI over the whole history of the tagged commit, pinned by
+  # version and SHA-256 (the release asset's digest from GitHub).
+  secrets:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks, full history
+        run: |
+          set -euo pipefail
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 .
+
   publish:
-    needs: [ci, security]
+    needs: [ci, security, secrets]
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     permissions:

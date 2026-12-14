@@ -16,6 +16,7 @@ public final class URLSessionFetcher: Fetching {
     private let session: URLSession
     private let userAgent: String
     private let allowedPrefix: String
+    private let allowedHost: String?
 
     public convenience init(userAgent: String = URLSessionFetcher.defaultUserAgent()) {
         self.init(userAgent: userAgent, protocolClasses: [])
@@ -37,7 +38,8 @@ public final class URLSessionFetcher: Fetching {
         }
         session = URLSession(configuration: configuration)
         self.userAgent = userAgent
-        allowedPrefix = base.absoluteString
+        allowedPrefix = base.standardized.absoluteString
+        allowedHost = base.host
     }
 
     /// `Timbre/<CFBundleShortVersionString>`, no personal data.
@@ -49,7 +51,9 @@ public final class URLSessionFetcher: Fetching {
     public func fetch(_ url: URL, etag: String?, maxBytes: Int) async throws -> FetchResult {
         // Defence in depth: AutoEqPath builds every URL, but the fetcher
         // refuses anything else on its own.
-        guard url.absoluteString.hasPrefix(allowedPrefix) else { throw AutoEqError.invalidPath }
+        // Compared after resolving dot segments, and on the host too.
+        guard url.standardized.absoluteString.hasPrefix(allowedPrefix), url.host == allowedHost
+        else { throw AutoEqError.invalidPath }
         var request = URLRequest(url: url, timeoutInterval: Self.timeout)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }

@@ -183,6 +183,23 @@ final class URLSessionFetcherTests: XCTestCase {
         XCTAssertEqual(StubURLProtocol.requests, [])
     }
 
+    func testRefusesDotSegmentsAndOtherHostsBehindTheBasePrefix() async {
+        StubURLProtocol.set([.response(200, [:]), .finish])
+        let base = AutoEqPath.base.absoluteString
+        for raw in [
+            base + "../x", base + "a/../../../x",
+            base.replacingOccurrences(of: "https://", with: "http://"),
+        ] {
+            do {
+                _ = try await fetcher.fetch(URL(string: raw)!, etag: nil, maxBytes: 16)
+                XCTFail("fetched \(raw)")
+            } catch {
+                XCTAssertEqual(error as? AutoEqError, .invalidPath, raw)
+            }
+        }
+        XCTAssertEqual(StubURLProtocol.requests, [])
+    }
+
     func testDefaultUserAgentHasNoPersonalData() {
         XCTAssertTrue(URLSessionFetcher.defaultUserAgent().hasPrefix("Timbre"))
         XCTAssertEqual(URLSessionFetcher.defaultUserAgent(bundle: Bundle(for: Self.self)), "Timbre")

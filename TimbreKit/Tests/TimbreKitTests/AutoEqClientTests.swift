@@ -333,17 +333,30 @@ final class AutoEqClientTests: XCTestCase {
         XCTAssertEqual(fetcher.requests.map(\.etag), ["\"v1\"", nil])
     }
 
-    func testPartialIndexNeverReplacesOrIsCached() async {
-        // One surviving bullet out of three: a cut-short body or a proxy page.
-        let partial = Data(
-            "- [Zeta One](./Lab%20Alpha/rig%20x/Zeta%20One) by Lab Alpha on rig\n".utf8)
-        let fetcher = FakeFetcher([.success(.data(partial, etag: "\"full\""))])
+    func testSmallerValidIndexIsAccepted() async {
+        // AutoEq may prune: a complete body with fewer entries replaces the old one.
+        let smaller = Data("- [Solo](./Lab/Solo) by Lab\n".utf8)
+        let fetcher = FakeFetcher([.success(.data(smaller, etag: "\"v2\""))])
         let cache = FakeIndexCache((goodIndex, "\"v1\"", start))
-        let state = await client(fetcher, cache, FakeWallClock(start.addingTimeInterval(86_400)))
-            .entries()
+        let clock = FakeWallClock(start.addingTimeInterval(86_400))
+        let client = client(fetcher, cache, clock)
+        let state = await client.entries()
+        XCTAssertEqual(names(state), ["Solo"])
+        XCTAssertEqual(cache.current?.data, smaller)
+        XCTAssertEqual(cache.current?.etag, "\"v2\"")
+        // And it counts as fresh: no request for the next 24 h.
+        clock.now = clock.now.addingTimeInterval(3_600)
+        _ = await client.entries()
+        XCTAssertEqual(fetcher.requests.count, 1)
+    }
+
+    func testNegativeMaxAgeMeansAlwaysRefresh() async {
+        let fetcher = FakeFetcher([.success(.notModified)])
+        let cache = FakeIndexCache((goodIndex, "\"v1\"", start))
+        let state = await client(fetcher, cache, FakeWallClock(start))
+            .entries(refreshIfOlderThan: -1)
         XCTAssertEqual(names(state), ["Zeta One", "Zeta Two", "Zeta Three"])
-        XCTAssertEqual(cache.saves, 0)
-        XCTAssertEqual(cache.current?.etag, "\"v1\"")
+        XCTAssertEqual(fetcher.requests.count, 1)
     }
 }
 

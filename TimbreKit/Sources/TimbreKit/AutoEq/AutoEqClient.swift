@@ -21,9 +21,12 @@ public enum AutoEqError: Error, Equatable, Sendable {
 /// - otherwise it is refreshed with `If-None-Match`; a 304 keeps the cache
 ///   and restarts its 24 h;
 /// - a failed, oversized or unreadable refresh keeps the last good index, so
-///   search works offline once it has been downloaded; so does one with fewer
-///   than half the current entries (a partial body), which is never cached;
-/// - a cache dated in the future (the clock was wrong) counts as stale;
+///   search works offline once it has been downloaded. A body is cached only
+///   once it is complete (the fetcher rejects a short body), within the size
+///   limit and parses to at least one entry; a smaller valid index is
+///   accepted, since AutoEq may legitimately prune it;
+/// - a cache dated in the future (the clock was wrong) counts as stale, and a
+///   negative `refreshIfOlderThan` means 0 (always refresh);
 /// - concurrent callers share one refresh.
 public actor AutoEqClient {
     public static let maxIndexBytes = 5 * 1024 * 1024
@@ -63,8 +66,9 @@ public actor AutoEqClient {
     {
         if let refresh { return await refresh.value }
         loadCacheOnce()
-        if let current, (0..<maxAge).contains(clock().timeIntervalSince(current.fetchedAt)) {
-            return .ready(current.entries)
+        if let current {
+            let age = clock().timeIntervalSince(current.fetchedAt)
+            if age >= 0, age < max(maxAge, 0) { return .ready(current.entries) }
         }
         let task = Task { await self.refreshIndex() }
         refresh = task
@@ -125,11 +129,6 @@ public actor AutoEqClient {
             }
             let parsed = AutoEqIndex.parse(data)
             guard !parsed.entries.isEmpty else { return keepLastGood(or: .failed(Self.unreadable)) }
-            // A body that lost most of the index (cut short, or a proxy page
-            // with a stray bullet) must not replace a good one or be cached.
-            if let current, parsed.entries.count * 2 < current.entries.count {
-                return .ready(current.entries)
-            }
             lastSkipped = parsed.skipped
             current = Snapshot(entries: parsed.entries, etag: etag, fetchedAt: now)
             cache.save(data, etag: etag, at: now)

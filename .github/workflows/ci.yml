@@ -53,7 +53,8 @@ jobs:
         run: |
           BIN=$(find .build -path '*.xctest/Contents/MacOS/*' -type f | head -1)
           PROF=$(swift test --show-codecov-path | xargs dirname)/default.profdata
-          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift | tee coverage.txt
+          xcrun llvm-cov report "$BIN" -instr-profile "$PROF" TimbreKit/Sources/TimbreKit/*.swift \
+            TimbreKit/Sources/TimbreKit/AutoEq/*.swift | tee coverage.txt
           python3 - <<'PY'
           import sys
           total = [l for l in open("coverage.txt") if l.startswith("TOTAL")][0].split()

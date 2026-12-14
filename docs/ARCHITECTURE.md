@@ -154,25 +154,33 @@ The app reads `seen.*` but never writes it. Details are in
 
 ### The master switch and the quick actions
 
-The Settings tab starts with the master switch. It and the Home Screen quick
-actions on the app icon ("Turn EQ off" while the EQ is on, "Turn EQ on" while
-it is off) call `AppModel.setMasterEnabled(_:)`: save `enabled`, then publish
-through the coalescing publisher; a failure goes to the status line. The quick
-actions are the safety net for an app that will not open; uninstalling in
-Sileo is the last resort.
+The Settings tab starts with the master switch. It calls
+`AppModel.setMasterEnabled(_:)`: save `enabled`, then publish through the
+coalescing publisher; a failure goes to the status line, and a write the store
+did not keep publishes nothing. During a call it shows "Changes apply after
+the call."
 
-The app delegate (`App/Sources/QuickActions/AppDelegate.swift`, installed with
-`UIApplicationDelegateAdaptor`) owns the model, so it exists before any view.
-A SwiftUI app is scene-based, so UIKit delivers a shortcut to the scene: a
-cold launch in the connection options (`scene(_:willConnectTo:options:)`,
-before SwiftUI builds the window's content), a warm one in
-`windowScene(_:performActionFor:completionHandler:)`. The scene delegate is
-installed through `application(_:configurationForConnecting:options:)`.
-`launchOptions[.shortcutItem]` is read too and the delegate then returns
-`false`; `QuickActionDispatcher` (TimbreKit, tested) performs a cold launch's
-action exactly once whichever path sees it. `UIApplication.shared.shortcutItems`
-is set from `QuickAction.items(enabled:)` at launch and whenever `enabled`
-changes.
+The Home Screen quick actions on the app icon are the safety net for an app
+that will not open; uninstalling in Sileo is the last resort.
+
+* "Turn EQ off" is static (Info.plist), there from install on. "Turn EQ on" is
+  dynamic (`QuickAction.items(enabled:)`), set while the EQ is off.
+* The app delegate (`App/Sources/QuickActions/AppDelegate.swift`, installed
+  with `UIApplicationDelegateAdaptor`) builds the model lazily, when the first
+  view asks for it.
+* A SwiftUI app is scene-based, so UIKit delivers a shortcut to the scene: a
+  cold launch in the connection options (`scene(_:willConnectTo:options:)`), a
+  warm one in `windowScene(_:performActionFor:completionHandler:)`.
+  `SceneDelegate` is declared in Info.plist and returned from
+  `application(_:configurationForConnecting:options:)`; SwiftUI ignores the
+  plist unless the app delegate answers that call.
+* Cold: `ColdQuickAction` writes `enabled` through the store, then runs the
+  blocking `+[TMBPublisher publishForCurrentOutput]` on a global queue while
+  main waits at most 0.5 s. Then the model is built and reads the saved state.
+* Warm: `AppModel.perform(_:)`.
+* `launchOptions[.shortcutItem]` is read too and the delegate then returns
+  `false`; `QuickActionDispatcher` (TimbreKit, tested) performs a cold
+  launch's action exactly once whichever path sees it.
 
 ### Layers
 

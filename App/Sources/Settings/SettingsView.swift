@@ -53,6 +53,12 @@ private struct MasterSwitchCard: View {
                 )
                 .font(.system(size: 11))
                 .opacity(0.65)
+                if model.output.isCallRoute {
+                    // Stored now, published when the call ends.
+                    Text(EQText.callNotice)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.secondaryAccent)
+                }
             }
         }
         .tint(Theme.accent)

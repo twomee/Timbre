@@ -45,10 +45,8 @@
   install: Verbose on, restart daemons, look for `renders inside unit` lines,
   and compare Auto vs Mixer with 1 kHz at +6 dB (Mixer louder ⇒ chained).
   No line + same loudness ⇒ parallel, or a pull the hook cannot see.
-- Local builds: `~/theos/sdks/iPhoneOS26.5.sdk` is a dangling symlink (Xcode
-  now ships 27.2). Building against Xcode's SDK compiles the tweak but not the
-  prefs bundle (no private Preferences.framework). Use CI for the .deb, or
-  install a patched SDK into ~/theos/sdks.
+- Local builds: resolved by ADR 0004. With the prefs bundle gone, `make package`
+  builds against Xcode's SDK (see README); no patched SDK is needed.
 - Bass behaviour on headphones/AirPods not yet checked (a route change may
   also change the unit layout: re-capture logs on AirPods).
 
@@ -68,7 +66,7 @@ record the result next to it.
 - [ ] 8. Status: `notifyutil -p com.timbreeq.v2.status-request`, then `notifyutil -g com.timbreeq.v2.status.audiomxd` gives a non-zero word (if `notifyutil` is missing, use the verbose log line).
 - [ ] 9. AirPods with Spatial Audio: still equalized.
 - [x] 10. Drag one band slowly through 0 dB (e.g. -2 to +2) with music playing: listen for a blip as the band drops out of and back into the filter list.
-- [ ] 11. Toggle audiomxd off and on in the pane with music playing: no click; it fades out and back in (status `active` follows).
+- [ ] 11. Toggle audiomxd off and on in the app (Settings tab, Advanced; was the pane) with music playing: no click; it fades out and back in (status `active` follows).
 - [ ] 12. (Optional) Play a file containing a NaN sample: audio continues after at most one muted block; the EQ fades back in.
 
 Results 2026-12-12 (owner, iPhone 15 Pro, iOS 17.1.1, build 1.0.0~engine1 from PR #2 CI): installed and working; no clicks dragging a band through 0 dB; master off/on fades smoothly; EQ still applied after reboot without opening Settings. Items 4-6, 8, 9, 11, 12 not yet run.
@@ -79,7 +77,7 @@ Branch feat/timbre-devices. Install the CI artifact `Timbre-rootless`, respring,
 then check each item and record the result next to it.
 
 - [ ] 1. Speaker after install: no EQ until "EQ on this output" is on.
-- [ ] 2. AirPods connected: the pane shows them. Set Bass Boost, then disconnect: the speaker sound is unaffected.
+- [ ] 2. AirPods connected: the app's EQ header shows them (the pane is gone, ADR 0004). Set Bass Boost, then disconnect: the speaker sound is unaffected.
 - [ ] 3. Reconnect the AirPods: Bass Boost comes back without opening Settings.
 - [ ] 4. Wired or USB: gets its own profile.
 - [ ] 5. A phone call on AirPods: the EQ doesn't switch or glitch, and music after the call still has the AirPods profile.
@@ -89,8 +87,8 @@ then check each item and record the result next to it.
 - [ ] 9. The very first install shows "Now playing through: iPhone Speaker" with "EQ on this output" off.
 - [ ] 10. Console with Verbose on shows no device names or UIDs in plain text (they appear as <private>).
 - [ ] 11. Bluetooth UID normalisation: with Verbose on and the private-data logging profile installed, connect AirPods, play music, then start a call / Siri. In Console, the "[routewatcher]" debug lines ("output port=... uid=... id=...") show the raw A2DP, HFP and LE UIDs (private) - confirm they all normalise to the same `bt.` id (the A2DP "-tacl" and HFP "-tsco" suffixes are dropped).
-- [ ] 12. During a call on the iPhone earpiece (Receiver) the pane edits the iPhone Speaker profile, and during any call route (AirPods HFP or earpiece) the "Now playing through" group's footer reads "Changes apply after the call."
-- [ ] 13. CPU meter: tap Settings > Timbre > Diagnostics > "Check my setup" twice, 10 min apart, once with the phone idle and once with music playing. Record the "Since last check" percentages for audiomxd and Timbre (idle: ______ / ______, music: ______ / ______). Timbre's figure is an upper bound (wall time).
+- [ ] 12. During a call on the iPhone earpiece (Receiver) the app edits the iPhone Speaker profile, and during any call route (AirPods HFP or earpiece) the EQ header and the master switch read "Changes apply after the call." (was the pane's footer; ADR 0004)
+- [ ] 13. CPU meter: in the app, Settings tab > "Check my setup" twice (was the pane's Diagnostics; ADR 0004), 10 min apart, once with the phone idle and once with music playing. Record the "Since last check" percentages for audiomxd and Timbre (idle: ______ / ______, music: ______ / ______). Timbre's figure is an upper bound (wall time).
 
 ## Plan 3 (the Timbre app) - pending device verification
 
@@ -117,10 +115,15 @@ Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
 ## Device feedback (feat/timbre-feedback) - pending device verification
 
 Branch feat/timbre-feedback. Install the CI artifact over the `1.0.0~app1`
-package (an upgrade, not a fresh install), then check each item.
+package (an upgrade, not a fresh install), then check each item. Until Task 4
+bumps the version to `1.0.0~app2`, both builds say `1.0.0~app1`, so Sileo/apt
+will not offer it as an upgrade: install it with `dpkg -i` (or Filza), which
+reinstalls and still removes the old pane's files.
 
 - [ ] 1. No Settings > Timbre entry after the upgrade. Close the Settings app from the app switcher first: a Settings app left running keeps its old list until it restarts. `ls /var/jb/Library/PreferenceBundles /var/jb/Library/PreferenceLoader/Preferences` shows no Timbre files.
 - [ ] 2. The master switch at the top of the app's Settings tab turns the EQ off and on with music playing, and Check my setup agrees.
 - [ ] 3. Quick action, warm: with the app open in the background, touch and hold the icon. It offers "Turn EQ off" while the EQ is on; choosing it silences the EQ at once and the app's switch shows off. The icon then offers "Turn EQ on", which brings it back.
-- [ ] 4. Quick action, cold: close the app from the switcher, then use "Turn EQ off" from the icon. The EQ goes off before the app's UI appears, exactly once (Console, `com.timbreeq` / `quick-actions`: one "shortcut delivered at scene connection" and one "quick action ..." line). Repeat with "Turn EQ on".
+- [ ] 4. Quick action, cold: close the app from the switcher, then use "Turn EQ off" from the icon. The EQ goes off before the app's UI appears, exactly once (Console, `com.timbreeq` / `quick-actions`: "shortcut delivered at scene connection", one "quick action ... (cold): published", then "model built"). Repeat with "Turn EQ on" (shown only while the EQ is off).
+- [ ] 4a. Kept session (ADR 0004): after the upgrade, open the app by tapping the icon, then `killall Timbre` over SSH (do not swipe it away), then use "Turn EQ off" from the icon. It works, and the launch log's "open session ... delegate ..." lines show whether a session was kept and with which delegate. Also try the warm path without ever swiping the app away.
+- [ ] 4b. Static item: right after the upgrade, before opening the app, touch and hold the icon: "Turn EQ off" is there. (On the Simulator it is there on a fresh install before the first launch.)
 - [ ] 5. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.

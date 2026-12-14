@@ -554,8 +554,14 @@ public final class AppModel: ObservableObject {
     /// publisher. A write the store did not keep goes to the status line (the
     /// switch then shows what is stored), and so does a failed publish.
     public func setMasterEnabled(_ on: Bool) {
-        writeGlobal(.ended) { $0.setMasterEnabled(on) }
-        if globals.enabled != on { status = .failure(Message.saveFailed) }
+        writeUnwritten()
+        store.setMasterEnabled(on)
+        globals = store.globals()
+        guard globals.enabled == on else {
+            status = .failure(Message.saveFailed)  // nothing changed: nothing to publish
+            return
+        }
+        succeeded(.ended)
     }
 
     /// A Home Screen quick action. It always writes and publishes, even when

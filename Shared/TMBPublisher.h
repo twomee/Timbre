@@ -47,6 +47,15 @@ extern NSString *const TMBKeyVerbose;
  * queued. */
 + (void)publishForCurrentOutputAsync:(nullable void (^)(BOOL ok))completion;
 
+/* Blocking: publishes the current output's profile now, on the calling
+ * thread, reading the route and the store as they are. A call route publishes
+ * nothing and returns YES, as the async path. For a cold Home Screen quick
+ * action, which must reach the daemons before any UI is built: the caller
+ * runs it on a background queue and waits with its own bound. It never uses
+ * the main queue, so the main thread may wait for it. Same rules as
+ * publishForOutput: never on the main thread, never on the publisher's queue. */
++ (BOOL)publishForCurrentOutput;
+
 /* publishForOutput: has no call-route skip: it publishes whatever output it
  * is given. */
 

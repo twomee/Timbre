@@ -84,6 +84,7 @@ final class AppModelSettingsTests: XCTestCase {
         model.setMasterEnabled(false)
         XCTAssertTrue(model.globals.enabled, "shows what is stored")
         XCTAssertEqual(model.status, .failure(AppModel.Message.saveFailed))
+        XCTAssertTrue(publisher.published.isEmpty, "nothing changed, so nothing is published")
     }
 
     func testPreampIsClampedAndRoundedToSteps() {

@@ -17,6 +17,9 @@ python3 scripts/gen_app_icon.py --check
 # The app's bridging header must name the same headers as the SwiftPM umbrellas.
 python3 scripts/check_bridging_header.py
 
+# SpringBoard writes only seen.*: the tweak calls no other TMBStore writer.
+python3 scripts/check_single_writer.py
+
 pre-commit run --all-files
 
 # Swift format/lint. The Ubuntu CI job sets SKIP=swift-format (the macOS `swift`

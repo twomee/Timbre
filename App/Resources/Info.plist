@@ -53,7 +53,30 @@
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>Timbre.SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>speaker.slash.fill</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Turn EQ off</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.timbreeq.app.off</string>
+		</dict>
+	</array>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

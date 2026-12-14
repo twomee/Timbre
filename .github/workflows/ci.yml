@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - run: ./scripts/lint.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Unit tests
+        run: make -C tests run
+      - name: Unit tests under ASan/UBSan
+        run: make -C tests sanitize
+      - name: Coverage gate (Shared/ >= 80%)
+        run: make -C tests coverage MIN_COVERAGE=80
+
+  # Release build. macOS on purpose: audiomxd/mediaserverd are arm64e and only
+  # Apple clang emits the arm64e ABI that iOS 14+ dyld accepts. Linux
+  # toolchains produce an old-ABI arm64e slice that the daemons refuse to load.
+  build:
+    needs: [lint, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
+      - name: Build rootless package
+        run: make package FINALPACKAGE=1 TARGET=iphone:clang:16.5:15.0
+      # Both binaries load into arm64e processes (the daemons / SpringBoard and
+      # the Settings app); dyld silently refuses either one with the old ABI.
+      - name: Verify arm64e slices use the ptrauth ABI
+        run: |
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/GlobalEQ.dylib
+          python3 scripts/check_arm64e_abi.py .theos/_/var/jb/Library/PreferenceBundles/GlobalEQPrefs.bundle/GlobalEQPrefs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: GlobalEQ-rootless
+          path: packages/*.deb
+          if-no-files-found: error

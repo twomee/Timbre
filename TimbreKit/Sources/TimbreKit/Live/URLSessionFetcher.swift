@@ -1,18 +1,29 @@
 import Foundation
 
 /// The live `Fetching`: an ephemeral `URLSession` (no cookies, no URL cache),
-/// a 15 s timeout, the `Timbre/<version>` User-Agent and no redirects. The
-/// body is read as a stream and abandoned once it passes `maxBytes`.
+/// a 15 s idle timeout (2 min in all), the `Timbre/<version>` User-Agent and
+/// no redirects. It only fetches under `AutoEqPath.base`. The body is read as
+/// a stream and abandoned once it passes `maxBytes`; a body shorter than its
+/// stated length is a network failure, never data.
 ///
-/// Thin glue, untested by design: the policy around it is tested in
-/// AutoEqClientTests with FakeFetcher.
+/// Tested in URLSessionFetcherTests through a URLProtocol stub.
 public final class URLSessionFetcher: Fetching {
     public static let timeout: TimeInterval = 15
+    /// A cap on the whole transfer, so a peer dripping one byte every 14 s
+    /// cannot hold a download open.
+    public static let resourceTimeout: TimeInterval = 120
 
     private let session: URLSession
     private let userAgent: String
+    private let allowedPrefix: String
 
-    public init(userAgent: String = URLSessionFetcher.defaultUserAgent()) {
+    public convenience init(userAgent: String = URLSessionFetcher.defaultUserAgent()) {
+        self.init(userAgent: userAgent, protocolClasses: [])
+    }
+
+    /// `protocolClasses` lets tests answer requests without a network; the
+    /// session is ephemeral and cookie-free either way.
+    init(userAgent: String, protocolClasses: [AnyClass], base: URL = AutoEqPath.base) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
@@ -20,8 +31,13 @@ public final class URLSessionFetcher: Fetching {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = Self.timeout
+        configuration.timeoutIntervalForResource = Self.resourceTimeout
+        if !protocolClasses.isEmpty {
+            configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
+        }
         session = URLSession(configuration: configuration)
         self.userAgent = userAgent
+        allowedPrefix = base.absoluteString
     }
 
     /// `Timbre/<CFBundleShortVersionString>`, no personal data.
@@ -31,6 +47,9 @@ public final class URLSessionFetcher: Fetching {
     }
 
     public func fetch(_ url: URL, etag: String?, maxBytes: Int) async throws -> FetchResult {
+        // Defence in depth: AutoEqPath builds every URL, but the fetcher
+        // refuses anything else on its own.
+        guard url.absoluteString.hasPrefix(allowedPrefix) else { throw AutoEqError.invalidPath }
         var request = URLRequest(url: url, timeoutInterval: Self.timeout)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
@@ -43,19 +62,31 @@ public final class URLSessionFetcher: Fetching {
             case 200: break
             default: throw FetchError.http(http.statusCode)
             }
-            // Content-Length is the encoded size; the stream check below is the real limit.
-            if http.expectedContentLength > Int64(maxBytes) { throw FetchError.tooLarge }
+            let stated = http.expectedContentLength
+            if stated > Int64(maxBytes) { throw FetchError.tooLarge }
 
             var data = Data()
-            data.reserveCapacity(Int(min(max(http.expectedContentLength, 0), Int64(maxBytes))))
+            data.reserveCapacity(Int(min(max(stated, 0), Int64(maxBytes))))
             for try await byte in bytes {
                 guard data.count < maxBytes else { throw FetchError.tooLarge }
                 data.append(byte)
             }
+            // With no content coding, Content-Length is the body's own size;
+            // fewer bytes means the connection was cut. (With gzip it is the
+            // compressed size, so it cannot be compared.)
+            let encoding = http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased()
+            if stated >= 0, encoding == nil || encoding == "identity", Int64(data.count) != stated {
+                throw FetchError.network
+            }
             return .data(data, etag: http.value(forHTTPHeaderField: "ETag"))
+        } catch let error as FetchError {
+            throw error
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
-        } catch is URLError {
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // URLError, or a POSIX/NSError from the stream: no usable response.
             throw FetchError.network
         }
     }

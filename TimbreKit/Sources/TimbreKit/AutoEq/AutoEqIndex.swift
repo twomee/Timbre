@@ -24,12 +24,24 @@ public struct AutoEqEntry: Equatable, Hashable, Sendable {
 ///     - [<name>](./<path>) by <source>[ on <rig>]
 ///
 /// Lines that are not bullets (the header, prose, blank lines) are ignored. A
-/// bullet that does not match, whose path fails `AutoEqPath.validate`, or
-/// whose text is empty, too long or holds control characters, is skipped and
-/// counted.
+/// bullet is skipped and counted when it does not match, is longer than
+/// `maxLineBytes`, has a path that fails `AutoEqPath.validate`, or a name,
+/// source or rig that is empty, longer than `maxFieldBytes`, padded with
+/// spaces, holds a control or format character, or a grapheme of more than 8
+/// scalars. Zero-width characters are removed from the name, source and rig
+/// before those checks (they stay in `path`, which is what is fetched). The
+/// name must equal the model folder, the last path segment, as it does for
+/// every real entry; so a line cannot label one model's file with another
+/// model's name.
+///
+/// The credit is split at the first " on ": no real source contains " on "
+/// (checked against the full index on 2026-12-14).
 public enum AutoEqIndex {
-    /// The longest name, source or rig accepted, in characters.
-    public static let maxFieldLength = 256
+    /// The longest name, source or rig accepted, in UTF-8 bytes.
+    public static let maxFieldBytes = 256
+    /// The longest bullet read at all, in UTF-8 bytes. A real line is under
+    /// 400; the field limits and a fully encoded 512-byte path fit in this.
+    public static let maxLineBytes = 4096
 
     public static func parse(_ data: Data) -> (entries: [AutoEqEntry], skipped: Int) {
         guard var text = String(data: data, encoding: .utf8) else { return ([], 0) }
@@ -39,7 +51,7 @@ public enum AutoEqIndex {
         var skipped = 0
         // `split` on Character treats "\r\n" as one newline.
         for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("- ") {
-            if let entry = parseLine(line) {
+            if line.utf8.count <= maxLineBytes, let entry = parseLine(line) {
                 entries.append(entry)
             } else {
                 skipped += 1
@@ -60,29 +72,42 @@ public enum AutoEqIndex {
             let linkEnd = line.range(of: ") by ", range: nameEnd.upperBound..<line.endIndex)
         else { return nil }
 
-        let name = String(line[line.index(line.startIndex, offsetBy: 3)..<nameEnd.lowerBound])
+        let rawName = String(line[line.index(line.startIndex, offsetBy: 3)..<nameEnd.lowerBound])
         let rawPath = "./" + line[nameEnd.upperBound..<linkEnd.lowerBound]
         let credit = line[linkEnd.upperBound...]
 
-        let source: String
-        let rig: String?
+        let rawSource: Substring
+        let rawRig: Substring?
         if let on = credit.range(of: " on ") {
-            source = String(credit[..<on.lowerBound])
-            rig = String(credit[on.upperBound...])
+            rawSource = credit[..<on.lowerBound]
+            rawRig = credit[on.upperBound...]
         } else {
-            source = String(credit)
-            rig = nil
+            rawSource = credit
+            rawRig = nil
         }
 
         guard let path = AutoEqPath.validate(rawPath),
-            [name, source, rig ?? "x"].allSatisfy(isAcceptableField)
+            let name = displayField(rawName),
+            let source = displayField(String(rawSource)),
+            name == AutoEqText.stripZeroWidth(path[path.count - 1])
         else { return nil }
+        var rig: String?
+        if let rawRig {
+            guard let field = displayField(String(rawRig)) else { return nil }
+            rig = field
+        }
         return AutoEqEntry(name: name, source: source, rig: rig, path: path)
     }
 
-    private static func isAcceptableField(_ text: String) -> Bool {
-        !text.isEmpty && text.count <= maxFieldLength
-            && text.trimmingCharacters(in: .whitespaces) == text
-            && !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    /// The field with zero-width characters removed, or nil if what is left is
+    /// not fit to show.
+    private static func displayField(_ raw: String) -> String? {
+        let text = AutoEqText.stripZeroWidth(raw)
+        guard !text.isEmpty, text.utf8.count <= maxFieldBytes,
+            text.trimmingCharacters(in: .whitespaces) == text,
+            !AutoEqText.hasForbiddenScalar(text),
+            !AutoEqText.hasOverlongGrapheme(text)
+        else { return nil }
+        return text
     }
 }

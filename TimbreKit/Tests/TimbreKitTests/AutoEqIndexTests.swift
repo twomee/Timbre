@@ -46,26 +46,80 @@ final class AutoEqIndexTests: XCTestCase {
 
     func testParseSkipsMalformedBullets() {
         let long = String(repeating: "n", count: 10 * 1024)
-        let text = """
-            - [](./S/M) by S
-            - [Name](./S/M) by
-            - [Name](./S/M)
-            - [Name](./S/M) on rig
-            - [Name](S/M by S
-            - [Name] (./S/M) by S
-            - [\(long)](./S/M) by S
-            - [Name](./S/M) by \(long)
-            - [Name](./S/M) by S on \(long)
-            - [Name](./a%2Fb/c) by S
-            - [Name](./S/M%0A) by S
-            - [Na\u{7}me](./S/M) by S
-            - [Name](./S/M) by S\u{0}
-            - [Ok](./S/Ok) by S
-            """
-        let result = parse(text)
+        let lines = [
+            "- [](./S/N) by S",
+            "- [N](./S/N) by",
+            "- [N](./S/N)",
+            "- [N](./S/N) on rig",
+            "- [N](S/N by S",
+            "- [N] (./S/N) by S",
+            "- [\(long)](./S/\(long)) by S",
+            "- [N](./S/N) by \(long)",
+            "- [N](./S/N) by S on \(long)",
+            "- [N](./a%2Fb/N) by S",
+            "- [N](./S/N%0A) by S",
+            "- [N\u{7}](./S/N%07) by S",
+            "- [N](./S/N) by S\u{0}",
+            "- [N](./S/N) by  S",
+            "- [Other](./S/N) by S",
+            "- [N](./S/N) by \u{200B}",
+        ]
+        let result = parse((lines + ["- [Ok](./S/Ok) by S"]).joined(separator: "\n"))
         XCTAssertEqual(
             result.entries, [AutoEqEntry(name: "Ok", source: "S", rig: nil, path: ["S", "Ok"])])
-        XCTAssertEqual(result.skipped, 13)
+        XCTAssertEqual(result.skipped, lines.count)
+    }
+
+    func testFieldLimitsAreUTF8BytesAndBoundZalgo() {
+        func line(name: String, source: String = "S", rig: String? = nil) -> String {
+            let path = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+            return "- [\(name)](./S/\(path)) by \(source)" + (rig.map { " on \($0)" } ?? "")
+        }
+        // "é" is 2 bytes: 128 of them are 256 bytes (accepted), 129 are not.
+        let fits = String(repeating: "é", count: 128)
+        let over = String(repeating: "é", count: 129)
+        XCTAssertEqual(parse(line(name: "x", source: fits)).entries.count, 1)
+        XCTAssertEqual(parse(line(name: "x", source: over)).skipped, 1)
+        XCTAssertEqual(parse(line(name: "x", rig: fits)).entries.count, 1)
+        XCTAssertEqual(parse(line(name: "x", rig: over)).skipped, 1)
+        XCTAssertEqual(parse(line(name: String(repeating: "x", count: 129))).entries.count, 1)
+        // One grapheme of 100 001 scalars counts as 1 Character: bytes and the
+        // per-grapheme cap both reject it, in any field.
+        let zalgo = "a" + String(repeating: "\u{301}", count: 100_000)
+        XCTAssertEqual(zalgo.count, 1)
+        XCTAssertEqual(parse(line(name: zalgo)).skipped, 1)
+        XCTAssertEqual(parse(line(name: "x", source: zalgo)).skipped, 1)
+        XCTAssertEqual(parse(line(name: "x", rig: zalgo)).skipped, 1)
+        // Short Zalgo: within the byte limit, caught by the 8-scalar cap.
+        let nine = "a" + String(repeating: "\u{301}", count: 8)
+        let eight = "a" + String(repeating: "\u{301}", count: 7)
+        XCTAssertEqual(parse(line(name: "x", source: nine)).skipped, 1)
+        XCTAssertEqual(parse(line(name: "x", source: eight)).entries.count, 1)
+        XCTAssertEqual(parse(line(name: nine)).skipped, 1)
+        // A bullet longer than 4 KB is not read at all.
+        XCTAssertEqual(parse(line(name: "x") + String(repeating: " ", count: 4096)).skipped, 1)
+    }
+
+    func testZeroWidthIsKeptInThePathAndStrippedForDisplay() {
+        let text =
+            "- [Model X\u{200B}](./Lab/HMS%20over-ear/Model%20X%E2%80%8B) by Lab\u{2060} on HMS\n"
+        let result = parse(text)
+        XCTAssertEqual(
+            result.entries,
+            [
+                AutoEqEntry(
+                    name: "Model X", source: "Lab", rig: "HMS",
+                    path: ["Lab", "HMS over-ear", "Model X\u{200B}"])
+            ])
+        let url = AutoEqPath.correctionURL(base: AutoEqPath.base, path: result.entries[0].path)
+        XCTAssertTrue(
+            url.absoluteString.hasSuffix(
+                "Lab/HMS%20over-ear/Model%20X%E2%80%8B/Model%20X%E2%80%8B%20ParametricEQ.txt"),
+            url.absoluteString)
+        // Bidi marks and other format characters are still rejected in the text.
+        for bad in ["\u{200E}", "\u{200F}", "\u{202E}", "\u{E0041}", "\u{AD}", "\u{9B}"] {
+            XCTAssertEqual(parse("- [M](./S/M) by S\(bad)x").skipped, 1, bad.debugDescription)
+        }
     }
 
     func testParseKeepsParenthesesInNamesAndPaths() {

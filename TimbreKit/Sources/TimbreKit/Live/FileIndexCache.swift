@@ -13,6 +13,9 @@ public final class FileIndexCache: IndexCaching {
         var fetchedAt: Date
     }
 
+    /// The largest index plus room for the header.
+    static let maxFileBytes = AutoEqClient.maxIndexBytes + 4096
+
     private static let log = Logger(subsystem: "com.timbreeq", category: "autoeq-cache")
     private let file: URL
 
@@ -29,8 +32,15 @@ public final class FileIndexCache: IndexCaching {
     public func load() -> (data: Data, etag: String?, fetchedAt: Date)? {
         let contents: Data
         do {
+            // Never read more than an index can be: the file is local, but a
+            // stray huge file must not be pulled into memory.
+            let size = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int
+            guard (size ?? 0) <= Self.maxFileBytes else {
+                Self.log.error("AutoEq cache is too large; ignoring it")
+                return nil
+            }
             contents = try Data(contentsOf: file)
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
             return nil
         } catch {
             Self.log.error(

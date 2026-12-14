@@ -11,7 +11,7 @@ public enum AutoEqPath {
     public static let base = URL(
         string: "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/")!
 
-    /// The longest decoded path accepted (segments plus separators).
+    /// The longest decoded path accepted, in UTF-8 bytes (segments plus separators).
     public static let maxLength = 512
 
     /// A path segment may hold any character except a separator.
@@ -38,18 +38,23 @@ public enum AutoEqPath {
         return isValid(segments) ? segments : nil
     }
 
-    /// Whether decoded segments are safe to put in a URL: 2 or 3 of them, none
-    /// empty, `.` or `..`, none holding `/`, `\` or a control character, and
-    /// at most `maxLength` characters joined.
+    /// Whether decoded segments are safe to put in a URL:
+    /// - 2 or 3 of them, at most `maxLength` UTF-8 bytes joined;
+    /// - none holding `/`, `\\`, a control or format character (only the
+    ///   zero-width allowlist of `AutoEqText` passes), or a grapheme of more
+    ///   than 8 scalars;
+    /// - none empty, `.` or `..`, also once zero-width characters are removed,
+    ///   so no hop that strips them can turn a segment into a traversal.
     public static func isValid(_ segments: [String]) -> Bool {
         guard (2...3).contains(segments.count) else { return false }
-        let length = segments.reduce(segments.count - 1) { $0 + $1.count }
-        guard length <= maxLength else { return false }
+        let bytes = segments.reduce(segments.count - 1) { $0 + $1.utf8.count }
+        guard bytes <= maxLength else { return false }
         return segments.allSatisfy { segment in
-            !segment.isEmpty && segment != "." && segment != ".."
-                && !segment.unicodeScalars.contains {
-                    $0 == "/" || $0 == "\\" || CharacterSet.controlCharacters.contains($0)
-                }
+            let visible = AutoEqText.stripZeroWidth(segment)
+            return !visible.isEmpty && visible != "." && visible != ".."
+                && !segment.unicodeScalars.contains { $0 == "/" || $0 == "\\" }
+                && !AutoEqText.hasForbiddenScalar(segment)
+                && !AutoEqText.hasOverlongGrapheme(segment)
         }
     }
 

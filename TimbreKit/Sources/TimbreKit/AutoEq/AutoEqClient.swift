@@ -21,7 +21,9 @@ public enum AutoEqError: Error, Equatable, Sendable {
 /// - otherwise it is refreshed with `If-None-Match`; a 304 keeps the cache
 ///   and restarts its 24 h;
 /// - a failed, oversized or unreadable refresh keeps the last good index, so
-///   search works offline once it has been downloaded;
+///   search works offline once it has been downloaded; so does one with fewer
+///   than half the current entries (a partial body), which is never cached;
+/// - a cache dated in the future (the clock was wrong) counts as stale;
 /// - concurrent callers share one refresh.
 public actor AutoEqClient {
     public static let maxIndexBytes = 5 * 1024 * 1024
@@ -61,7 +63,7 @@ public actor AutoEqClient {
     {
         if let refresh { return await refresh.value }
         loadCacheOnce()
-        if let current, clock().timeIntervalSince(current.fetchedAt) < maxAge {
+        if let current, (0..<maxAge).contains(clock().timeIntervalSince(current.fetchedAt)) {
             return .ready(current.entries)
         }
         let task = Task { await self.refreshIndex() }
@@ -106,12 +108,16 @@ public actor AutoEqClient {
 
         switch result {
         case .notModified:
-            guard var kept = current, let stored = cache.load() else {
-                return keepLastGood(or: .failed(Self.unreadable))
-            }
+            guard var kept = current else { return .failed(Self.unreadable) }
             kept.fetchedAt = now
+            if let stored = cache.load() {
+                cache.save(stored.data, etag: kept.etag, at: now)
+            } else {
+                // The system purged the file: without its bytes the ETag must
+                // not be sent again, so the next refresh downloads it whole.
+                kept.etag = nil
+            }
             current = kept
-            cache.save(stored.data, etag: kept.etag, at: now)
             return .ready(kept.entries)
         case .data(let data, let etag):
             guard data.count <= Self.maxIndexBytes else {
@@ -119,6 +125,11 @@ public actor AutoEqClient {
             }
             let parsed = AutoEqIndex.parse(data)
             guard !parsed.entries.isEmpty else { return keepLastGood(or: .failed(Self.unreadable)) }
+            // A body that lost most of the index (cut short, or a proxy page
+            // with a stray bullet) must not replace a good one or be cached.
+            if let current, parsed.entries.count * 2 < current.entries.count {
+                return .ready(current.entries)
+            }
             lastSkipped = parsed.skipped
             current = Snapshot(entries: parsed.entries, etag: etag, fetchedAt: now)
             cache.save(data, etag: etag, at: now)

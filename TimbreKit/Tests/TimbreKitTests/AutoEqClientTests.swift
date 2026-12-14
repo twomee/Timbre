@@ -67,7 +67,9 @@ final class AutoEqClientTests: XCTestCase {
     private let indexURL = URL(
         string: "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/INDEX.md")!
     private let goodIndex = Data(AutoEqFixtures.index.utf8)
-    private let newerIndex = Data("- [Fresh](./Lab/Fresh) by Lab\n".utf8)
+    private let newerIndex = Data(
+        "- [Fresh](./Lab/Fresh) by Lab\n- [Fresh Two](./Lab/Fresh%20Two) by Lab\n".utf8)
+    private let fresh = ["Fresh", "Fresh Two"]
     private let maxIndex = 5 * 1024 * 1024
 
     private func client(
@@ -95,7 +97,7 @@ final class AutoEqClientTests: XCTestCase {
         let cache = FakeIndexCache((goodIndex, "\"v1\"", start))
         let clock = FakeWallClock(start.addingTimeInterval(86_400))
         let state = await client(fetcher, cache, clock).entries()
-        XCTAssertEqual(names(state), ["Fresh"])
+        XCTAssertEqual(names(state), fresh)
         XCTAssertEqual(
             fetcher.requests, [.init(url: indexURL, etag: "\"v1\"", maxBytes: maxIndex)])
         XCTAssertEqual(cache.current?.data, newerIndex)
@@ -174,7 +176,7 @@ final class AutoEqClientTests: XCTestCase {
         let fetcher = FakeFetcher([.success(.data(newerIndex, etag: "\"v2\""))])
         let cache = FakeIndexCache((Data("garbage".utf8), "\"v1\"", start))
         let state = await client(fetcher, cache, FakeWallClock(start)).entries()
-        XCTAssertEqual(names(state), ["Fresh"])
+        XCTAssertEqual(names(state), fresh)
         XCTAssertEqual(fetcher.requests.map(\.etag), [nil], "no ETag for a cache it cannot read")
     }
 
@@ -195,7 +197,7 @@ final class AutoEqClientTests: XCTestCase {
         async let first = client.entries()
         async let second = client.entries()
         let states = await [first, second]
-        XCTAssertEqual(states.map(names), [["Fresh"], ["Fresh"]])
+        XCTAssertEqual(states.map(names), [fresh, fresh])
         XCTAssertEqual(fetcher.requests.count, 1)
     }
 
@@ -276,4 +278,88 @@ final class AutoEqClientTests: XCTestCase {
         guard case .failed = state else { return XCTFail("got \(state)") }
         XCTAssertEqual(fetcher.requests.map(\.maxBytes), [maxIndex])
     }
+
+    func testIndexAcceptsExactly5MB() async {
+        var data = Data("- [Edge](./Lab/Edge) by Lab\n".utf8)
+        data.append(Data(repeating: 0x0A, count: maxIndex - data.count))
+        XCTAssertEqual(data.count, maxIndex)
+        let cache = FakeIndexCache()
+        let state = await client(
+            FakeFetcher([.success(.data(data, etag: nil))]), cache, FakeWallClock(start)
+        ).entries()
+        XCTAssertEqual(names(state), ["Edge"])
+        XCTAssertEqual(cache.current?.data.count, maxIndex)
+    }
+
+    func testCorrectionAcceptsExactly64KB() async throws {
+        var data = Data("Filter 1: ON PK Fc 100 Hz Gain -2 dB Q 1\n".utf8)
+        data.append(Data(repeating: 0x0A, count: 65536 - data.count))
+        let client = client(
+            FakeFetcher([.success(.data(data, etag: nil))]), FakeIndexCache(), FakeWallClock(start))
+        let entry = AutoEqEntry(name: "M", source: "S", rig: nil, path: ["S", "M"])
+        let parsed = try await client.correction(for: entry)
+        XCTAssertEqual(parsed.filters.count, 1)
+    }
+
+    func testCacheDatedInTheFutureIsStale() async {
+        let fetcher = FakeFetcher([.success(.notModified)])
+        let cache = FakeIndexCache((goodIndex, "\"v1\"", start.addingTimeInterval(365 * 86_400)))
+        let state = await client(fetcher, cache, FakeWallClock(start)).entries()
+        XCTAssertEqual(names(state), ["Zeta One", "Zeta Two", "Zeta Three"])
+        XCTAssertEqual(fetcher.requests.count, 1, "a wrong clock must not freeze the index")
+        XCTAssertEqual(cache.current?.fetchedAt, start)
+    }
+
+    func testNotModifiedAfterTheCacheFileWasPurged() async {
+        // The cache is read once at first use; then iOS purges the file, so the
+        // 304 finds no bytes to re-save.
+        let fetcher = FakeFetcher([
+            .success(.notModified), .success(.data(newerIndex, etag: "\"v2\"")),
+        ])
+        let clock = FakeWallClock(start.addingTimeInterval(2 * 86_400))
+        let client = AutoEqClient(
+            fetcher: fetcher, cache: EmptyingCache(goodIndex, "\"v1\"", start),
+            clock: { clock.now })
+        let kept = await client.entries()
+        XCTAssertEqual(names(kept), ["Zeta One", "Zeta Two", "Zeta Three"])
+        // Within 24 h of that 304: no further request.
+        clock.now = clock.now.addingTimeInterval(3_600)
+        _ = await client.entries()
+        XCTAssertEqual(fetcher.requests.count, 1)
+        // After 24 h: a full download, without the ETag whose bytes are gone.
+        clock.now = clock.now.addingTimeInterval(86_400)
+        let refreshed = await client.entries()
+        XCTAssertEqual(names(refreshed), fresh)
+        XCTAssertEqual(fetcher.requests.map(\.etag), ["\"v1\"", nil])
+    }
+
+    func testPartialIndexNeverReplacesOrIsCached() async {
+        // One surviving bullet out of three: a cut-short body or a proxy page.
+        let partial = Data(
+            "- [Zeta One](./Lab%20Alpha/rig%20x/Zeta%20One) by Lab Alpha on rig\n".utf8)
+        let fetcher = FakeFetcher([.success(.data(partial, etag: "\"full\""))])
+        let cache = FakeIndexCache((goodIndex, "\"v1\"", start))
+        let state = await client(fetcher, cache, FakeWallClock(start.addingTimeInterval(86_400)))
+            .entries()
+        XCTAssertEqual(names(state), ["Zeta One", "Zeta Two", "Zeta Three"])
+        XCTAssertEqual(cache.saves, 0)
+        XCTAssertEqual(cache.current?.etag, "\"v1\"")
+    }
+}
+
+/// A cache whose file disappears after the first read, as when iOS purges Caches.
+final class EmptyingCache: IndexCaching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: (data: Data, etag: String?, fetchedAt: Date)?
+
+    init(_ data: Data, _ etag: String?, _ date: Date) { stored = (data, etag, date) }
+
+    func load() -> (data: Data, etag: String?, fetchedAt: Date)? {
+        lock.withLock {
+            defer { stored = nil }
+            return stored
+        }
+    }
+
+    func save(_ data: Data, etag: String?, at: Date) {}
 }

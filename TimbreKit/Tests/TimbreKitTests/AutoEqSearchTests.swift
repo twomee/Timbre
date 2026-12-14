@@ -45,4 +45,21 @@ final class AutoEqSearchTests: XCTestCase {
         let b = AutoEqEntry(name: "Same", source: "B", rig: "r", path: ["B", "r", "Same"])
         XCTAssertEqual(AutoEqSearch.search("same", in: [a, b]), [a, b])
     }
+
+    func testSearchIgnoresZeroWidthOnBothSides() {
+        let plain = entry("Model X")
+        let hidden = AutoEqEntry(name: "Mo\u{200B}del Y", source: "S", rig: nil, path: ["S", "Y"])
+        XCTAssertEqual(AutoEqSearch.search("model x", in: [plain, hidden]), [plain])
+        XCTAssertEqual(
+            AutoEqSearch.search("model\u{200B} x\u{FEFF}", in: [plain, hidden]), [plain])
+        XCTAssertEqual(AutoEqSearch.search("model y", in: [plain, hidden]), [hidden])
+        XCTAssertEqual(AutoEqSearch.search("\u{200B}", in: [plain, hidden]), [])
+    }
+
+    func testSearchIndexReusesKeys() {
+        let index = AutoEqSearchIndex(["Acme One", "Acme Two"].map(entry))
+        XCTAssertEqual(index.search("two").map(\.name), ["Acme Two"])
+        XCTAssertEqual(index.search("acme", limit: 1).map(\.name), ["Acme One"])
+        XCTAssertEqual(index.entries.count, 2)
+    }
 }

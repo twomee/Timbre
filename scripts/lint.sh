@@ -8,13 +8,6 @@ if ! command -v pre-commit >/dev/null; then
 	exit 1
 fi
 
-# Root.plist is generated; fail if someone edited it by hand.
-python3 scripts/gen_root_plist.py >/dev/null
-if ! git diff --quiet -- Prefs/Resources/Root.plist; then
-	echo "Prefs/Resources/Root.plist is out of date with scripts/gen_root_plist.py" >&2
-	[[ "${1:-}" == "--fix" ]] || exit 1
-fi
-
 # The app icon is generated too; fail if the PNGs drift from the script.
 if [[ "${1:-}" == "--fix" ]]; then
 	python3 scripts/gen_app_icon.py >/dev/null

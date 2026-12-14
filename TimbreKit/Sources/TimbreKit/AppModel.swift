@@ -152,8 +152,7 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// The Sound's name by TMBStore's rule, shared with the Settings pane
-    /// (`SoundNaming`). Looks in `presets` first (already read), and reads the
+    /// The Sound's name by TMBStore's rule (`SoundNaming`). Looks in `presets` first (already read), and reads the
     /// stored presets only for one hidden from the list.
     private func presetName(_ id: String) -> String {
         let stored =
@@ -549,6 +548,21 @@ public final class AppModel: ObservableObject {
     public enum Daemon: Equatable {
         case audiomxd
         case mediaserverd
+    }
+
+    /// The master switch: saved, then published through the coalescing
+    /// publisher. A write the store did not keep goes to the status line (the
+    /// switch then shows what is stored), and so does a failed publish.
+    public func setMasterEnabled(_ on: Bool) {
+        writeGlobal(.ended) { $0.setMasterEnabled(on) }
+        if globals.enabled != on { status = .failure(Message.saveFailed) }
+    }
+
+    /// A Home Screen quick action. It always writes and publishes, even when
+    /// the switch already matches: it is the safety net, so it re-sends the
+    /// stored state in case an earlier publish failed.
+    public func perform(_ action: QuickAction) {
+        setMasterEnabled(action.enables)
     }
 
     public func setAutoPreamp(_ on: Bool) {

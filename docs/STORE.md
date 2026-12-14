@@ -1,7 +1,7 @@
 # Settings store schema
 
 The settings store is the preference domain `com.timbreeq.prefs`. This page is
-the contract: the tweak, the Settings pane and the Swift app all read exactly these keys;
+the contract: the tweak and the Swift app read exactly these keys;
 who may write them is the next section. The Objective-C implementation is `Shared/TMBStore.{h,m}`.
 
 ```
@@ -30,7 +30,7 @@ user presets (see below) and are never migrated.
 
 | Key                          | Writer                       |
 | ---------------------------- | ---------------------------- |
-| `enabled`                    | the pane only                |
+| `enabled`                    | the app only                 |
 | other global keys            | the app only                 |
 | `profile.<deviceId>`         | the app only                 |
 | `presets.user`               | the app only                 |
@@ -39,11 +39,11 @@ user presets (see below) and are never migrated.
 
 The app is the single writer of profiles and presets, so their
 read-modify-write updates (for example of the whole `presets.user` array) can
-never lose an update to a second writer. The Settings pane shows the playing
-output and its sound, opens the app, runs "Check my setup" and writes only the
-master switch `enabled`, a single scalar, through its switch cell. TMBStore has
-no setter for `enabled`, so the app cannot write it by mistake. SpringBoard
-writes only `seen.*`, so a route change can never overwrite an edit.
+never lose an update to a second writer. The app writes every key except
+`seen.*`, the master switch `enabled` included: its Settings switch and its
+Home Screen quick actions call `-[TMBStore setMasterEnabled:]`. There is no
+Settings pane (ADR 0004). SpringBoard writes only `seen.*`, so a route change
+can never overwrite an edit.
 
 ## Global keys
 
@@ -106,8 +106,7 @@ every profile that used it, so they fall back to Flat. Entries with a malformed 
 or without a `filters` array are skipped. Built-in IDs may not appear here.
 
 The Sound's display name follows one rule, `+[TMBStore
-soundNameForPresetId:storedName:]`, used by the Settings pane and the app
-alike: the preset's name; "Untitled" for a blank name; "Custom" for a
+soundNameForPresetId:storedName:]`, which TimbreKit's `SoundNaming` mirrors: the preset's name; "Untitled" for a blank name; "Custom" for a
 `user.custom.<deviceId>` id that is not stored (the next edit re-creates it);
 "Missing preset" for any other id that is not stored (it plays flat).
 

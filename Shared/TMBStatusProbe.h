@@ -1,18 +1,32 @@
 /*
- * TMBStatusProbe - the request/reply half of "Check my setup", shared by the
- * Settings pane and the app: zero the daemons' reply words, post the status
- * request, wait for the replies (300 ms at most) and read the words.
+ * TMBStatusProbe - the request/reply half of the app's "Check my setup": zero
+ * the daemons' reply words, post the status request, wait for the replies
+ * (300 ms at most) and read the words. TimbreKit turns them into advice.
  *
- * notifyd keeps one state per name for the whole device, so two askers (the
- * pane and the app) would clear each other's replies. A check therefore holds
+ * notifyd keeps one state per name for the whole device, so two askers (two
+ * app processes, or a debugging tool) would clear each other's replies. A check therefore holds
  * a cross-process lock (flock on TMB_CHECK_LOCK_PATH, never waited for) from
  * clearing the words to reading them; a second asker gets "busy" instead.
  */
 #import <Foundation/Foundation.h>
 
-#import "TMBDiagnostics.h"
-
 NS_ASSUME_NONNULL_BEGIN
+
+/* One daemon's two state words from a single check. A zero status word means
+ * the daemon did not reply; a zero cpu word means it sent no CPU numbers. */
+@interface TMBDaemonSample : NSObject
+@property(nonatomic, readonly, copy) NSString *name;
+@property(nonatomic, readonly) uint64_t statusWord;
+@property(nonatomic, readonly) uint64_t cpuWord;
+/* When the words were read (seconds on a clock that keeps running during sleep: CLOCK_MONOTONIC).
+ */
+@property(nonatomic, readonly) NSTimeInterval uptime;
+- (instancetype)initWithName:(NSString *)name
+                  statusWord:(uint64_t)statusWord
+                     cpuWord:(uint64_t)cpuWord
+                      uptime:(NSTimeInterval)uptime NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
 
 #define TMB_CHECK_LOCK_PATH "/var/mobile/Library/Caches/com.timbreeq.check.lock"
 

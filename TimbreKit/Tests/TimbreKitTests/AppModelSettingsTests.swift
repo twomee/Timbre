@@ -62,6 +62,30 @@ final class AppModelSettingsTests: XCTestCase {
         XCTAssertNil(model.status)
     }
 
+    /// The master switch (Settings): saved, then published once; a refused
+    /// write goes to the status line.
+    func testMasterSwitchSavesThenPublishes() {
+        let model = makeModel()
+        var enabledAtPublish: [Bool] = []
+        publisher.onPublish = { [unowned self] _ in enabledAtPublish.append(store.global.enabled) }
+        model.setMasterEnabled(false)
+        XCTAssertFalse(store.global.enabled)
+        XCTAssertFalse(model.globals.enabled)
+        XCTAssertEqual(enabledAtPublish, [false])
+        model.setMasterEnabled(true)
+        XCTAssertTrue(model.globals.enabled)
+        XCTAssertEqual(enabledAtPublish, [false, true])
+        XCTAssertNil(model.status)
+    }
+
+    func testMasterSwitchRefusedWriteGoesToTheStatusLine() {
+        store.refusesMasterWrites = true
+        let model = makeModel()
+        model.setMasterEnabled(false)
+        XCTAssertTrue(model.globals.enabled, "shows what is stored")
+        XCTAssertEqual(model.status, .failure(AppModel.Message.saveFailed))
+    }
+
     func testPreampIsClampedAndRoundedToSteps() {
         let model = makeModel()
         model.setPreamp(-30, phase: .ended)

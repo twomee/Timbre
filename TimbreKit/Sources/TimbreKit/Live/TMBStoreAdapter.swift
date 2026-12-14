@@ -105,6 +105,7 @@ public final class TMBStoreAdapter: SettingsStoring {
             verbose: input.verbose != 0)
     }
 
+    public func setMasterEnabled(_ on: Bool) { store.setMasterEnabled(on) }
     public func setAutoPreamp(_ on: Bool) { store.setAutoPreamp(on) }
     public func setPreamp(_ db: Double) { store.setPreamp(db) }
     public func setTarget(_ target: ProcessingTarget) { store.setTarget(target.rawValue) }

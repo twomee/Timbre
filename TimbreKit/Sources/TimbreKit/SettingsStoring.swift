@@ -66,7 +66,7 @@ public enum ProcessingTarget: Int, CaseIterable, Equatable {
 public struct GlobalSettings: Equatable {
     public static let preampRange: ClosedRange<Double> = -24...6
 
-    /// The master switch (the Settings pane writes it; the app only reads it).
+    /// The master switch (the app's Settings switch and its Home Screen quick actions).
     public var enabled: Bool
     public var autoPreamp: Bool
     /// dB, used when `autoPreamp` is off.
@@ -123,8 +123,9 @@ public protocol SettingsStoring: AnyObject {
     func rememberedOutputs() -> [RememberedOutput]
     func forget(deviceId: String)
 
-    // Globals (the app is their only writer, except `enabled`)
+    // Globals (the app is their only writer)
     func globals() -> GlobalSettings
+    func setMasterEnabled(_ on: Bool)
     func setAutoPreamp(_ on: Bool)
     /// Clamped to -24...+6; a non-finite value is refused.
     func setPreamp(_ db: Double)

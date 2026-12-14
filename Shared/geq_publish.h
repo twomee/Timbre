@@ -3,7 +3,7 @@
  * layers (an AutoEq correction + a "sound" preset) into the single filter list
  * and preamp sent to the audio daemons, and serialises concurrent publishers.
  *
- * Not realtime code: publishers run in the Settings pane / SpringBoard / app.
+ * Not realtime code: publishers run in SpringBoard and the app.
  */
 #ifndef GEQ_PUBLISH_H
 #define GEQ_PUBLISH_H

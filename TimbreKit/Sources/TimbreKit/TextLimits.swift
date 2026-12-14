@@ -25,8 +25,8 @@ public enum TextLimits {
     }
 }
 
-/// The name shown for a Sound: TMBStore's rule, the one the Settings pane
-/// uses too. `storedName` is the name of the preset with that id, or nil
+/// The name shown for a Sound: TMBStore's rule
+/// (`+[TMBStore soundNameForPresetId:storedName:]`). `storedName` is the name of the preset with that id, or nil
 /// when there is none ("Untitled" for a blank name, "Custom" for a missing
 /// device Custom preset, "Missing preset" otherwise).
 public enum SoundNaming {

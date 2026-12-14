@@ -103,13 +103,24 @@ Branch feat/timbre-app. Install the CI artifact `Timbre-rootless` (version
 - [ ] 4. A Sound that would make 25 filters is refused, with the message.
 - [ ] 5. Import the file and paste text with an AutoEq correction; the curve shows the dashed correction; the sound changes.
 - [ ] 6. In Check my setup, the advice is correct with music playing and idle, and the CPU line shows a small share (record the numbers: idle ______ / ______, music ______ / ______).
-- [ ] 7. The pane shows only the master switch, the current output and sound, Open Timbre and Check my setup.
+- [ ] 7. ~~The pane shows only the master switch...~~ Superseded: the pane was removed (ADR 0004); see "Device feedback" below.
 - [ ] 8. Reboot: the EQ comes back without opening the app.
 - [ ] 9. Pan versus pinch on a real device: one finger drags a point, two fingers pinch the Q, and neither gesture fires the other.
-- [ ] 10. The pane and the app do not run Check my setup at the same time: start one in each; one of them reports "Another check is running", and neither shows the other's old answer.
+- [ ] 10. (Pane removed in ADR 0004: now only two app instances can race; keep as a low-priority check.) The pane and the app do not run Check my setup at the same time: start one in each; one of them reports "Another check is running", and neither shows the other's old answer.
 - [ ] 11. The file picker imports a real ParametricEQ.txt (from Files) and the curve shows its correction.
 - [ ] 12. The arm64-only platform app launches on the arm64e phone under Dopamine and stays open (not killed by AMFI or the trust cache). Check this before anything else in the app.
 - [ ] 13. Uninstall removes the icon: `apt remove com.timbreeq.tweak` (or Sileo) leaves no Timbre icon on the home screen, and the install log shows no `uicache -u` error. Reinstall afterwards.
-- [ ] 14. Toggle the master switch in Settings → Timbre, return to the app and run Check my setup: its answer agrees with the switch (no false "your last change wasn't applied").
+- [ ] 14. Toggle the master switch (now in the app's Settings tab), then run Check my setup: its answer agrees with the switch (no false "your last change wasn't applied").
 - [ ] 15. Changes made in the app reach the daemons without a respring: drag a point, rename a preset's Sound, remove a correction, and hear each one at once (cfprefsd carries the writes; nothing calls `synchronize`).
 - [ ] 16. Rename and delete a user preset from its chip's long-press menu; delete asks first. Remove a correction from the Correction row's long-press menu; the dashed line goes away and the sound changes.
+
+## Device feedback (feat/timbre-feedback) - pending device verification
+
+Branch feat/timbre-feedback. Install the CI artifact over the `1.0.0~app1`
+package (an upgrade, not a fresh install), then check each item.
+
+- [ ] 1. No Settings > Timbre entry after the upgrade. Close the Settings app from the app switcher first: a Settings app left running keeps its old list until it restarts. `ls /var/jb/Library/PreferenceBundles /var/jb/Library/PreferenceLoader/Preferences` shows no Timbre files.
+- [ ] 2. The master switch at the top of the app's Settings tab turns the EQ off and on with music playing, and Check my setup agrees.
+- [ ] 3. Quick action, warm: with the app open in the background, touch and hold the icon. It offers "Turn EQ off" while the EQ is on; choosing it silences the EQ at once and the app's switch shows off. The icon then offers "Turn EQ on", which brings it back.
+- [ ] 4. Quick action, cold: close the app from the switcher, then use "Turn EQ off" from the icon. The EQ goes off before the app's UI appears, exactly once (Console, `com.timbreeq` / `quick-actions`: one "shortcut delivered at scene connection" and one "quick action ..." line). Repeat with "Turn EQ on".
+- [ ] 5. Record the iOS version these ran on (target: 17.1.1; iOS 15–16 if available): ______.

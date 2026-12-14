@@ -2,7 +2,7 @@ import UIKit
 
 /// Runs each check inside a background task, so an app sent to the
 /// background mid-check is not suspended while it holds the cross-process
-/// check lock (the pane would then say "Another check is running" until the
+/// check lock (another asker would then get "Another check is running" until the
 /// app resumes). A check takes at most ~300 ms, well inside the grace period;
 /// if the system expires the task anyway, the lock is released and the task
 /// ended at once.

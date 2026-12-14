@@ -74,7 +74,7 @@ jobs:
       - uses: Randomblock1/theos-action@184d67154adbc25eb9b11694b9a51fdb55dee51d # v1
       - name: Objective-C store tests
         run: make objc-test
-      # The tweak and Prefs bundle build against Theos' patched 16.5 SDK; the app
+      # The tweak builds against Theos' 16.5 SDK (public frameworks only); the app
       # (Swift/SwiftUI, deployment target iOS 15.0) against the runner Xcode's own
       # iOS SDK (App/Makefile). Print the toolchain so a change is visible here.
       - name: Toolchain
@@ -96,19 +96,23 @@ jobs:
         run: |
           for f in var/jb/Applications/Timbre.app/Timbre \
                    var/jb/Applications/Timbre.app/Info.plist \
-                   var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib \
-                   var/jb/Library/PreferenceBundles/TimbrePrefs.bundle/TimbrePrefs; do
+                   var/jb/Library/MobileSubstrate/DynamicLibraries/Timbre.dylib; do
             grep -qx "$f" contents.txt || { echo "missing from the .deb: $f"; cat contents.txt; exit 1; }
           done
+          # The Settings pane is gone (ADR 0004): nothing may install into
+          # PreferenceLoader or PreferenceBundles any more.
+          if grep -E '^var/jb/Library/(PreferenceLoader|PreferenceBundles)/.' contents.txt; then
+            echo "the .deb still ships a Settings pane"; exit 1
+          fi
       # Code injected into an arm64e process (the dylib into audiomxd /
-      # mediaserverd, the Prefs bundle into Preferences) needs a ptrauth-ABI
+      # mediaserverd / SpringBoard) needs a ptrauth-ABI
       # arm64e slice; dyld silently refuses the old ABI. The app is its own
       # process and ships arm64 only, so it is the one allow-listed exception.
       # Every Mach-O is found by magic number, so a new binary is covered
-      # without editing this step; at least three ship today.
+      # without editing this step; two ship today (the dylib and the app).
       - name: Verify arm64e slices use the ptrauth ABI
         run: |
-          python3 scripts/check_arm64e_abi.py --tree deb/data --min-count 3 \
+          python3 scripts/check_arm64e_abi.py --tree deb/data --min-count 2 \
             --allow-arm64-only var/jb/Applications/Timbre.app/Timbre
       - name: Verify the app is arm64 only
         run: test "$(lipo -archs deb/data/var/jb/Applications/Timbre.app/Timbre)" = arm64

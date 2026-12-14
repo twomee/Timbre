@@ -39,8 +39,7 @@ public struct CpuBaseline {
     }
 }
 
-/// The baselines for the CPU share "since the last check", per daemon, as
-/// the pane keeps them: each daemon's last sample that carried CPU numbers
+/// The baselines for the CPU share "since the last check", per daemon: each daemon's last sample that carried CPU numbers
 /// and when it was taken (seconds on a clock that keeps running while the
 /// device sleeps). A daemon that misses a check keeps its older sample.
 public struct DiagnosticsHistory {

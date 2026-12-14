@@ -20,7 +20,6 @@
 #include "../Shared/geq_status.h"
 #include "../Shared/geq_wire.h"
 
-#import "../Shared/TMBDiagnostics.h"
 #import "../Shared/TMBOutput.h"
 #import "../Shared/TMBOutputs.h"
 #import "../Shared/TMBPaneSupport.h"

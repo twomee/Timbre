@@ -1,7 +1,7 @@
 /*
  * geq_settings - names shared by the Settings UI and the daemons that are not
  * part of the wire format (geq_wire.h): the preference domain, the target
- * policy enum and the Settings pane's presets.
+ * policy enum and the built-in presets.
  */
 #ifndef GEQ_SETTINGS_H
 #define GEQ_SETTINGS_H

@@ -216,7 +216,7 @@ static atomic_bool gUnknownPresetLogged;
 @implementation TMBPublisher
 
 /* The one place the current output is turned into a config, for both the
- * sync (SpringBoard boot) and async (pane) paths. NO when the current output
+ * sync (SpringBoard boot) and async (app) paths. NO when the current output
  * is a call route (BluetoothHFP, Receiver): nothing is published, so a call
  * never switches the playback EQ; the daemons keep the previous config and
  * the route watcher republishes when the call ends. Any thread. */

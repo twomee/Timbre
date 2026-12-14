@@ -14,8 +14,8 @@ extension OutputKind {
 }
 
 extension OutputInfo {
-    /// The output the app edits for the current route, by the pane's rules
-    /// (TMBPaneSupport): no route is the speaker, and a call on the earpiece
+    /// The output the app edits for the current route, by TMBPaneSupport's
+    /// rules: no route is the speaker, and a call on the earpiece
     /// edits the speaker profile. `isCallRoute` is the route's own.
     public init(editableFor route: TMBOutput?) {
         let editable = TMBPaneSupport.editableOutput(forCurrent: route)

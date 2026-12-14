@@ -151,6 +151,13 @@ final class FakeStore: SettingsStoring {
     }
 
     func globals() -> GlobalSettings { global }
+
+    /// Makes every master-switch write a no-op, as a store that lost it.
+    var refusesMasterWrites = false
+    func setMasterEnabled(_ on: Bool) {
+        guard !refusesMasterWrites else { return }
+        global.enabled = on
+    }
     func setAutoPreamp(_ on: Bool) { global.autoPreamp = on }
 
     func setPreamp(_ db: Double) {

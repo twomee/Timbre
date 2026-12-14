@@ -5,7 +5,7 @@
  * follows too); this class is the Objective-C implementation of it.
  *
  * Not realtime code. Decoding is defensive: the domain is plain plist data
- * that the pane, the app, or a human with a text editor may have written, so
+ * that an older version, the app, or a human with a text editor may have written, so
  * a wrong type means the key's default and a bad entry is skipped and logged,
  * never fatal. Every write goes through the injected NSUserDefaults.
  */
@@ -47,7 +47,7 @@ enum {
  * "builtin.bass-boost"). The single place the slug rule lives. */
 + (NSString *)builtinPresetIdForName:(const char *)name;
 
-/* The name shown for a Sound: the one rule the pane and the app share. `name`
+/* The name shown for a Sound: the one rule TimbreKit's SoundNaming mirrors. `name`
  * is the stored name of the preset with this id, or nil when there is none.
  * A blank stored name reads "Untitled"; a missing "user.custom.<deviceId>"
  * preset reads "Custom" (the next edit re-creates it); any other missing id
@@ -77,7 +77,7 @@ enum {
  * unknown id; *out is then left untouched. */
 - (BOOL)soundFilters:(geq_filter_set *)out forPresetId:(nullable NSString *)presetId;
 
-/* Writers for the app (the pane writes only the global `enabled`). An empty deviceId is a no-op.
+/* Writers for the app. An empty deviceId is a no-op.
  * `kind` only decides the defaults of keys the profile does not have yet. */
 - (void)setProfileEnabled:(BOOL)enabled forDeviceId:(NSString *)deviceId kind:(geq_device_kind)kind;
 - (void)setSoundPresetId:(NSString *)presetId
@@ -150,8 +150,9 @@ enum {
 #pragma mark - Globals (app)
 
 /* Each setter stores its value clamped to the range in docs/STORE.md. A
- * non-finite preamp is refused. There is no setter for the master `enabled`:
- * the pane's switch cell is its only writer (single-writer rule). */
+ * non-finite preamp is refused. The app is the single writer of every global,
+ * the master `enabled` included (its switch and its Home Screen quick actions). */
+- (void)setMasterEnabled:(BOOL)enabled;
 - (void)setAutoPreamp:(BOOL)autoPreamp;
 - (void)setPreamp:(double)preampDb;
 - (void)setTarget:(NSInteger)target;

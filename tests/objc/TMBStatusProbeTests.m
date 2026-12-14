@@ -9,6 +9,8 @@
 
 #include "TMBStatusProbe.h"
 #include "check.h"
+#include "geq_cpu.h"
+#include "geq_status.h"
 #include "geq_wire.h"
 
 int g_failures, g_checks;

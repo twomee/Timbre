@@ -599,7 +599,7 @@ static void testGlobalSettersClamp(void)
 	[gStore setAudiomxd:NO];
 	[gStore setMediaserverd:NO];
 	[gStore setVerbose:YES];
-	[gDefaults setBool:NO forKey:@"enabled"]; /* the pane's PSSwitchCell writes it */
+	[gStore setMasterEnabled:NO];
 	geq_profile_input in = [gStore globalInput];
 	CHECK(!in.auto_preamp && !in.process_audiomxd && !in.process_mediaserverd);
 	CHECK(in.verbose && !in.enabled);
@@ -780,34 +780,33 @@ static void testBuiltinPresetsListsEveryBuiltin(void)
 	tearDownSuite();
 }
 
-/* The pane is read-only except for the master switch: a source-level guard so
- * the single-writer rule of docs/STORE.md cannot regress. */
-static void testPaneWritesOnlyEnabled(void)
+/* The app's master switch and quick actions write the global `enabled`, and
+ * nothing else: the profiles keep their own switches. */
+static void testSetMasterEnabledRoundTrips(void)
 {
-	NSString *dir =
-	        [[NSString stringWithUTF8String:__FILE__] stringByDeletingLastPathComponent];
-	NSString *path =
-	        [dir stringByAppendingPathComponent:@"../../Prefs/GEQRootListController.m"];
-	NSString *src = [NSString stringWithContentsOfFile:path
-	                                          encoding:NSUTF8StringEncoding
-	                                             error:NULL];
-	CHECK(src.length > 0);
-	for (NSString *banned in @[
-		     @"setProfileEnabled", @"setSoundPresetId", @"saveCustomBands",
-		     @"addUserPreset", @"setUserPresetFilters", @"setCorrection", @"forgetDeviceId",
-		     @"setPreamp", @"setTarget"
-	     ])
-		CHECK([src rangeOfString:banned].location == NSNotFound);
+	setUpSuite();
+	CHECK([gStore globalInput].enabled == 1); /* absent: on */
+	[gStore setProfileEnabled:YES forDeviceId:@"bt1" kind:GEQ_DEVICE_BLUETOOTH];
+	NSDictionary *profileBefore = [gDefaults dictionaryForKey:@"profile.bt1"];
 
-	/* The plist binds no key but the master switch. */
-	NSString *plistPath =
-	        [dir stringByAppendingPathComponent:@"../../Prefs/Resources/Root.plist"];
-	NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:plistPath];
-	CHECK(root != nil);
-	NSMutableSet *keys = [NSMutableSet set];
-	for (NSDictionary *item in root[@"items"])
-		if (item[@"key"]) [keys addObject:item[@"key"]];
-	CHECK([keys isEqualToSet:[NSSet setWithObject:@"enabled"]]);
+	[gStore setMasterEnabled:NO];
+	CHECK([gStore globalInput].enabled == 0);
+	CHECK([[gDefaults objectForKey:@"enabled"] isEqual:@NO]);
+	[gStore setMasterEnabled:NO]; /* idempotent */
+	CHECK([gStore globalInput].enabled == 0);
+	[gStore setMasterEnabled:YES];
+	CHECK([gStore globalInput].enabled == 1);
+	CHECK([[gDefaults objectForKey:@"enabled"] isEqual:@YES]);
+
+	/* Only `enabled` changed: the profile is untouched. */
+	CHECK([[gDefaults dictionaryForKey:@"profile.bt1"] isEqual:profileBefore]);
+	CHECK([gStore profileForDeviceId:@"bt1" kind:GEQ_DEVICE_BLUETOOTH].enabled);
+
+	/* A corrupt stored value is overwritten by the next write. */
+	[gDefaults setObject:@"junk" forKey:@"enabled"];
+	[gStore setMasterEnabled:NO];
+	CHECK([gStore globalInput].enabled == 0);
+	tearDownSuite();
 }
 
 /* Free text is trimmed and capped (docs/STORE.md): preset names at 64 UTF-16
@@ -855,7 +854,7 @@ static void testFreeTextIsCapped(void)
 	tearDownSuite();
 }
 
-/* One naming rule for the Sound, shared by the pane and the app. */
+/* One naming rule for the Sound (TimbreKit's SoundNaming mirrors it). */
 static void testSoundNameRule(void)
 {
 	CHECK([[TMBStore soundNameForPresetId:@"user.a"
@@ -895,7 +894,7 @@ int main(void)
 		RUN(testAppReadsAreSanitized);
 		RUN(testSetUserPresetFiltersUpserts);
 		RUN(testBuiltinPresetsListsEveryBuiltin);
-		RUN(testPaneWritesOnlyEnabled);
+		RUN(testSetMasterEnabledRoundTrips);
 		RUN(testFreeTextIsCapped);
 		RUN(testSoundNameRule);
 	}

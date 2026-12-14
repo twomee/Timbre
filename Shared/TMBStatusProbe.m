@@ -23,6 +23,25 @@ static os_log_t ProbeLog(void)
 	return log;
 }
 
+@implementation TMBDaemonSample
+
+- (instancetype)initWithName:(NSString *)name
+                  statusWord:(uint64_t)statusWord
+                     cpuWord:(uint64_t)cpuWord
+                      uptime:(NSTimeInterval)uptime
+{
+	self = [super init];
+	if (self) {
+		_name = [name copy];
+		_statusWord = statusWord;
+		_cpuWord = cpuWord;
+		_uptime = uptime;
+	}
+	return self;
+}
+
+@end
+
 @interface TMBCheckResult ()
 - (instancetype)initWithBusy:(BOOL)busy samples:(NSArray<TMBDaemonSample *> *)samples;
 @property(nonatomic, readwrite) BOOL hasWireGeneration;

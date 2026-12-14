@@ -740,6 +740,11 @@ static NSIndexSet *TMBIndexesOfUserPreset(NSString *presetId, NSArray *list)
 
 #pragma mark - global setters (app)
 
+- (void)setMasterEnabled:(BOOL)enabled
+{
+	[_defaults setBool:enabled forKey:kEnabled];
+}
+
 - (void)setAutoPreamp:(BOOL)autoPreamp
 {
 	[_defaults setBool:autoPreamp forKey:kAutoPreamp];

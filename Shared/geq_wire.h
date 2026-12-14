@@ -1,6 +1,6 @@
 /*
- * geq_wire - wire format v2: the settings contract between publishers (Settings
- * pane, SpringBoard, apps) and the sandboxed audio daemons, carried over notifyd.
+ * geq_wire - wire format v2: the settings contract between publishers (the
+ * app, SpringBoard) and the sandboxed audio daemons, carried over notifyd.
  *
  * notify_set_state()/notify_get_state() carry one uint64_t per notify name. v2
  * uses one name for the header and one per filter slot (24 slots), so a config

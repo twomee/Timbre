@@ -246,9 +246,10 @@ In Sileo, add `https://twomee.github.io/Timbre/`, install Timbre EQ, respring.
 
 ## Before the first tag (recommended)
 
-The workflows have only been checked locally (YAML parse, the step scripts run
-by hand; actionlint was not available). After step 5, run `actionlint` (and
-`zizmor` if you like) locally. Let the beta tag (`v1.0.0-beta1`) be the first
+`ci.yml` and `security.yml` have run green on GitHub; `release.yml` has not run
+yet. actionlint (with ShellCheck on the `run:` scripts) now runs as a
+pre-commit hook, so `scripts/lint.sh`, local CI and the CI lint job all check
+every workflow; `zizmor` is an optional extra security pass. Let the beta tag (`v1.0.0-beta1`) be the first
 real run: watch it, and if publishing fails, fix it on `main`, delete the tag
 (`git push origin :refs/tags/v1.0.0-beta1`), and tag again. Nothing is
 public until a run succeeds and Pages is on.

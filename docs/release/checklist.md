@@ -6,21 +6,28 @@ owner's, done by hand, in the order below. Until then the repository is
 
 **Naming rule for these docs.** Files written for after the release (README,
 `control`, CONTRIBUTING, the courtesy issue) use the future names as if they
-were already true: `https://github.com/twomee/Timbre` and the Sileo repo
-`https://twomee.github.io/Timbre/`. Those links work once steps 4 to 6 are
-done; until then they are dead on purpose. The repo URL lives in code in one
-place, `REPO_URL` in `scripts/make_repo_index.py`; the release workflow fails
-if it does not match the repository it runs in.
+were already true: `https://github.com/twomee/Timbre` and the Sileo source
+`https://twomee.github.io/`.
+
+**The source is a separate repo.** Since 2026-12-15 the Sileo/Zebra source
+for all of twomee's tweaks is `twomee/twomee.github.io`, served at
+`https://twomee.github.io/`. Timbre's release only attaches the .deb to a
+GitHub Release; the source pulls it from there (every 6 hours, or at once
+with `gh workflow run publish -R twomee/twomee.github.io`) after checking the
+asset's digest and package name. Timbre holds no token for the source. The
+old per-project repo `https://twomee.github.io/Timbre/` (the `gh-pages`
+branch) still serves beta1 and gets no more updates.
 
 **Tags.** Git refuses `~` in a tag name, so the tag spells Debian's `~` as `-`:
 `Version: 1.0.0~beta1` is tag `v1.0.0-beta1`, `Version: 1.0.0` is `v1.0.0`.
 `release.yml` fails if the tag and the package version disagree, or if the
 tagged commit is not on `main`.
 
-**One suite, latest only.** `gh-pages` is rebuilt from scratch on every
-release, so the repo serves only the newest .deb. Sileo does not downgrade:
-to roll back, ship a higher version with the old code. A pre-release tag
-(`v1.0.1-beta1`) replaces the stable package for everyone who added the repo.
+**One suite, latest only.** The source lists only Timbre's newest release. Sileo does not downgrade:
+to roll back, ship a higher version with the old code. While `source.toml`
+lists Timbre with `prereleases = true`, a pre-release tag (`v1.0.1-beta1`)
+replaces the stable package for everyone who added the source; set it to
+`false` there at 1.0.
 
 **This file is public.** Never write a personal name or email here; the
 commands below use placeholders.
@@ -42,7 +49,7 @@ commands below use placeholders.
 | In-app version from `control` (About, User-Agent; `CFBundleShortVersionString` = numeric base) | plan 4 task 4 | done; checked in CI |
 | LICENSE (MIT), CONTRIBUTING.md, user README | plan 4 task 4 | done |
 | `control`: Name "Timbre EQ", Version `1.0.0~beta1`, Maintainer/Author `twomee <twomee@users.noreply.github.com>` | plan 4 task 4 | done |
-| Sileo repo builder (`scripts/make_repo_index.py`) and `release.yml` | plan 4 task 4 | done; first run green on tag `v1.0.0-beta1` 2026-12-15; Pages on at https://twomee.github.io/Timbre/ |
+| Sileo repo and `release.yml` | plan 4 task 4 | done; first run green on tag `v1.0.0-beta1` 2026-12-15. Moved 2026-12-15 to the shared source twomee/twomee.github.io (https://twomee.github.io/); `release.yml` now creates the GitHub Release it pulls from |
 
 ## Outward actions (owner only)
 
@@ -185,18 +192,10 @@ gh repo edit twomee/Timbre --visibility public --accept-visibility-change-conseq
 
 `release.yml` refuses to run before this (`github.event.repository.private`).
 
-### 6. Enable Pages
+### 6. Pages
 
-GitHub: Settings > Pages > Build and deployment > Source: "Deploy from a
-branch" > Branch: `gh-pages`, folder `/ (root)` > Save.
-
-The `gh-pages` branch is created by the first release run (step 8). If it is
-not in the list yet, do step 8 first, then come back here; the repo goes live
-once Pages is on. From the command line, after the branch exists:
-
-```bash
-gh api -X POST repos/twomee/Timbre/pages -f 'source[branch]=gh-pages' -f 'source[path]=/'
-```
+Done once, in the source repo `twomee/twomee.github.io` (Pages source:
+GitHub Actions). Timbre itself needs no Pages for new releases.
 
 ### 7. Post the courtesy issue
 
@@ -235,25 +234,27 @@ git push origin v1.0.0-beta1
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-Then check the published repo and install from it:
+The run ends with a GitHub Release holding the .deb. Publish it to the source
+now instead of within 6 hours, then check it:
 
 ```bash
-curl -fsS https://twomee.github.io/Timbre/Release
-curl -fsS https://twomee.github.io/Timbre/Packages
+gh workflow run publish -R twomee/twomee.github.io
+gh run watch -R twomee/twomee.github.io "$(gh run list -R twomee/twomee.github.io --workflow publish --limit 1 --json databaseId --jq '.[0].databaseId')"
+curl -fsS https://twomee.github.io/Packages
 ```
 
-In Sileo, add `https://twomee.github.io/Timbre/`, install Timbre EQ, respring.
+In Sileo, add `https://twomee.github.io/`, install Timbre EQ, respring.
 
 ## Before the first tag (recommended)
 
 `ci.yml` and `security.yml` have run green on GitHub; `release.yml` has not run
 yet. actionlint (with ShellCheck on the `run:` scripts) now runs as a
 pre-commit hook, so `scripts/lint.sh`, local CI and the CI lint job all check
-every workflow; `zizmor` is an optional extra security pass. Let the beta tag (`v1.0.0-beta1`) be the first
-real run: watch it, and if publishing fails, fix it on `main`, delete the tag
-(`git push origin :refs/tags/v1.0.0-beta1`), and tag again. Nothing is
-public until a run succeeds and Pages is on.
+every workflow; `zizmor` is an optional extra security pass. If a release run
+fails, fix it on `main`, delete the tag (`git push origin :refs/tags/<tag>`),
+and tag again. Nothing is public until a run succeeds.
 
-`Depiction:` in `control` points at `https://twomee.github.io/Timbre/` (the
-generated, phone-friendly page) from the release after beta1; beta1's package
-still points at the GitHub repo page.
+`Depiction:` in `control` points at the source's page for Timbre,
+`https://twomee.github.io/depictions/com.timbreeq.tweak/`. The source writes
+that same URL into its index for every release, so Sileo shows it even for
+beta1, whose package still names the old page.

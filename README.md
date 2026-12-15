@@ -25,13 +25,15 @@ please report how it goes on yours.
 
 ## Install
 
-1. In Sileo (or Zebra), add this repo:
+1. In Sileo (or Zebra), add this source:
 
    ```
-   https://twomee.github.io/Timbre/
+   https://twomee.github.io/
    ```
 
-   In Sileo: Sources > Edit > +, paste the address, Add Source.
+   In Sileo: Sources > +, paste the address, Add Source. Or open
+   [twomee.github.io](https://twomee.github.io/) on the iPhone and tap
+   **Add to Sileo**. The same source lists all of twomee's tweaks.
 2. Search for **Timbre EQ** and install it. Installing restarts the audio
    daemons, so sound drops for about a second.
 3. **Respring** after installing or upgrading.

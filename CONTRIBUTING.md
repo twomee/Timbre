@@ -75,7 +75,7 @@ make -C tests sanitize     # the same under ASan/UBSan
 make coverage              # coverage gate, Shared/ >= 80 %
 make objc-test             # the Objective-C store and publisher
 swift test --enable-code-coverage   # TimbreKit, >= 80 %
-python3 -m unittest discover -s tests/python   # the repo-index builder
+python3 -m unittest discover -s tests/python   # the release helper scripts
 make lint                  # pre-commit: clang-format, ruff, swift-format, gitleaks
 ```
 
@@ -122,6 +122,8 @@ verbose lines, your iOS version, device and jailbreak in the report.
 ## Releasing
 
 Maintainers only: see [docs/release/checklist.md](docs/release/checklist.md).
-A `v*` tag runs `.github/workflows/release.yml`, which rebuilds, indexes the
-package with `scripts/make_repo_index.py` and publishes the repo to GitHub
-Pages.
+A `v*` tag runs `.github/workflows/release.yml`, which rebuilds, checks and
+attaches the .deb to a GitHub Release. The Sileo source at
+https://twomee.github.io/ (repo
+[twomee/twomee.github.io](https://github.com/twomee/twomee.github.io)) pulls
+it from there.

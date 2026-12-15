@@ -1,9 +1,19 @@
 name: ci
 
+# Skipped when a push or PR changes only docs (Markdown, docs/): nothing
+# here builds or tests them, and each run costs about 115 counted minutes
+# (macOS minutes count 10x). The pre-commit hooks still check them locally,
+# security.yml still scans them, and release.yml always runs every job.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
   # release.yml runs these same jobs before it publishes a tag.
   workflow_call:

@@ -15,8 +15,12 @@ for all of twomee's tweaks is `twomee/twomee.github.io`, served at
 GitHub Release; the source pulls it from there (every 6 hours, or at once
 with `gh workflow run publish -R twomee/twomee.github.io`) after checking the
 asset's digest and package name. Timbre holds no token for the source. The
-old per-project repo `https://twomee.github.io/Timbre/` (the `gh-pages`
-branch) still serves beta1 and gets no more updates.
+old per-project repo `https://twomee.github.io/Timbre/` was retired the same
+day: its `gh-pages` branch is deleted, which turned off Timbre's own Pages.
+
+**Social preview.** `docs/social-preview.png` (1280x640) is the image GitHub
+shows when the repo is shared. GitHub reads it only from an upload: Settings >
+General > Social preview > Edit > Upload an image.
 
 **Tags.** Git refuses `~` in a tag name, so the tag spells Debian's `~` as `-`:
 `Version: 1.0.0~beta1` is tag `v1.0.0-beta1`, `Version: 1.0.0` is `v1.0.0`.

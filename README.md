@@ -7,6 +7,11 @@ changes apply live.
 
 Free and open source under the [MIT licence](LICENSE).
 
+**Install:** add the source **`https://twomee.github.io/`** in Sileo or Zebra,
+then install **Timbre EQ** ([step by step](#install)). On the iPhone, open
+[twomee.github.io](https://twomee.github.io/) and tap **Add to Sileo** or
+**Add to Zebra** to add it in one tap.
+
 <p>
   <img src="docs/screenshots/eq.png" width="200" alt="The EQ tab: a USB DAC with an AutoEq correction applied, its curve and the Sound row">
   <img src="docs/screenshots/find-search.png" width="200" alt="Find: AutoEq search results for HD 800, each with its measurement source">

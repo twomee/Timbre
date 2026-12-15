@@ -254,6 +254,6 @@ real run: watch it, and if publishing fails, fix it on `main`, delete the tag
 (`git push origin :refs/tags/v1.0.0-beta1`), and tag again. Nothing is
 public until a run succeeds and Pages is on.
 
-After the first publish, consider pointing `Depiction:` in `control` at
-`https://twomee.github.io/Timbre/` (the generated, phone-friendly page)
-instead of the GitHub repo page.
+`Depiction:` in `control` points at `https://twomee.github.io/Timbre/` (the
+generated, phone-friendly page) from the release after beta1; beta1's package
+still points at the GitHub repo page.

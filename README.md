@@ -50,13 +50,17 @@ please report how it goes on yours.
   are using under **Listening on:** on the EQ tab.
 - **Find a correction.** Search AutoEq's measurements by headphone model,
   preview the correction and apply it. Or import an AutoEq
-  `ParametricEQ.txt` file, or paste its text.
+  `ParametricEQ.txt` file, or paste its text. To try another measurement of
+  the same headphones, tap the **CORRECTION** row > **Replace from Find**:
+  the search starts with the model you have now.
 - **New headphones.** The first time new USB or Bluetooth headphones connect,
   Timbre can send a notification offering to find a correction for them (you
   can turn this off in Settings). It needs notification permission, which you
   give with **Allow** in Settings > Find. Headphones that connected before
   that never get the notification, but their empty **CORRECTION** row on the
-  EQ tab still opens Find with their name filled in.
+  EQ tab still opens Find with their name filled in. On a USB-C adapter the
+  search starts empty until you name your headphones under **Listening on:**,
+  because the adapter's own name ("USB-C to 3.5mm") is not your headphones'.
 - **Check my setup.** Tells you in plain words whether the EQ is applied, and
   shows an upper bound of its CPU share.
 

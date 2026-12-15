@@ -32,7 +32,7 @@ commands below use placeholders.
 | AutoEq licence: option A (on-demand fetch, nothing redistributed, every source credited, search can be turned off) | plan 4 tasks 1-2 | done in code |
 | Owner's AutoEq kill switch: `AUTOEQ_SEARCH: "0"` in ci.yml's build env (step 7, CONTRIBUTING.md); both flavours built in CI | plan 4 task 4 | done |
 | Courtesy issue to AutoEq ([draft](autoeq-courtesy-issue.md)) | owner | posted 2026-12-15: jaakkopasanen/AutoEq#1119 |
-| Name check ([name-check.md](name-check.md)) | owner | partly done: repos clear; Procursus index and USPTO "not checked" |
+| Name check ([name-check.md](name-check.md)) | owner | done 2026-12-15: all repos clear incl. Procursus; USPTO: one live class 9 mark, TIMBRE GAMES (games), no audio-software mark |
 | Battery and CPU numbers | owner | done 2026-12-15: Timbre ≤2% of audiomxd CPU (upper bound) |
 | Device checklist | owner | done 2026-12-15 on beta1. Open: a possible clash with TrollRecorder during calls; one call showed voice-processor setup errors, no daemon crash, not reproduced since |
 | Community beta: one tester on iOS 15 or 16, one on another 17.x | owner | open |

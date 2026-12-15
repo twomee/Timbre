@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// What the CORRECTION row opens when there is a correction: what it is, and
-/// its two actions. "Replace from Find" closes the sheet and opens Find (the
-/// old correction stays until a new one is applied). "Remove correction" has no
-/// confirmation, because a correction can be imported again; a failure goes
+/// its two actions. "Replace from Find" closes the sheet and opens Find on the
+/// correction's model (the old one stays until a new one is applied). "Remove
+/// correction" has no confirmation, because a correction can be imported
+/// again; a failure goes
 /// to the EQ screen's status line. The title names the target
 /// ("<output>" or "<output> · <headphones>").
 struct CorrectionSheet: View {
@@ -35,7 +36,7 @@ struct CorrectionSheet: View {
                 Section {
                     Button {
                         dismiss()
-                        model.requestFind()
+                        model.replaceFromFindTapped()
                     } label: {
                         Label("Replace from Find", systemImage: "magnifyingglass")
                     }

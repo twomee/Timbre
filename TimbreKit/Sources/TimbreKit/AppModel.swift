@@ -757,6 +757,21 @@ public final class AppModel: ObservableObject {
         return output.kind == .bluetooth ? output.displayName : ""
     }
 
+    /// What the correction sheet's "Replace from Find" searches for: the model
+    /// the current correction was made for (same headphones, another
+    /// measurement), else what the empty row would search. A blank model is no
+    /// model. `requestFind` cleans it like a link's query.
+    public var replaceSearchQuery: String {
+        let stored = correction?.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return stored.isEmpty ? correctionSearchQuery : stored
+    }
+
+    /// The sheet's "Replace from Find": open Find on `replaceSearchQuery`. The
+    /// old correction stays until a new one is applied.
+    public func replaceFromFindTapped() {
+        requestFind(query: replaceSearchQuery)
+    }
+
     /// What the CORRECTION row does when tapped: there is nothing to edit or
     /// remove without a correction, so it goes to Find, searching for
     /// `correctionSearchQuery`; with one it opens the correction's sheet. This
@@ -778,8 +793,9 @@ public final class AppModel: ObservableObject {
     }
 
     /// The one trigger for "open Find": the empty CORRECTION row (with
-    /// `correctionSearchQuery`), the sheet's "Replace from Find" (the old correction
-    /// stays until a new one is applied) and a `timbre://find?q=` link or
+    /// `correctionSearchQuery`), the sheet's "Replace from Find"
+    /// (`replaceSearchQuery`; the old correction stays until a new one is
+    /// applied) and a `timbre://find?q=` link or
     /// SpringBoard's new-device notification. The search text is cleaned by
     /// the link's rule (`RootTab.cleanFindQuery`).
     public func requestFind(query: String? = nil) {

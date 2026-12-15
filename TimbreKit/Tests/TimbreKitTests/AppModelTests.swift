@@ -56,12 +56,47 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selectedLayer, .sound, "the row no longer picks the layer")
     }
 
-    func testReplaceFromFindAsksForFind() {
-        store.profiles["speaker"] = .init(correction: Correction(filters: peaks(2)))
+    func testReplaceFromFindSearchesTheStoredModel() {
+        store.profiles["speaker"] = .init(
+            correction: Correction(source: "oratory1990", model: "Truthear Zero", filters: peaks(2))
+        )
         let model = makeModel()
-        model.requestFind()
+        model.replaceFromFindTapped()
         XCTAssertEqual(model.openFindRequests, 1)
+        XCTAssertEqual(
+            model.takePendingFind(), "Truthear Zero", "same headphones, another measurement")
         XCTAssertNotNil(model.correction, "nothing is removed until the new one is applied")
+    }
+
+    func testReplaceFromFindWithoutAModelUsesTheRowsQuery() {
+        // An imported file has no model: fall back to what the empty row searches.
+        let bt = OutputInfo(
+            deviceId: "bt.AA-BB", kind: .bluetooth, displayName: "WH-1000XM5", isCallRoute: false)
+        outputs.output = bt
+        store.profiles["bt.AA-BB"] = .init(correction: Correction(filters: peaks(2)))
+        let model = makeModel()
+        model.replaceFromFindTapped()
+        XCTAssertEqual(model.takePendingFind(), "WH-1000XM5")
+    }
+
+    func testReplaceFromFindIgnoresABlankModel() {
+        store.profiles["speaker"] = .init(
+            correction: Correction(model: " \n ", filters: peaks(2)))
+        let model = makeModel()
+        XCTAssertEqual(model.replaceSearchQuery, "", "the speaker has no name to search for")
+        model.replaceFromFindTapped()
+        XCTAssertEqual(model.takePendingFind(), "")
+    }
+
+    func testReplaceFromFindCleansTheModelLikeALink() {
+        // A stored model came from the network: cleaned and capped as a link's query.
+        let hostile = "\u{202E}Zero\u{0007}" + String(repeating: "x", count: 300)
+        store.profiles["speaker"] = .init(correction: Correction(model: hostile, filters: peaks(2)))
+        let model = makeModel()
+        model.replaceFromFindTapped()
+        let query = model.takePendingFind() ?? ""
+        XCTAssertTrue(query.hasPrefix("Zero"), query)
+        XCTAssertEqual(query.unicodeScalars.count, RootTab.maxFindQuery)
     }
 
     // MARK: - The layer switch

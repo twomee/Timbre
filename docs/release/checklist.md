@@ -31,18 +31,18 @@ commands below use placeholders.
 |---|---|---|
 | AutoEq licence: option A (on-demand fetch, nothing redistributed, every source credited, search can be turned off) | plan 4 tasks 1-2 | done in code |
 | Owner's AutoEq kill switch: `AUTOEQ_SEARCH: "0"` in ci.yml's build env (step 7, CONTRIBUTING.md); both flavours built in CI | plan 4 task 4 | done |
-| Courtesy issue to AutoEq ([draft](autoeq-courtesy-issue.md)) | owner | drafted; not posted (step 7) |
+| Courtesy issue to AutoEq ([draft](autoeq-courtesy-issue.md)) | owner | posted 2026-12-15: jaakkopasanen/AutoEq#1119 |
 | Name check ([name-check.md](name-check.md)) | owner | partly done: repos clear; Procursus index and USPTO "not checked" |
-| Battery and CPU numbers | owner | open (step 1) |
-| Device checklist | owner | open (step 2) |
+| Battery and CPU numbers | owner | done 2026-12-15: Timbre ≤2% of audiomxd CPU (upper bound) |
+| Device checklist | owner | done 2026-12-15 on beta1. Open: a possible clash with TrollRecorder during calls; one call showed voice-processor setup errors, no daemon crash, not reproduced since |
 | Community beta: one tester on iOS 15 or 16, one on another 17.x | owner | open |
-| Full-history secret scan | owner | open (step 3) |
-| Author names and emails in the history: pick option A, B or C | owner | open (step 3); B recommended |
+| Full-history secret scan | owner | done: gitleaks clean on the full history; runs in every release |
+| Author names and emails in the history: pick option A, B or C | owner | done: B (public twomee/Timbre with rewritten authors; private dev repo is twomee/Timbre-dev) |
 | README screenshots (`docs/screenshots/`, each under 400 KB, from the Simulator) | plan 4 task 4 | done |
 | In-app version from `control` (About, User-Agent; `CFBundleShortVersionString` = numeric base) | plan 4 task 4 | done; checked in CI |
 | LICENSE (MIT), CONTRIBUTING.md, user README | plan 4 task 4 | done |
 | `control`: Name "Timbre EQ", Version `1.0.0~beta1`, Maintainer/Author `twomee <twomee@users.noreply.github.com>` | plan 4 task 4 | done |
-| Sileo repo builder (`scripts/make_repo_index.py`) and `release.yml` | plan 4 task 4 | done; tested locally, never run on GitHub (see "Before the first tag") |
+| Sileo repo builder (`scripts/make_repo_index.py`) and `release.yml` | plan 4 task 4 | done; first run green on tag `v1.0.0-beta1` 2026-12-15; Pages on at https://twomee.github.io/Timbre/ |
 
 ## Outward actions (owner only)
 

@@ -1,4 +1,8 @@
-# Timbre
+<p align="center">
+  <img src="App/Resources/AppIcon60x60@3x.png" width="128" alt="Timbre icon: an EQ curve in blue and cyan on a dark background">
+</p>
+
+<h1 align="center">Timbre</h1>
 
 A system-wide parametric equalizer for rootless jailbroken iPhones. Timbre
 filters audio inside the system audio server, so every app is affected: music,
